@@ -174,10 +174,15 @@ func MarkLive(ctx context.Context) (*LiveSets, error) {
 		return nil, ErrDatabaseClosed
 	}
 
+	snap, err := db.NewSnapshot()
+	if err != nil {
+		return nil, fmt.Errorf("mark live refs: %w", err)
+	}
+
 	sets := &LiveSets{
 		Chunks: newLiveChunkSet(int(lastLiveChunkRefs.Load())),
 		inline: newLiveChunkSet(int(lastLiveInlineRefs.Load())),
-		snap:   db.NewSnapshot(),
+		snap:   snap,
 	}
 
 	for _, prefix := range liveChunkPrefixes {
@@ -216,7 +221,10 @@ func ForEachLiveChunkRef(fn func(hash string)) error {
 		return ErrDatabaseClosed
 	}
 
-	snap := db.NewSnapshot()
+	snap, err := db.NewSnapshot()
+	if err != nil {
+		return fmt.Errorf("walk live chunk refs: %w", err)
+	}
 	defer snap.Close()
 
 	for _, prefix := range liveChunkPrefixes {

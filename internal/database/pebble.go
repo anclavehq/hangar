@@ -24,6 +24,7 @@ type PebbleDB struct {
 	db        *pebble.DB
 	writeOpts *pebble.WriteOptions
 	stalls    *writeStallMonitor
+	gate      *closeGate
 
 	hook atomic.Pointer[WriteHook]
 }
@@ -91,7 +92,7 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	if !syncWrites {
 		opts = pebble.NoSync
 	}
-	return &PebbleDB{db: db, writeOpts: opts, stalls: stalls}, nil
+	return &PebbleDB{db: db, writeOpts: opts, stalls: stalls, gate: newCloseGate()}, nil
 }
 
 func (p *PebbleDB) WriteStallStats() WriteStallStats {
@@ -99,6 +100,12 @@ func (p *PebbleDB) WriteStallStats() WriteStallStats {
 }
 
 func (p *PebbleDB) Get(key []byte) ([]byte, error) {
+	slot, err := p.gate.enter("get")
+	if err != nil {
+		return nil, err
+	}
+	defer p.gate.leave(slot)
+
 	val, closer, err := p.db.Get(key)
 	if err != nil {
 		return nil, err
@@ -111,6 +118,12 @@ func (p *PebbleDB) Get(key []byte) ([]byte, error) {
 }
 
 func (p *PebbleDB) View(key []byte, fn func(value []byte) error) error {
+	slot, err := p.gate.enter("view")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	val, closer, err := p.db.Get(key)
 	if err != nil {
 		return err
@@ -121,6 +134,12 @@ func (p *PebbleDB) View(key []byte, fn func(value []byte) error) error {
 }
 
 func (p *PebbleDB) Put(key, value []byte) error {
+	slot, err := p.gate.enter("put")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	if err := p.db.Set(key, value, p.writeOpts); err != nil {
 		return err
 	}
@@ -133,6 +152,12 @@ func (p *PebbleDB) Put(key, value []byte) error {
 }
 
 func (p *PebbleDB) PutSilent(key, value []byte) error {
+	slot, err := p.gate.enter("put")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	if err := p.db.Set(key, value, p.writeOpts); err != nil {
 		return err
 	}
@@ -141,6 +166,12 @@ func (p *PebbleDB) PutSilent(key, value []byte) error {
 }
 
 func (p *PebbleDB) Delete(key []byte) error {
+	slot, err := p.gate.enter("delete")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	if err := p.db.Delete(key, p.writeOpts); err != nil {
 		return err
 	}
@@ -153,6 +184,12 @@ func (p *PebbleDB) Delete(key []byte) error {
 }
 
 func (p *PebbleDB) DeleteSilent(key []byte) error {
+	slot, err := p.gate.enter("delete")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	if err := p.db.Delete(key, p.writeOpts); err != nil {
 		return err
 	}
@@ -161,6 +198,12 @@ func (p *PebbleDB) DeleteSilent(key []byte) error {
 }
 
 func (p *PebbleDB) Exist(key []byte) (bool, error) {
+	slot, err := p.gate.enter("exist")
+	if err != nil {
+		return false, err
+	}
+	defer p.gate.leave(slot)
+
 	_, closer, err := p.db.Get(key)
 	if err != nil {
 		if err == pebble.ErrNotFound {
@@ -177,6 +220,12 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	if len(keys) == 0 {
 		return nil
 	}
+
+	slot, err := p.gate.enter("delete batch")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
 
 	batch := p.db.NewBatch()
 	defer batch.Close()
@@ -206,6 +255,12 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 	if len(ops) == 0 {
 		return nil
 	}
+
+	slot, err := p.gate.enter("apply batch")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
 
 	batch := p.db.NewBatch()
 	defer batch.Close()
@@ -247,36 +302,83 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 
 type Snapshot struct {
 	snap *pebble.Snapshot
+	hold gateHold
 }
 
-func (p *PebbleDB) NewSnapshot() *Snapshot {
-	return &Snapshot{snap: p.db.NewSnapshot()}
+func (p *PebbleDB) NewSnapshot() (*Snapshot, error) {
+	slot, err := p.gate.enter("new snapshot")
+	if err != nil {
+		return nil, err
+	}
+	return &Snapshot{snap: p.db.NewSnapshot(), hold: gateHold{gate: p.gate, slot: slot}}, nil
 }
 
-func (s *Snapshot) NewIteratorWithPrefix(prefix []byte) (*pebble.Iterator, error) {
-	return s.snap.NewIter(&pebble.IterOptions{
-		LowerBound: prefix,
-		UpperBound: keyUpperBound(prefix),
-	})
+func (s *Snapshot) NewIteratorWithPrefix(prefix []byte) (*Iterator, error) {
+	gate := s.hold.gate
+	slot, err := gate.enter("new snapshot iterator")
+	if err != nil {
+		return nil, err
+	}
+
+	it, err := s.snap.NewIter(prefixBounds(prefix))
+	if err != nil {
+		gate.leave(slot)
+		return nil, err
+	}
+	return &Iterator{Iterator: it, hold: gateHold{gate: gate, slot: slot}}, nil
 }
 
 func (s *Snapshot) Close() error {
+	defer s.hold.release()
 	return s.snap.Close()
 }
 
+type Iterator struct {
+	*pebble.Iterator
+	hold gateHold
+}
+
+func (it *Iterator) Close() error {
+	defer it.hold.release()
+	return it.Iterator.Close()
+}
+
 func (p *PebbleDB) Close() error {
+	if !p.gate.shut() {
+		return nil
+	}
 	return p.db.Close()
 }
 
 func (p *PebbleDB) Checkpoint(dest string) error {
+	slot, err := p.gate.enter("checkpoint")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
 	return p.db.Checkpoint(dest)
 }
 
-func (p *PebbleDB) NewIteratorWithPrefix(prefix []byte) (*pebble.Iterator, error) {
-	return p.db.NewIter(&pebble.IterOptions{
+func (p *PebbleDB) NewIteratorWithPrefix(prefix []byte) (*Iterator, error) {
+	slot, err := p.gate.enter("new iterator")
+	if err != nil {
+		return nil, err
+	}
+
+	it, err := p.db.NewIter(prefixBounds(prefix))
+	if err != nil {
+		p.gate.leave(slot)
+		return nil, err
+	}
+	return &Iterator{Iterator: it, hold: gateHold{gate: p.gate, slot: slot}}, nil
+}
+
+func prefixBounds(prefix []byte) *pebble.IterOptions {
+	return &pebble.IterOptions{
 		LowerBound: prefix,
 		UpperBound: keyUpperBound(prefix),
-	})
+	}
 }
 
 func keyUpperBound(prefix []byte) []byte {
