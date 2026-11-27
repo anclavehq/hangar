@@ -50,9 +50,15 @@ min_free_bytes  = 0         # absolute minimum free bytes on the data filesystem
 min_free_pct    = 0         # minimum free percentage of the data filesystem
 node_max_bytes  = 0         # cap on bytes used by this node's data directory
 
-# fsync every metadata write to Pebble. Default true (durable).
-# Set false to trade durability for throughput — recent writes may be lost
-# on power loss / hard kill. Safe on a UPS-backed host or for non-critical data.
+# Default true (durable): each new chunk file is fsynced before it is renamed
+# into place, the chunk directories are fsynced, and only then is the metadata
+# written to Pebble with an fsync, so an acknowledged PUT survives power loss.
+# Set false to skip all three fsyncs for throughput. A process crash (kill -9)
+# still loses nothing, because written data stays in the OS page cache. A power
+# loss or kernel crash can lose writes acknowledged in the last seconds, and can
+# leave metadata pointing at chunk files that were not on disk yet (scrub
+# reports them as missing or corrupted). Safe on a UPS-backed host or for
+# non-critical data.
 sync_writes = true
 
 [garbage_collection]
@@ -111,6 +117,23 @@ enabled        = false
 interval_hours = 24
 ```
 
+## Validation
+
+The server checks the whole file before it opens the database. Any of these makes it refuse to start, with an error naming the key:
+
+- `storage.chunk_size` outside 1024 to 67108864 bytes (1 KiB to 64 MiB).
+- `garbage_collection.interval_hours` below 1.
+- `rate_limit.max` or `rate_limit.window_sec` below 1 while `rate_limit.enabled = true`.
+- `api.bind_addr`, `s3.bind_addr` (when S3 is enabled), `metrics.bind_addr` (when metrics are enabled) or `cluster.listen` (when the cluster is enabled) not in `host:port` form, or with a port outside 0 to 65535. The host may be empty, as in `":9000"`.
+- With the cluster enabled, only one of `ec_data_shards` and `ec_parity_shards` set, or both summing to more than 256.
+- An invalid master key, an incomplete TLS pair or a malformed cluster secret.
+
+A rejected file leaves no Pebble store behind and does not replace a configuration loaded earlier in the same process.
+
+## Shutdown
+
+On `SIGTERM` or `SIGINT` the server stops accepting connections, waits for in-flight requests and background jobs (GC, scrub, lifecycle, cluster loops) to finish, then closes the audit log and the Pebble store. The whole sequence has a 25-second budget, so it fits the default 30-second grace period of Docker and Kubernetes. If something is still running when the budget runs out, the server logs an error, exits with status 1 and leaves Pebble to recover from its write-ahead log on the next start. A second signal during shutdown exits immediately.
+
 ## Generating a master key
 
 ```sh
@@ -132,6 +155,18 @@ When the server runs in a container with a memory limit (cgroup v2 `memory.max` 
 The effective soft limit also sizes two internal pools: the Pebble block cache gets 1% of it (between 8 MiB and 64 MiB, 64 MiB without a limit) and the in-flight chunk buffers of PUT and UploadPart requests get 3% of it, counted in `chunk_size` slots (between 2 and 64 slots, 256 MiB worth without a limit). A request waits for a free slot instead of allocating past that budget. Idle buffers and free heap are returned to the OS one second after the server goes idle.
 
 Hangar also sets the Go garbage collector target (`GOGC`) to 50 at startup, because the Pebble block cache and memtables live on the Go heap and would otherwise double their footprint before each collection. A `GOGC` environment variable always wins.
+
+## Connection timeouts
+
+The native HTTP API and the S3 API apply fixed timeouts to every connection. They are not configurable.
+
+| Timeout | Value | What it bounds |
+|---|---|---|
+| Request head | 30 s | Time from the connection opening, or from the first byte of the next keep-alive request, until the request line, headers and the first 8 KiB of body have arrived. |
+| Transfer progress | 60 s | Longest pause allowed in the middle of reading a request body or writing a response. The timer restarts on every read and on every 64 KiB written, so uploads and downloads of any size and duration keep going as long as data moves. |
+| Keep-alive idle | 3 min | Time an idle keep-alive connection waits for its next request. |
+
+A client that stalls an upload past the progress timeout gets `400 RequestTimeout` on the S3 API and the connection is closed. Request heads, including headers and SigV4 signatures, can be up to 16 KiB; larger heads get `431 Request Header Fields Too Large`.
 
 ## Admin API authentication
 
