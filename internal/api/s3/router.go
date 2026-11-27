@@ -2,8 +2,9 @@ package s3
 
 import (
 	"errors"
-	"net/http"
+	"fmt"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -14,19 +15,12 @@ import (
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/valyala/fasthttp"
+	"github.com/sowahq/hangar/pkg/ioutils"
 )
 
+const readBufferBytes = 16 << 10
+
 func adaptRequest(c *fiber.Ctx) *Request {
-	h := make(http.Header)
-	for k, v := range c.Request().Header.All() {
-		h.Add(string(k), string(v))
-	}
-
-	if h.Get("Host") == "" {
-		h.Set("Host", string(c.Request().Host()))
-	}
-
 	rawPath := string(c.Request().URI().PathOriginal())
 	if v := c.Context().UserValue(vhOrigPathKey); v != nil {
 		if s, ok := v.(string); ok {
@@ -43,7 +37,7 @@ func adaptRequest(c *fiber.Ctx) *Request {
 		Method:   string(c.Method()),
 		Path:     path,
 		RawQuery: string(c.Request().URI().QueryString()),
-		Headers:  h,
+		source:   fasthttpHeaderSource{req: c.Request()},
 	}
 }
 
@@ -160,32 +154,49 @@ func Router() *fiber.App {
 }
 
 func Listen(app *fiber.App, addr string) error {
-	tlsEnabled := config.TLSEnabled()
+	return listenWithTimeouts(app, addr, ioutils.DefaultConnTimeouts)
+}
 
-	base := config.S3VirtualHostBase()
-	if base == "" {
-		if tlsEnabled {
-			return app.ListenTLS(addr, config.TLSCertFile(), config.TLSKeyFile())
+func listenWithTimeouts(app *fiber.App, addr string, timeouts ioutils.ConnTimeouts) error {
+	cfg := ioutils.ListenConfig{Network: app.Config().Network, Addr: addr, Timeouts: timeouts}
+	if config.TLSEnabled() {
+		cfg.TLSCertFile = config.TLSCertFile()
+		cfg.TLSKeyFile = config.TLSKeyFile()
+	}
+
+	ln, err := ioutils.Listen(cfg)
+	if err != nil {
+		return fmt.Errorf("start S3 listener: %w", err)
+	}
+
+	if base := config.S3VirtualHostBase(); base != "" {
+		app.Server().Handler = virtualHostWrap(base, app.Handler())
+		log.Info().Msgf("S3 virtual-host addressing enabled (base=%s)", base)
+	}
+
+	return app.Listener(ln)
+}
+
+func releaseHeaderDeadlineMiddleware(c *fiber.Ctx) error {
+	ioutils.ReleaseHeaderDeadline(c.Context().Conn())
+	return c.Next()
+}
+
+func recoverMiddleware(c *fiber.Ctx) (err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
 		}
-		return app.Listen(addr)
-	}
 
-	handler := virtualHostWrap(base, app.Handler())
-	server := &fasthttp.Server{
-		Handler:                      handler,
-		MaxRequestBodySize:           1 << 30,
-		StreamRequestBody:            true,
-		DisablePreParseMultipartForm: true,
-		IdleTimeout:                  3 * time.Minute,
-		NoDefaultServerHeader:        true,
-	}
-	log.Info().Msgf("S3 virtual-host addressing enabled (base=%s)", base)
+		reqID, _ := c.Locals("s3_req_id").(string)
+		log.Error().Str("req_id", reqID).Str("method", c.Method()).Str("path", c.Path()).Str("panic", fmt.Sprint(r)).Str("stack", string(debug.Stack())).Msg("s3 handler panic")
 
-	if tlsEnabled {
-		return server.ListenAndServeTLS(addr, config.TLSCertFile(), config.TLSKeyFile())
-	}
+		c.Response().ResetBody()
+		err = writeError(c, fiber.StatusInternalServerError, "InternalError", "handler panic", c.Path())
+	}()
 
-	return server.ListenAndServe(addr)
+	return c.Next()
 }
 
 func activityMiddleware(c *fiber.Ctx) error {
@@ -199,9 +210,13 @@ func NewRouter(now func() time.Time) *fiber.App {
 		StreamRequestBody:            true,
 		DisablePreParseMultipartForm: true,
 		IdleTimeout:                  3 * time.Minute,
+		ReadBufferSize:               readBufferBytes,
 		DisableStartupMessage:        true,
 		Network:                      "tcp",
 	})
+
+	app.Use(recoverMiddleware)
+	app.Use(releaseHeaderDeadlineMiddleware)
 
 	if config.MetricsEnabled() {
 		app.Use(metrics.Middleware("s3"))

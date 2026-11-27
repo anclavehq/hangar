@@ -2,15 +2,18 @@ package s3
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 var (
@@ -20,7 +23,18 @@ var (
 	ErrBodyExceedsDeclared = errors.New("aws-chunked: decoded body longer than x-amz-decoded-content-length")
 )
 
-const maxAWSChunkSize = 64 << 20
+const (
+	maxAWSChunkSize      = 64 << 20
+	maxChunkedLineBytes  = 4 << 10
+	maxChunkedTrailers   = 32
+	chunkSignatureLength = 64
+)
+
+var chunkedSourcePool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, maxChunkedLineBytes)
+	},
+}
 
 type chunkedReader struct {
 	src            *bufio.Reader
@@ -28,9 +42,11 @@ type chunkedReader struct {
 	signingKey     []byte
 	amzDate        string
 	scope          string
-	leftover       []byte
-	chunkBuf       []byte
-	eof            bool
+	chunkHash      hash.Hash
+	chunkSig       []byte
+	remaining      int64
+	inChunk        bool
+	err            error
 	verify         bool
 	trailer        bool
 	declaredLength int64
@@ -40,8 +56,12 @@ type chunkedReader struct {
 
 func newChunkedReader(src io.Reader, ah *AuthHeader, declaredLength int64) *chunkedReader {
 	scope := ah.Date + "/" + ah.Region + "/" + ah.Service + "/" + scopeTerminator
-	return &chunkedReader{
-		src:            bufio.NewReader(src),
+
+	br := chunkedSourcePool.Get().(*bufio.Reader)
+	br.Reset(src)
+
+	cr := &chunkedReader{
+		src:            br,
 		prevSig:        ah.Signature,
 		signingKey:     ah.SigningKey,
 		amzDate:        ah.AmzDate,
@@ -51,6 +71,13 @@ func newChunkedReader(src io.Reader, ah *AuthHeader, declaredLength int64) *chun
 		declaredLength: declaredLength,
 		trailers:       map[string]string{},
 	}
+
+	if cr.verify {
+		cr.chunkHash = sha256.New()
+		cr.chunkSig = make([]byte, 0, chunkSignatureLength)
+	}
+
+	return cr
 }
 
 func (cr *chunkedReader) trailerValue(name string) (string, bool) {
@@ -59,102 +86,170 @@ func (cr *chunkedReader) trailerValue(name string) (string, bool) {
 }
 
 func (cr *chunkedReader) Read(p []byte) (int, error) {
-	if len(cr.leftover) > 0 {
-		n := copy(p, cr.leftover)
-		cr.leftover = cr.leftover[n:]
+	if cr.err != nil {
+		return 0, cr.err
+	}
+
+	if !cr.inChunk {
+		if err := cr.readChunkHeader(); err != nil {
+			return 0, cr.fail(err)
+		}
+
+		if !cr.inChunk {
+			return 0, cr.fail(io.EOF)
+		}
+	}
+
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	if int64(len(p)) > cr.remaining {
+		p = p[:cr.remaining]
+	}
+
+	n, err := cr.src.Read(p)
+	if n > 0 {
+		cr.remaining -= int64(n)
+		if cr.verify {
+			cr.chunkHash.Write(p[:n])
+		}
+	}
+
+	if cr.remaining == 0 {
+		if endErr := cr.finishChunk(); endErr != nil {
+			return n, cr.fail(endErr)
+		}
 		return n, nil
 	}
 
-	if cr.eof {
-		return 0, io.EOF
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return n, cr.fail(fmt.Errorf("%w: read chunk body: %v", ErrChunkedMalformed, err))
 	}
 
-	if err := cr.readChunk(); err != nil {
-		return 0, err
-	}
-
-	if cr.eof && len(cr.leftover) == 0 {
-		return 0, io.EOF
-	}
-
-	n := copy(p, cr.leftover)
-	cr.leftover = cr.leftover[n:]
 	return n, nil
 }
 
-func (cr *chunkedReader) readChunk() error {
-	line, err := cr.src.ReadString('\n')
+func (cr *chunkedReader) fail(err error) error {
+	cr.err = err
+	if cr.src != nil {
+		cr.src.Reset(nil)
+		chunkedSourcePool.Put(cr.src)
+		cr.src = nil
+	}
+	return err
+}
+
+func (cr *chunkedReader) readLine(what string) ([]byte, error) {
+	line, err := cr.src.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, fmt.Errorf("%w: %s line exceeds %d bytes", ErrChunkedMalformed, what, maxChunkedLineBytes)
+	}
+
+	return bytes.TrimRight(line, "\r\n"), err
+}
+
+func (cr *chunkedReader) readChunkHeader() error {
+	line, err := cr.readLine("chunk header")
 	if err != nil {
+		if errors.Is(err, ErrChunkedMalformed) {
+			return err
+		}
 		return fmt.Errorf("%w: read header: %v", ErrChunkedMalformed, err)
 	}
 
-	line = strings.TrimRight(line, "\r\n")
-	if line == "" {
+	if len(line) == 0 {
 		return fmt.Errorf("%w: empty header", ErrChunkedMalformed)
 	}
 
-	sizeStr, sigPart := splitChunkHeader(line)
+	sizePart, sigPart := splitChunkHeader(line)
 
-	size, err := strconv.ParseInt(sizeStr, 16, 64)
+	size, err := strconv.ParseInt(string(sizePart), 16, 64)
 	if err != nil || size < 0 {
-		return fmt.Errorf("%w: bad chunk size %q", ErrChunkedMalformed, sizeStr)
+		return fmt.Errorf("%w: bad chunk size %q", ErrChunkedMalformed, sizePart)
 	}
 	if size > maxAWSChunkSize {
 		return fmt.Errorf("%w: chunk size %d exceeds %d", ErrChunkedMalformed, size, maxAWSChunkSize)
 	}
 
-	chunkSig := parseChunkSig(sigPart)
-	if cr.verify && chunkSig == "" {
-		return fmt.Errorf("%w: missing chunk signature", ErrChunkedMalformed)
-	}
-
-	if int64(cap(cr.chunkBuf)) < size {
-		cr.chunkBuf = make([]byte, size)
-	}
-	data := cr.chunkBuf[:size]
-	if size > 0 {
-		if _, err := io.ReadFull(cr.src, data); err != nil {
-			return fmt.Errorf("%w: read chunk body: %v", ErrChunkedMalformed, err)
-		}
-	}
-
 	if cr.verify {
-		if err := cr.verifyChunkSig(data, chunkSig); err != nil {
-			return err
+		chunkSig := parseChunkSig(sigPart)
+		if len(chunkSig) == 0 {
+			return fmt.Errorf("%w: missing chunk signature", ErrChunkedMalformed)
 		}
-		cr.prevSig = chunkSig
+		cr.chunkSig = append(cr.chunkSig[:0], chunkSig...)
+		cr.chunkHash.Reset()
 	}
 
 	if size == 0 {
-		cr.eof = true
-		if cr.decodedLength < cr.declaredLength {
-			return fmt.Errorf("%w: got %d of %d bytes", ErrIncompleteBody, cr.decodedLength, cr.declaredLength)
-		}
-		if cr.trailer {
-			return cr.readTrailerSection()
-		}
-		return cr.readCRLF()
+		return cr.finishBody()
 	}
 
-	cr.decodedLength += size
-	if cr.decodedLength > cr.declaredLength {
+	if cr.decodedLength+size > cr.declaredLength {
 		return fmt.Errorf("%w: more than %d bytes", ErrBodyExceedsDeclared, cr.declaredLength)
 	}
 
-	if err := cr.readCRLF(); err != nil {
+	cr.decodedLength += size
+	cr.remaining = size
+	cr.inChunk = true
+	return nil
+}
+
+func (cr *chunkedReader) finishChunk() error {
+	cr.inChunk = false
+
+	if err := cr.verifyCurrentChunk(); err != nil {
 		return err
 	}
 
-	cr.leftover = data
+	return cr.readCRLF()
+}
+
+func (cr *chunkedReader) finishBody() error {
+	if err := cr.verifyCurrentChunk(); err != nil {
+		return err
+	}
+
+	if cr.decodedLength < cr.declaredLength {
+		return fmt.Errorf("%w: got %d of %d bytes", ErrIncompleteBody, cr.decodedLength, cr.declaredLength)
+	}
+
+	if cr.trailer {
+		return cr.readTrailerSection()
+	}
+
+	return cr.readCRLF()
+}
+
+func (cr *chunkedReader) verifyCurrentChunk() error {
+	if !cr.verify {
+		return nil
+	}
+
+	var sum [sha256.Size]byte
+	if err := cr.verifyChunkSig(cr.chunkHash.Sum(sum[:0]), cr.chunkSig); err != nil {
+		return err
+	}
+
+	cr.prevSig = string(cr.chunkSig)
 	return nil
 }
 
 func (cr *chunkedReader) readCRLF() error {
-	crlf := make([]byte, 2)
-	if _, err := io.ReadFull(cr.src, crlf); err != nil {
+	cr1, err := cr.src.ReadByte()
+	if err != nil {
 		return fmt.Errorf("%w: read chunk crlf: %v", ErrChunkedMalformed, err)
 	}
-	if crlf[0] != '\r' || crlf[1] != '\n' {
+
+	lf, err := cr.src.ReadByte()
+	if err != nil {
+		return fmt.Errorf("%w: read chunk crlf: %v", ErrChunkedMalformed, err)
+	}
+
+	if cr1 != '\r' || lf != '\n' {
 		return fmt.Errorf("%w: missing crlf after chunk", ErrChunkedMalformed)
 	}
 	return nil
@@ -164,21 +259,28 @@ func (cr *chunkedReader) readTrailerSection() error {
 	var trailerSig string
 	var headers []string
 
-	for {
-		line, err := cr.src.ReadString('\n')
-		trimmed := strings.TrimRight(line, "\r\n")
+	for lines := 0; ; lines++ {
+		line, err := cr.readLine("trailer")
+		if errors.Is(err, ErrChunkedMalformed) {
+			return err
+		}
 
 		if err != nil {
-			if errors.Is(err, io.EOF) && trimmed == "" {
+			if errors.Is(err, io.EOF) && len(line) == 0 {
 				break
 			}
 			return fmt.Errorf("%w: read trailer: %v", ErrChunkedMalformed, err)
 		}
 
-		if trimmed == "" {
+		if len(line) == 0 {
 			break
 		}
 
+		if lines == maxChunkedTrailers {
+			return fmt.Errorf("%w: more than %d trailer lines", ErrChunkedMalformed, maxChunkedTrailers)
+		}
+
+		trimmed := string(line)
 		if rest, ok := strings.CutPrefix(trimmed, "x-amz-trailer-signature:"); ok {
 			trailerSig = strings.TrimSpace(rest)
 			continue
@@ -234,34 +336,32 @@ func (cr *chunkedReader) verifyTrailerSig(headers []string, trailerSig string) e
 	return nil
 }
 
-func splitChunkHeader(line string) (sizeStr, sigPart string) {
-	semi := strings.IndexByte(line, ';')
+func splitChunkHeader(line []byte) (sizePart, sigPart []byte) {
+	semi := bytes.IndexByte(line, ';')
 	if semi < 0 {
-		return line, ""
+		return line, nil
 	}
 	return line[:semi], line[semi+1:]
 }
 
-func parseChunkSig(sigPart string) string {
-	rest, ok := strings.CutPrefix(sigPart, "chunk-signature=")
+func parseChunkSig(sigPart []byte) []byte {
+	rest, ok := bytes.CutPrefix(sigPart, []byte("chunk-signature="))
 	if !ok {
-		return ""
+		return nil
 	}
 	return rest
 }
 
-func (cr *chunkedReader) verifyChunkSig(data []byte, chunkSig string) error {
-	dataHash := sha256.Sum256(data)
-
+func (cr *chunkedReader) verifyChunkSig(dataHash, chunkSig []byte) error {
 	sts := "AWS4-HMAC-SHA256-PAYLOAD\n" +
 		cr.amzDate + "\n" +
 		cr.scope + "\n" +
 		cr.prevSig + "\n" +
 		emptyStringSHA256 + "\n" +
-		hex.EncodeToString(dataHash[:])
+		hex.EncodeToString(dataHash)
 
 	expected := Sign(sts, cr.signingKey)
-	if subtle.ConstantTimeCompare([]byte(expected), []byte(chunkSig)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(expected), chunkSig) != 1 {
 		return ErrChunkedBadSignature
 	}
 

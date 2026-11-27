@@ -36,6 +36,14 @@ func writeXML(c *fiber.Ctx, status int, v any) error {
 	c.Set(fiber.HeaderContentType, xmlContentType)
 	c.Status(status)
 
+	if appender, ok := v.(xmlAppender); ok {
+		bp := acquireXMLBuffer()
+		*bp = appender.appendXML(append(*bp, xml.Header...))
+		_, err := c.Write(*bp)
+		releaseXMLBuffer(bp)
+		return err
+	}
+
 	if _, err := c.Write([]byte(xml.Header)); err != nil {
 		return err
 	}
@@ -391,6 +399,8 @@ func handleUploadPart(c *fiber.Ctx) error {
 			return writeError(c, fiber.StatusNotFound, "NoSuchUpload", err.Error(), "/"+bucketName+"/"+key)
 		case errors.Is(err, object.ErrInsufficientStorage):
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+bucketName+"/"+key)
+		case errors.Is(err, object.ErrServerBusy):
+			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+bucketName+"/"+key)
 		}
 		if ok, r := uploadBodyErrorResponse(c, err, "/"+bucketName+"/"+key); ok {
 			return r
@@ -415,12 +425,12 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+key)
 	}
 
-	body := c.Body()
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+bucketName+"/"+key)
+	}
 	if len(body) == 0 {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "missing CompleteMultipartUpload body", "/"+bucketName+"/"+key)
-	}
-	if len(body) > maxControlXMLBody {
-		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "CompleteMultipartUpload body too large", "/"+bucketName+"/"+key)
 	}
 
 	var req CompleteMultipartUpload
@@ -711,12 +721,12 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	body := c.Body()
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name)
+	}
 	if len(body) == 0 {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "empty delete body", "/"+name)
-	}
-	if len(body) > maxControlXMLBody {
-		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "delete body too large", "/"+name)
 	}
 
 	var req DeleteRequest
@@ -965,6 +975,10 @@ var responseOverrideHeaders = map[string]string{
 }
 
 func applyResponseOverrides(c *fiber.Ctx) {
+	if len(c.Request().URI().QueryString()) == 0 {
+		return
+	}
+
 	for param, header := range responseOverrideHeaders {
 		if v := c.Query(param); v != "" {
 			c.Set(header, v)
@@ -1242,7 +1256,7 @@ func serveFullObject(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseRe
 		return nil
 	})
 	if !inline {
-		return c.SendStream(ioutils.NewCancelableReader(c.Context(), io.NopCloser(reader)), int(m.Size))
+		return c.SendStream(ioutils.NewCancelableReader(c.Context(), reader), int(m.Size))
 	}
 	if err != nil {
 		if ok, r := sseErrorResponse(c, err, "/"+name+"/"+key); ok {
@@ -1348,6 +1362,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		Headers:             headers,
 		Conditions:          writeConditions(c),
 		DeferObjectHash:     true,
+		Ctx:                 c.Context(),
 	}
 	if retention != nil {
 		putReq.ObjectLockMode = retention.Mode
@@ -1364,6 +1379,9 @@ func handlePutObject(c *fiber.Ctx) error {
 		}
 		if errors.Is(err, object.ErrInsufficientStorage) {
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+name+"/"+key)
+		}
+		if errors.Is(err, object.ErrServerBusy) {
+			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+name+"/"+key)
 		}
 		if errors.Is(err, object.ErrLengthRequired) {
 			return writeError(c, fiber.StatusLengthRequired, "MissingContentLength", "Content-Length required", "/"+name+"/"+key)
@@ -1446,6 +1464,9 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 		}
 		if errors.Is(err, object.ErrInsufficientStorage) {
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+dstBucket+"/"+dstKey)
+		}
+		if errors.Is(err, object.ErrServerBusy) {
+			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+dstBucket+"/"+dstKey)
 		}
 		if ok, r := sseErrorResponse(c, err, "/"+dstBucket+"/"+dstKey); ok {
 			return r

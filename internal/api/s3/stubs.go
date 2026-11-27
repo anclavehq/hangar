@@ -103,7 +103,11 @@ func handlePutBucketACL(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	if !isPrivateACLRequest(c) {
+	private, err := isPrivateACLRequest(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name)
+	}
+	if !private {
 		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name)
 	}
 	return c.SendStatus(fiber.StatusOK)
@@ -130,7 +134,11 @@ func handlePutObjectACL(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	if !isPrivateACLRequest(c) {
+	private, err := isPrivateACLRequest(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name+"/"+key)
+	}
+	if !private {
 		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name+"/"+key)
 	}
 	return c.SendStatus(fiber.StatusOK)
@@ -200,7 +208,10 @@ func handlePutBucketLogging(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	body := c.Body()
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name)
+	}
 	if len(body) == 0 {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "empty logging body", "/"+name)
 	}
@@ -259,7 +270,10 @@ func handlePutBucketWebsite(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	body := c.Body()
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name)
+	}
 	if len(body) == 0 {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "empty website body", "/"+name)
 	}
@@ -344,21 +358,24 @@ func handlePutBucketRequestPayment(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusOK)
 }
 
-func isPrivateACLRequest(c *fiber.Ctx) bool {
+func isPrivateACLRequest(c *fiber.Ctx) (bool, error) {
 	for k := range c.Request().Header.All() {
 		if strings.HasPrefix(strings.ToLower(string(k)), "x-amz-grant-") {
-			return false
+			return false, nil
 		}
 	}
 
 	canned := strings.TrimSpace(c.Get("x-amz-acl"))
-	body := c.Body()
-
-	if canned != "" {
-		return canned == "private" && len(bytes.TrimSpace(body)) == 0
+	body, err := readControlBody(c)
+	if err != nil {
+		return false, err
 	}
 
-	return isOwnerFullControlPolicy(body, currentKey(c))
+	if canned != "" {
+		return canned == "private" && len(bytes.TrimSpace(body)) == 0, nil
+	}
+
+	return isOwnerFullControlPolicy(body, currentKey(c)), nil
 }
 
 type aclPolicyInputXML struct {

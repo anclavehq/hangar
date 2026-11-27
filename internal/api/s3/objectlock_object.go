@@ -127,8 +127,13 @@ func handlePutObjectRetention(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name+"/"+key)
+	}
+
 	var in RetentionXML
-	if err := xml.Unmarshal(c.Body(), &in); err != nil {
+	if err := xml.Unmarshal(body, &in); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), "/"+name+"/"+key)
 	}
 	t, err := time.Parse(time.RFC3339, in.RetainUntilDate)
@@ -185,8 +190,13 @@ func handlePutObjectLegalHold(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name+"/"+key)
+	}
+
 	var in LegalHoldXML
-	if err := xml.Unmarshal(c.Body(), &in); err != nil {
+	if err := xml.Unmarshal(body, &in); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), "/"+name+"/"+key)
 	}
 
@@ -200,7 +210,7 @@ func handlePutObjectLegalHold(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "Status must be ON or OFF", "/"+name+"/"+key)
 	}
 
-	err := object.PutObjectLegalHold(name, key, versionID, hold)
+	err = object.PutObjectLegalHold(name, key, versionID, hold)
 	if err != nil {
 		if errors.Is(err, object.ErrObjectLockBucketDisabled) {
 			return writeError(c, fiber.StatusBadRequest, "InvalidRequest", err.Error(), "/"+name+"/"+key)

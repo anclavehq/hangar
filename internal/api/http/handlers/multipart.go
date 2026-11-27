@@ -101,6 +101,8 @@ func uploadMultipartPart(c *fiber.Ctx, bucketName, key, uploadID string) error {
 			return response.Error(c, fiber.StatusNotFound, "Multipart upload not found")
 		case errors.Is(err, object.ErrInsufficientStorage):
 			return response.Error(c, fiber.StatusInsufficientStorage, "Insufficient storage on node")
+		case errors.Is(err, object.ErrServerBusy):
+			return response.Error(c, fiber.StatusServiceUnavailable, "Server busy, retry later")
 		}
 		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to upload part", err, "upload part: "+key)
 	}

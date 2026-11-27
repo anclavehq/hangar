@@ -1,6 +1,7 @@
 package http
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/sowahq/hangar/internal/api/http/admin"
@@ -10,10 +11,32 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/metrics"
+	"github.com/sowahq/hangar/pkg/ioutils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/phuslu/log"
 )
+
+const readBufferBytes = 16 << 10
+
+func Listen(app *fiber.App, addr string) error {
+	return listenWithTimeouts(app, addr, ioutils.DefaultConnTimeouts)
+}
+
+func listenWithTimeouts(app *fiber.App, addr string, timeouts ioutils.ConnTimeouts) error {
+	cfg := ioutils.ListenConfig{Network: app.Config().Network, Addr: addr, Timeouts: timeouts}
+	if config.TLSEnabled() {
+		cfg.TLSCertFile = config.TLSCertFile()
+		cfg.TLSKeyFile = config.TLSKeyFile()
+	}
+
+	ln, err := ioutils.Listen(cfg)
+	if err != nil {
+		return fmt.Errorf("start HTTP listener: %w", err)
+	}
+
+	return app.Listener(ln)
+}
 
 func Router() *fiber.App {
 	router := fiber.New(fiber.Config{
@@ -21,11 +44,14 @@ func Router() *fiber.App {
 		StreamRequestBody:            true,
 		DisablePreParseMultipartForm: true,
 		IdleTimeout:                  3 * time.Minute,
+		ReadBufferSize:               readBufferBytes,
 		DisableStartupMessage:        true,
 		Network:                      "tcp",
 		ErrorHandler:                 response.ErrorHandler,
 	})
 
+	router.Use(middleware.Recover())
+	router.Use(middleware.ReleaseHeaderDeadline())
 	router.Use(middleware.SecurityHeaders())
 
 	router.Get("/healthz", handlers.Healthz)

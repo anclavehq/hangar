@@ -1,7 +1,6 @@
 package s3
 
 import (
-	"io"
 	"net/http"
 	"time"
 
@@ -51,7 +50,7 @@ func websiteServeKey(c *fiber.Ctx, bucketName, key string, status int) error {
 
 	c.Status(status)
 	ctx := c.Context()
-	return c.SendStream(ioutils.NewCancelableReader(ctx, io.NopCloser(reader)), int(m.Size))
+	return c.SendStream(ioutils.NewCancelableReader(ctx, reader), int(m.Size))
 }
 
 var _ = config.ChunkSize

@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,12 +21,45 @@ const (
 
 var errMetadataTooLarge = errors.New("your metadata headers exceed the maximum allowed metadata size")
 
+var (
+	userMetadataPrefixBytes = []byte(userMetadataPrefix)
+	cacheControlBytes       = []byte(fiber.HeaderCacheControl)
+	contentDispositionBytes = []byte(fiber.HeaderContentDisposition)
+	contentEncodingBytes    = []byte(fiber.HeaderContentEncoding)
+	contentLanguageBytes    = []byte(fiber.HeaderContentLanguage)
+	expiresBytes            = []byte(fiber.HeaderExpires)
+)
+
 func objectHeadersFromRequest(c *fiber.Ctx) (storage.ObjectHeaders, error) {
-	fields := map[string]string{}
-	c.Request().Header.VisitAll(func(k, v []byte) {
-		fields[strings.ToLower(string(k))] = string(v)
-	})
-	return objectHeadersFromFields(fields)
+	var h storage.ObjectHeaders
+	var rawContentEncoding string
+
+	for k, v := range c.Request().Header.All() {
+		switch {
+		case len(k) > len(userMetadataPrefixBytes) && bytes.EqualFold(k[:len(userMetadataPrefixBytes)], userMetadataPrefixBytes):
+			if h.UserMetadata == nil {
+				h.UserMetadata = map[string]string{}
+			}
+			h.UserMetadata[strings.ToLower(string(k[len(userMetadataPrefixBytes):]))] = string(v)
+		case bytes.EqualFold(k, cacheControlBytes):
+			h.CacheControl = string(v)
+		case bytes.EqualFold(k, contentDispositionBytes):
+			h.ContentDisposition = string(v)
+		case bytes.EqualFold(k, contentEncodingBytes):
+			rawContentEncoding = string(v)
+		case bytes.EqualFold(k, contentLanguageBytes):
+			h.ContentLanguage = string(v)
+		case bytes.EqualFold(k, expiresBytes):
+			h.Expires = string(v)
+		}
+	}
+
+	h.ContentEncoding = storedContentEncoding(rawContentEncoding)
+
+	if err := checkUserMetadataSize(h.UserMetadata); err != nil {
+		return storage.ObjectHeaders{}, err
+	}
+	return h, nil
 }
 
 func objectHeadersFromForm(form map[string][]string) (storage.ObjectHeaders, error) {
@@ -47,7 +81,6 @@ func objectHeadersFromFields(fields map[string]string) (storage.ObjectHeaders, e
 		Expires:            fields["expires"],
 	}
 
-	size := 0
 	for k, v := range fields {
 		name, ok := strings.CutPrefix(k, userMetadataPrefix)
 		if !ok || name == "" {
@@ -57,13 +90,24 @@ func objectHeadersFromFields(fields map[string]string) (storage.ObjectHeaders, e
 			h.UserMetadata = map[string]string{}
 		}
 		h.UserMetadata[name] = v
+	}
+
+	if err := checkUserMetadataSize(h.UserMetadata); err != nil {
+		return storage.ObjectHeaders{}, err
+	}
+	return h, nil
+}
+
+func checkUserMetadataSize(metadata map[string]string) error {
+	size := 0
+	for name, v := range metadata {
 		size += len(name) + len(v)
 	}
 
 	if size > maxUserMetadataBytes {
-		return storage.ObjectHeaders{}, fmt.Errorf("%w: %d bytes, limit %d", errMetadataTooLarge, size, maxUserMetadataBytes)
+		return fmt.Errorf("%w: %d bytes, limit %d", errMetadataTooLarge, size, maxUserMetadataBytes)
 	}
-	return h, nil
+	return nil
 }
 
 func storedContentEncoding(raw string) string {
@@ -80,20 +124,19 @@ func storedContentEncoding(raw string) string {
 }
 
 func writeStoredObjectHeaders(c *fiber.Ctx, h storage.ObjectHeaders) {
-	stored := map[string]string{
-		fiber.HeaderContentDisposition: h.ContentDisposition,
-		fiber.HeaderContentEncoding:    h.ContentEncoding,
-		fiber.HeaderContentLanguage:    h.ContentLanguage,
-		fiber.HeaderExpires:            h.Expires,
-	}
-	for name, v := range stored {
-		if v != "" {
-			c.Set(name, v)
-		}
-	}
+	setIfPresent(c, fiber.HeaderContentDisposition, h.ContentDisposition)
+	setIfPresent(c, fiber.HeaderContentEncoding, h.ContentEncoding)
+	setIfPresent(c, fiber.HeaderContentLanguage, h.ContentLanguage)
+	setIfPresent(c, fiber.HeaderExpires, h.Expires)
 
 	for k, v := range h.UserMetadata {
 		c.Set(userMetadataPrefix+k, v)
+	}
+}
+
+func setIfPresent(c *fiber.Ctx, name, value string) {
+	if value != "" {
+		c.Set(name, value)
 	}
 }
 

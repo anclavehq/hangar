@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -250,6 +251,9 @@ func uploadBodyErrorResponse(c *fiber.Ctx, err error, resource string) (bool, er
 		return true, writeError(c, fiber.StatusLengthRequired, "MissingContentLength", err.Error(), resource)
 	case errors.Is(err, ErrDecodedLengthInvalid):
 		return true, writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), resource)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		c.Context().SetConnectionClose()
+		return true, writeError(c, fiber.StatusBadRequest, "RequestTimeout", "Your socket connection to the server was not read from or written to within the timeout period.", resource)
 	}
 	return false, nil
 }

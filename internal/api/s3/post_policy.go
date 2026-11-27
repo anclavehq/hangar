@@ -148,6 +148,7 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		ContentType:     contentType,
 		Headers:         headers,
 		DeferObjectHash: true,
+		Ctx:             c.Context(),
 	})
 	if putErr != nil {
 		if errors.Is(putErr, object.ErrObjectLockHeld) {

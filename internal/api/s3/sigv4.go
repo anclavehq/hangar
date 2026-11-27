@@ -1,7 +1,7 @@
 package s3
 
 import (
-	"crypto/hmac"
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/valyala/fasthttp"
 )
 
 const (
@@ -34,6 +37,14 @@ const (
 	PayloadStreamingTrailer         = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER"
 	PayloadStreamingUnsignedTrailer = "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
 	emptyStringSHA256               = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	amzHeaderPrefix      = "x-amz-"
+	scopeDateLayout      = "20060102"
+	signatureQueryParam  = "X-Amz-Signature"
+	upperHexDigits       = "0123456789ABCDEF"
+	sha256BlockSize      = 64
+	signingBufferInitCap = 1024
+	canonicalQueryStack  = 16
 )
 
 var (
@@ -50,9 +61,9 @@ var (
 	ErrSigV4ScopeDate          = errors.New("sigv4: credential scope date does not match X-Amz-Date")
 )
 
-var cryptographicallyBoundHeaders = map[string]bool{
-	"x-amz-content-sha256": true,
-	"x-amz-date":           true,
+var cryptographicallyBoundHeaders = []string{
+	"x-amz-content-sha256",
+	"x-amz-date",
 }
 
 var presignSensitiveHeaderPrefixes = []string{
@@ -86,6 +97,78 @@ type Request struct {
 	Path     string
 	RawQuery string
 	Headers  http.Header
+
+	source headerSource
+}
+
+type headerSource interface {
+	first(name string) string
+	appendCanonicalValues(dst []byte, lowerName string) []byte
+	visitNames(visit func(name []byte))
+}
+
+func (r *Request) headerSource() headerSource {
+	if r.source != nil {
+		return r.source
+	}
+	return httpHeaderSource(r.Headers)
+}
+
+type httpHeaderSource http.Header
+
+func (h httpHeaderSource) first(name string) string {
+	return http.Header(h).Get(name)
+}
+
+func (h httpHeaderSource) appendCanonicalValues(dst []byte, lowerName string) []byte {
+	for i, v := range http.Header(h).Values(http.CanonicalHeaderKey(lowerName)) {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = appendCollapsedWhitespace(dst, strings.TrimSpace(v))
+	}
+	return dst
+}
+
+func (h httpHeaderSource) visitNames(visit func(name []byte)) {
+	for name := range h {
+		visit([]byte(name))
+	}
+}
+
+type fasthttpHeaderSource struct {
+	req *fasthttp.Request
+}
+
+func (s fasthttpHeaderSource) first(name string) string {
+	return string(s.req.Header.Peek(name))
+}
+
+func (s fasthttpHeaderSource) appendCanonicalValues(dst []byte, lowerName string) []byte {
+	found := false
+	for name, value := range s.req.Header.All() {
+		if !equalFoldASCII(name, lowerName) {
+			continue
+		}
+
+		if found {
+			dst = append(dst, ',')
+		}
+		dst = appendCollapsedWhitespace(dst, bytes.TrimSpace(value))
+		found = true
+	}
+
+	if !found && lowerName == "host" {
+		dst = appendCollapsedWhitespace(dst, bytes.TrimSpace(s.req.Host()))
+	}
+
+	return dst
+}
+
+func (s fasthttpHeaderSource) visitNames(visit func(name []byte)) {
+	for name := range s.req.Header.All() {
+		visit(name)
+	}
 }
 
 func RequestFromHTTP(r *http.Request) *Request {
@@ -111,48 +194,42 @@ func ParseAuthorization(value string) (*AuthHeader, error) {
 	}
 
 	rest := strings.TrimSpace(value[len(signingAlgorithm):])
-	parts := strings.Split(rest, ",")
 	out := &AuthHeader{}
-	seen := map[string]bool{}
+	var seenCredential, seenSignedHeaders, seenSignature bool
 
-	for _, p := range parts {
-		kv := strings.SplitN(strings.TrimSpace(p), "=", 2)
-		if len(kv) != 2 {
+	for more := true; more; {
+		var part string
+		part, rest, more = strings.Cut(rest, ",")
+
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
 			return nil, ErrSigV4Malformed
 		}
 
-		k := strings.TrimSpace(kv[0])
-		v := strings.TrimSpace(kv[1])
-		seen[k] = true
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
 
 		switch k {
 		case "Credential":
-			scope := strings.Split(v, "/")
-			if len(scope) != 5 {
-				return nil, ErrSigV4Malformed
-			}
-
-			out.AccessKeyID = scope[0]
-			out.Date = scope[1]
-			out.Region = scope[2]
-			out.Service = scope[3]
-
-			if scope[4] != scopeTerminator {
+			seenCredential = true
+			if !parseCredentialScope(v, out) {
 				return nil, ErrSigV4Malformed
 			}
 
 		case "SignedHeaders":
+			seenSignedHeaders = true
 			if v == "" {
 				return nil, ErrSigV4Malformed
 			}
 			out.SignedHeaders = strings.Split(v, ";")
 
 		case "Signature":
+			seenSignature = true
 			out.Signature = v
 		}
 	}
 
-	if !seen["Credential"] || !seen["SignedHeaders"] || !seen["Signature"] {
+	if !seenCredential || !seenSignedHeaders || !seenSignature {
 		return nil, ErrSigV4Malformed
 	}
 
@@ -163,41 +240,67 @@ func ParseAuthorization(value string) (*AuthHeader, error) {
 	return out, nil
 }
 
-func canonicalURI(path string) string {
-	if path == "" {
-		return "/"
+func parseCredentialScope(credential string, out *AuthHeader) bool {
+	if strings.Count(credential, "/") != 4 {
+		return false
 	}
 
-	segments := strings.Split(path, "/")
-	for i, s := range segments {
-		segments[i] = uriEncode(s, false)
+	accessKeyID, rest, _ := strings.Cut(credential, "/")
+	date, rest, _ := strings.Cut(rest, "/")
+	region, rest, _ := strings.Cut(rest, "/")
+	service, terminator, _ := strings.Cut(rest, "/")
+
+	out.AccessKeyID = accessKeyID
+	out.Date = date
+	out.Region = region
+	out.Service = service
+
+	return terminator == scopeTerminator
+}
+
+func canonicalURI(path string) string {
+	return string(appendCanonicalURI(nil, path))
+}
+
+func appendCanonicalURI(dst []byte, path string) []byte {
+	if path == "" {
+		return append(dst, '/')
 	}
-	return strings.Join(segments, "/")
+	return appendURIEncoded(dst, path, false)
 }
 
 func canonicalQuery(raw string) string {
+	return string(appendCanonicalQuery(nil, raw, ""))
+}
+
+type queryPair struct {
+	key   string
+	value string
+}
+
+func compareQueryPairs(a, b queryPair) int {
+	if c := strings.Compare(a.key, b.key); c != 0 {
+		return c
+	}
+	return strings.Compare(a.value, b.value)
+}
+
+func appendCanonicalQuery(dst []byte, raw, excludeParam string) []byte {
 	if raw == "" {
-		return ""
+		return dst
 	}
 
-	pairs := strings.Split(raw, "&")
-	type kv struct{ k, v string }
-	items := make([]kv, 0, len(pairs))
+	var stack [canonicalQueryStack]queryPair
+	items := stack[:0]
 
-	for _, p := range pairs {
-		if p == "" {
+	for rest := raw; rest != ""; {
+		var p string
+		p, rest, _ = strings.Cut(rest, "&")
+		if p == "" || isQueryParam(p, excludeParam) {
 			continue
 		}
 
-		eq := strings.IndexByte(p, '=')
-		var k, v string
-		if eq < 0 {
-			k = p
-			v = ""
-		} else {
-			k = p[:eq]
-			v = p[eq+1:]
-		}
+		k, v, _ := strings.Cut(p, "=")
 
 		kd, err := url.QueryUnescape(k)
 		if err != nil {
@@ -209,167 +312,295 @@ func canonicalQuery(raw string) string {
 			vd = v
 		}
 
-		items = append(items, kv{uriEncode(kd, true), uriEncode(vd, true)})
+		items = append(items, queryPair{key: uriEncode(kd, true), value: uriEncode(vd, true)})
 	}
 
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].k == items[j].k {
-			return items[i].v < items[j].v
-		}
-		return items[i].k < items[j].k
-	})
+	slices.SortStableFunc(items, compareQueryPairs)
 
-	out := make([]string, len(items))
 	for i, it := range items {
-		out[i] = it.k + "=" + it.v
+		if i > 0 {
+			dst = append(dst, '&')
+		}
+		dst = append(dst, it.key...)
+		dst = append(dst, '=')
+		dst = append(dst, it.value...)
 	}
 
-	return strings.Join(out, "&")
+	return dst
+}
+
+func isQueryParam(pair, name string) bool {
+	if name == "" {
+		return false
+	}
+	return pair == name || len(pair) > len(name) && pair[len(name)] == '=' && pair[:len(name)] == name
+}
+
+func queryFirst(raw, name string) string {
+	for rest := raw; rest != ""; {
+		var pair string
+		pair, rest, _ = strings.Cut(rest, "&")
+		if pair == "" || strings.Contains(pair, ";") {
+			continue
+		}
+
+		k, v, _ := strings.Cut(pair, "=")
+
+		key, err := url.QueryUnescape(k)
+		if err != nil || key != name {
+			continue
+		}
+
+		value, err := url.QueryUnescape(v)
+		if err != nil {
+			continue
+		}
+
+		return value
+	}
+
+	return ""
+}
+
+func isURIUnreserved(c byte, encodeSlash bool) bool {
+	switch {
+	case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
+		return true
+	case c == '-' || c == '_' || c == '.' || c == '~':
+		return true
+	case c == '/':
+		return !encodeSlash
+	default:
+		return false
+	}
 }
 
 func uriEncode(s string, encodeSlash bool) string {
-	var b strings.Builder
-	b.Grow(len(s))
-
+	escapes := 0
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-
-		switch {
-		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
-			b.WriteByte(c)
-		case c == '-' || c == '_' || c == '.' || c == '~':
-			b.WriteByte(c)
-		case c == '/' && !encodeSlash:
-			b.WriteByte(c)
-		default:
-			fmt.Fprintf(&b, "%%%02X", c)
+		if !isURIUnreserved(s[i], encodeSlash) {
+			escapes++
 		}
 	}
+
+	if escapes == 0 {
+		return s
+	}
+
+	var b strings.Builder
+	b.Grow(len(s) + 2*escapes)
+
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isURIUnreserved(c, encodeSlash) {
+			continue
+		}
+
+		b.WriteString(s[start:i])
+		b.Write([]byte{'%', upperHexDigits[c>>4], upperHexDigits[c&0x0f]})
+		start = i + 1
+	}
+	b.WriteString(s[start:])
 
 	return b.String()
 }
 
-func canonicalHeaders(headers http.Header, signed []string) (string, string, error) {
+func appendURIEncoded(dst []byte, s string, encodeSlash bool) []byte {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isURIUnreserved(c, encodeSlash) {
+			dst = append(dst, c)
+			continue
+		}
+		dst = append(dst, '%', upperHexDigits[c>>4], upperHexDigits[c&0x0f])
+	}
+	return dst
+}
+
+func normalizeSignedHeaders(signed []string) []string {
+	if isNormalizedSignedHeaders(signed) {
+		return signed
+	}
+
 	lowSigned := make([]string, len(signed))
 	for i, s := range signed {
 		lowSigned[i] = strings.ToLower(strings.TrimSpace(s))
 	}
 
 	sort.Strings(lowSigned)
-
-	var b strings.Builder
-	for _, name := range lowSigned {
-		values := headerValuesCanon(headers, name)
-		if values == "" {
-			return "", "", fmt.Errorf("%w: signed header %q missing", ErrSigV4Malformed, name)
-		}
-
-		b.WriteString(name)
-		b.WriteByte(':')
-		b.WriteString(values)
-		b.WriteByte('\n')
-	}
-
-	return b.String(), strings.Join(lowSigned, ";"), nil
+	return lowSigned
 }
 
-func headerValuesCanon(headers http.Header, name string) string {
-	canonName := http.CanonicalHeaderKey(name)
-	vals := headers.Values(canonName)
-
-	if len(vals) == 0 && strings.EqualFold(name, "host") {
-		if h := headers.Get(headerHost); h != "" {
-			vals = []string{h}
+func isNormalizedSignedHeaders(signed []string) bool {
+	for i, s := range signed {
+		if i > 0 && signed[i-1] > s {
+			return false
+		}
+		for j := 0; j < len(s); j++ {
+			c := s[j]
+			if c >= 'A' && c <= 'Z' || c == ' ' || c == '\t' || c >= 0x80 {
+				return false
+			}
+		}
+		if strings.TrimSpace(s) != s {
+			return false
 		}
 	}
+	return true
+}
 
-	if len(vals) == 0 {
-		return ""
+func appendCanonicalHeaders(dst []byte, src headerSource, lowSigned []string) ([]byte, error) {
+	for _, name := range lowSigned {
+		dst = append(dst, name...)
+		dst = append(dst, ':')
+
+		start := len(dst)
+		dst = src.appendCanonicalValues(dst, name)
+		if len(dst) == start {
+			return dst, fmt.Errorf("%w: signed header %q missing", ErrSigV4Malformed, name)
+		}
+
+		dst = append(dst, '\n')
 	}
 
-	out := make([]string, len(vals))
-	for i, v := range vals {
-		out[i] = collapseWhitespace(v)
-	}
-
-	return strings.Join(out, ",")
+	return dst, nil
 }
 
 func collapseWhitespace(s string) string {
-	s = strings.TrimSpace(s)
+	return string(appendCollapsedWhitespace(nil, strings.TrimSpace(s)))
+}
 
-	var b strings.Builder
-	b.Grow(len(s))
-
+func appendCollapsedWhitespace[T string | []byte](dst []byte, s T) []byte {
 	prevSpace := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == ' ' || c == '\t' {
 			if !prevSpace {
-				b.WriteByte(' ')
+				dst = append(dst, ' ')
 				prevSpace = true
 			}
 			continue
 		}
 
 		prevSpace = false
-		b.WriteByte(c)
+		dst = append(dst, c)
 	}
 
-	return b.String()
+	return dst
+}
+
+func equalFoldASCII(b []byte, lower string) bool {
+	if len(b) != len(lower) {
+		return false
+	}
+
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+func hasPrefixFoldASCII(b []byte, lowerPrefix string) bool {
+	return len(b) >= len(lowerPrefix) && equalFoldASCII(b[:len(lowerPrefix)], lowerPrefix)
+}
+
+func appendSignedHeadersList(dst []byte, lowSigned []string) []byte {
+	for i, name := range lowSigned {
+		if i > 0 {
+			dst = append(dst, ';')
+		}
+		dst = append(dst, name...)
+	}
+	return dst
+}
+
+func appendCanonicalRequest(dst []byte, r *Request, lowSigned []string, payloadHash, excludeQueryParam string) ([]byte, error) {
+	dst = append(dst, r.Method...)
+	dst = append(dst, '\n')
+	dst = appendCanonicalURI(dst, r.Path)
+	dst = append(dst, '\n')
+	dst = appendCanonicalQuery(dst, r.RawQuery, excludeQueryParam)
+	dst = append(dst, '\n')
+
+	dst, err := appendCanonicalHeaders(dst, r.headerSource(), lowSigned)
+	if err != nil {
+		return dst, err
+	}
+
+	dst = append(dst, '\n')
+	dst = appendSignedHeadersList(dst, lowSigned)
+	dst = append(dst, '\n')
+	dst = append(dst, payloadHash...)
+
+	return dst, nil
 }
 
 func CanonicalRequest(r *Request, signedHeaders []string, payloadHash string) (string, string, error) {
-	hdrs, signedJoined, err := canonicalHeaders(r.Headers, signedHeaders)
+	lowSigned := normalizeSignedHeaders(signedHeaders)
+
+	cr, err := appendCanonicalRequest(nil, r, lowSigned, payloadHash, "")
 	if err != nil {
 		return "", "", err
 	}
 
-	cr := r.Method + "\n" +
-		canonicalURI(r.Path) + "\n" +
-		canonicalQuery(r.RawQuery) + "\n" +
-		hdrs + "\n" +
-		signedJoined + "\n" +
-		payloadHash
-
-	return cr, signedJoined, nil
+	return string(cr), strings.Join(lowSigned, ";"), nil
 }
 
-func signedHeaderSet(signed []string) map[string]bool {
-	set := make(map[string]bool, len(signed))
-	for _, name := range signed {
-		set[strings.ToLower(strings.TrimSpace(name))] = true
+func containsHeaderName(lowSigned []string, name []byte) bool {
+	for _, s := range lowSigned {
+		if equalFoldASCII(name, s) {
+			return true
+		}
 	}
-	return set
+	return false
 }
 
-func requireSignedHost(signed map[string]bool) error {
-	if !signed["host"] {
+func requireSignedHost(lowSigned []string) error {
+	if !slices.Contains(lowSigned, "host") {
 		return ErrSigV4HostNotSigned
 	}
 	return nil
 }
 
-func unsignedHeaders(headers http.Header, signed map[string]bool, mustBeSigned func(name string) bool) []string {
+func unsignedHeaders(src headerSource, lowSigned []string, mustBeSigned func(name []byte) bool) []string {
 	var out []string
-	for name := range headers {
-		lower := strings.ToLower(name)
-		if signed[lower] || !mustBeSigned(lower) {
-			continue
+	src.visitNames(func(name []byte) {
+		if !mustBeSigned(name) || containsHeaderName(lowSigned, name) {
+			return
 		}
-		out = append(out, lower)
-	}
+
+		lower := strings.ToLower(string(name))
+		if !slices.Contains(out, lower) {
+			out = append(out, lower)
+		}
+	})
 	sort.Strings(out)
 	return out
 }
 
-func isAmzHeaderRequiringSignature(name string) bool {
-	return strings.HasPrefix(name, "x-amz-") && !cryptographicallyBoundHeaders[name]
+func isAmzHeaderRequiringSignature(name []byte) bool {
+	if !hasPrefixFoldASCII(name, amzHeaderPrefix) {
+		return false
+	}
+	for _, bound := range cryptographicallyBoundHeaders {
+		if equalFoldASCII(name, bound) {
+			return false
+		}
+	}
+	return true
 }
 
-func isPresignSensitiveHeader(name string) bool {
+func isPresignSensitiveHeader(name []byte) bool {
 	for _, prefix := range presignSensitiveHeaderPrefixes {
-		if strings.HasPrefix(name, prefix) {
+		if hasPrefixFoldASCII(name, prefix) {
 			return true
 		}
 	}
@@ -377,7 +608,9 @@ func isPresignSensitiveHeader(name string) bool {
 }
 
 func checkScopeDate(scopeDate string, requestTime time.Time) error {
-	if want := requestTime.UTC().Format("20060102"); scopeDate != want {
+	var buf [len(scopeDateLayout)]byte
+	want := requestTime.UTC().AppendFormat(buf[:0], scopeDateLayout)
+	if scopeDate != string(want) {
 		return fmt.Errorf("%w: scope %q, request %q", ErrSigV4ScopeDate, scopeDate, want)
 	}
 	return nil
@@ -389,14 +622,67 @@ func sha256Hex(s string) string {
 }
 
 func StringToSign(amzDate, date, region, service, canonicalReqHash string) string {
-	scope := date + "/" + region + "/" + service + "/" + scopeTerminator
-	return signingAlgorithm + "\n" + amzDate + "\n" + scope + "\n" + canonicalReqHash
+	return string(appendStringToSign(nil, amzDate, date, region, service, canonicalReqHash))
+}
+
+func appendStringToSign[T string | []byte](dst []byte, amzDate, date, region, service string, canonicalReqHash T) []byte {
+	dst = append(dst, signingAlgorithm...)
+	dst = append(dst, '\n')
+	dst = append(dst, amzDate...)
+	dst = append(dst, '\n')
+	dst = append(dst, date...)
+	dst = append(dst, '/')
+	dst = append(dst, region...)
+	dst = append(dst, '/')
+	dst = append(dst, service...)
+	dst = append(dst, '/')
+	dst = append(dst, scopeTerminator...)
+	dst = append(dst, '\n')
+	dst = append(dst, canonicalReqHash...)
+	return dst
+}
+
+var signingBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, signingBufferInitCap)
+		return &b
+	},
+}
+
+func hmacSHA256Sum[T string | []byte](key []byte, data T) [sha256.Size]byte {
+	if len(key) > sha256BlockSize {
+		hashed := sha256.Sum256(key)
+		key = hashed[:]
+	}
+
+	bp := signingBufferPool.Get().(*[]byte)
+	buf := (*bp)[:0]
+
+	var pad [sha256BlockSize]byte
+	copy(pad[:], key)
+	for i := range pad {
+		pad[i] ^= 0x36
+	}
+	buf = append(buf, pad[:]...)
+	buf = append(buf, data...)
+	inner := sha256.Sum256(buf)
+
+	*bp = buf[:0]
+	signingBufferPool.Put(bp)
+
+	var outer [sha256BlockSize + sha256.Size]byte
+	copy(outer[:], key)
+	for i := 0; i < sha256BlockSize; i++ {
+		outer[i] ^= 0x5c
+	}
+	copy(outer[sha256BlockSize:], inner[:])
+
+	return sha256.Sum256(outer[:])
 }
 
 func hmacSHA256(key, data []byte) []byte {
-	m := hmac.New(sha256.New, key)
-	m.Write(data)
-	return m.Sum(nil)
+	sum := hmacSHA256Sum(key, data)
+	return sum[:]
 }
 
 type signingKeyScope struct {
@@ -443,7 +729,51 @@ func deriveSigningKey(secret, date, region, service string) []byte {
 }
 
 func Sign(stringToSign string, signingKey []byte) string {
-	return hex.EncodeToString(hmacSHA256(signingKey, []byte(stringToSign)))
+	sig := signHex(stringToSign, signingKey)
+	return string(sig[:])
+}
+
+func signHex[T string | []byte](stringToSign T, signingKey []byte) [2 * sha256.Size]byte {
+	sum := hmacSHA256Sum(signingKey, stringToSign)
+
+	var out [2 * sha256.Size]byte
+	hex.Encode(out[:], sum[:])
+	return out
+}
+
+func signatureMatches(expected []byte, got string) bool {
+	if len(expected) != len(got) {
+		return false
+	}
+
+	var diff byte
+	for i := range expected {
+		diff |= expected[i] ^ got[i]
+	}
+	return subtle.ConstantTimeByteEq(diff, 0) == 1
+}
+
+func computeSignature(r *Request, lowSigned []string, payloadHash, excludeQueryParam, amzDate string, ah *AuthHeader, key []byte) ([2 * sha256.Size]byte, error) {
+	bp := signingBufferPool.Get().(*[]byte)
+	defer func() {
+		*bp = (*bp)[:0]
+		signingBufferPool.Put(bp)
+	}()
+
+	cr, err := appendCanonicalRequest((*bp)[:0], r, lowSigned, payloadHash, excludeQueryParam)
+	*bp = cr
+	if err != nil {
+		return [2 * sha256.Size]byte{}, err
+	}
+
+	crSum := sha256.Sum256(cr)
+	var crHex [2 * sha256.Size]byte
+	hex.Encode(crHex[:], crSum[:])
+
+	sts := appendStringToSign(cr[:0], amzDate, ah.Date, ah.Region, ah.Service, crHex[:])
+	*bp = sts
+
+	return signHex(sts, key), nil
 }
 
 func parseAmzDate(s string) (time.Time, error) {
@@ -456,11 +786,11 @@ func parseAmzDate(s string) (time.Time, error) {
 type SecretLookup func(accessKeyID string) (secret string, err error)
 
 func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error) {
-	authVal := r.Headers.Get(headerAuthorization)
-	if authVal == "" {
-		if q, _ := url.ParseQuery(r.RawQuery); q.Get("X-Amz-Signature") != "" {
-			return verifyPresigned(r, q, lookup, now)
-		}
+	src := r.headerSource()
+
+	authVal := src.first(headerAuthorization)
+	if authVal == "" && queryFirst(r.RawQuery, signatureQueryParam) != "" {
+		return verifyPresigned(r, lookup, now)
 	}
 
 	ah, err := ParseAuthorization(authVal)
@@ -471,9 +801,9 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 		return nil, fmt.Errorf("%w: wrong service %q", ErrSigV4Malformed, ah.Service)
 	}
 
-	amzDate := r.Headers.Get(headerAmzDate)
+	amzDate := src.first(headerAmzDate)
 	if amzDate == "" {
-		amzDate = r.Headers.Get(headerDate)
+		amzDate = src.first(headerDate)
 	}
 	if amzDate == "" {
 		return nil, ErrSigV4MissingDate
@@ -488,11 +818,11 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 		return nil, err
 	}
 
-	signed := signedHeaderSet(ah.SignedHeaders)
-	if err := requireSignedHost(signed); err != nil {
+	lowSigned := normalizeSignedHeaders(ah.SignedHeaders)
+	if err := requireSignedHost(lowSigned); err != nil {
 		return nil, err
 	}
-	if missing := unsignedHeaders(r.Headers, signed, isAmzHeaderRequiringSignature); len(missing) > 0 {
+	if missing := unsignedHeaders(src, lowSigned, isAmzHeaderRequiringSignature); len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrSigV4UnsignedHeaders, strings.Join(missing, ", "))
 	}
 
@@ -506,7 +836,7 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 		}
 	}
 
-	payloadHash := r.Headers.Get(headerContentSHA256)
+	payloadHash := src.first(headerContentSHA256)
 	if payloadHash == "" {
 		return nil, ErrSigV4MissingPayloadHash
 	}
@@ -527,16 +857,13 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 		return nil, ErrSigV4UnknownKey
 	}
 
-	cr, _, err := CanonicalRequest(r, ah.SignedHeaders, payloadHash)
+	key := DeriveSigningKey(secret, ah.Date, ah.Region, ah.Service)
+	expected, err := computeSignature(r, lowSigned, payloadHash, "", amzDate, ah, key)
 	if err != nil {
 		return nil, err
 	}
 
-	sts := StringToSign(amzDate, ah.Date, ah.Region, ah.Service, sha256Hex(cr))
-	key := DeriveSigningKey(secret, ah.Date, ah.Region, ah.Service)
-	expected := Sign(sts, key)
-
-	if subtle.ConstantTimeCompare([]byte(expected), []byte(ah.Signature)) != 1 {
+	if !signatureMatches(expected[:], ah.Signature) {
 		return nil, ErrSigV4BadSignature
 	}
 
@@ -548,35 +875,26 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 	return ah, nil
 }
 
-func verifyPresigned(r *Request, q url.Values, lookup SecretLookup, now time.Time) (*AuthHeader, error) {
-	if q.Get("X-Amz-Algorithm") != signingAlgorithm {
+func verifyPresigned(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error) {
+	if queryFirst(r.RawQuery, "X-Amz-Algorithm") != signingAlgorithm {
 		return nil, ErrSigV4Malformed
 	}
 
-	credential := q.Get("X-Amz-Credential")
-	scope := strings.Split(credential, "/")
-	if len(scope) != 5 || scope[4] != scopeTerminator {
+	ah := &AuthHeader{Signature: queryFirst(r.RawQuery, signatureQueryParam)}
+	if !parseCredentialScope(queryFirst(r.RawQuery, "X-Amz-Credential"), ah) {
 		return nil, ErrSigV4Malformed
-	}
-
-	ah := &AuthHeader{
-		AccessKeyID: scope[0],
-		Date:        scope[1],
-		Region:      scope[2],
-		Service:     scope[3],
-		Signature:   q.Get("X-Amz-Signature"),
 	}
 	if ah.Service != scopeService {
 		return nil, fmt.Errorf("%w: wrong service %q", ErrSigV4Malformed, ah.Service)
 	}
 
-	signedHeadersRaw := q.Get("X-Amz-SignedHeaders")
+	signedHeadersRaw := queryFirst(r.RawQuery, "X-Amz-SignedHeaders")
 	if signedHeadersRaw == "" {
 		return nil, ErrSigV4Malformed
 	}
 	ah.SignedHeaders = strings.Split(signedHeadersRaw, ";")
 
-	amzDate := q.Get("X-Amz-Date")
+	amzDate := queryFirst(r.RawQuery, "X-Amz-Date")
 	if amzDate == "" {
 		return nil, ErrSigV4MissingDate
 	}
@@ -590,15 +908,16 @@ func verifyPresigned(r *Request, q url.Values, lookup SecretLookup, now time.Tim
 		return nil, err
 	}
 
-	signed := signedHeaderSet(ah.SignedHeaders)
-	if err := requireSignedHost(signed); err != nil {
+	src := r.headerSource()
+	lowSigned := normalizeSignedHeaders(ah.SignedHeaders)
+	if err := requireSignedHost(lowSigned); err != nil {
 		return nil, err
 	}
-	if missing := unsignedHeaders(r.Headers, signed, isPresignSensitiveHeader); len(missing) > 0 {
+	if missing := unsignedHeaders(src, lowSigned, isPresignSensitiveHeader); len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrSigV4UnsignedHeaders, strings.Join(missing, ", "))
 	}
 
-	expiresStr := q.Get("X-Amz-Expires")
+	expiresStr := queryFirst(r.RawQuery, "X-Amz-Expires")
 	if expiresStr == "" {
 		return nil, ErrSigV4Malformed
 	}
@@ -628,44 +947,15 @@ func verifyPresigned(r *Request, q url.Values, lookup SecretLookup, now time.Tim
 		return nil, ErrSigV4UnknownKey
 	}
 
-	filteredRaw := stripQueryParam(r.RawQuery, "X-Amz-Signature")
-	canonReq := &Request{
-		Method:   r.Method,
-		Path:     r.Path,
-		RawQuery: filteredRaw,
-		Headers:  r.Headers,
-	}
-
-	cr, _, err := CanonicalRequest(canonReq, ah.SignedHeaders, PayloadUnsigned)
+	key := DeriveSigningKey(secret, ah.Date, ah.Region, ah.Service)
+	expected, err := computeSignature(r, lowSigned, PayloadUnsigned, signatureQueryParam, amzDate, ah, key)
 	if err != nil {
 		return nil, err
 	}
 
-	sts := StringToSign(amzDate, ah.Date, ah.Region, ah.Service, sha256Hex(cr))
-	key := DeriveSigningKey(secret, ah.Date, ah.Region, ah.Service)
-	expected := Sign(sts, key)
-
-	if subtle.ConstantTimeCompare([]byte(expected), []byte(ah.Signature)) != 1 {
+	if !signatureMatches(expected[:], ah.Signature) {
 		return nil, ErrSigV4BadSignature
 	}
 
 	return ah, nil
-}
-
-func stripQueryParam(raw, name string) string {
-	if raw == "" {
-		return ""
-	}
-
-	var out []string
-	prefix := name + "="
-
-	for _, p := range strings.Split(raw, "&") {
-		if p == name || strings.HasPrefix(p, prefix) {
-			continue
-		}
-		out = append(out, p)
-	}
-
-	return strings.Join(out, "&")
 }

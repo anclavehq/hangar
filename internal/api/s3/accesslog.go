@@ -2,21 +2,44 @@ package s3
 
 import (
 	"crypto/rand"
-	"encoding/hex"
+	"encoding/binary"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/accesslog"
 	"github.com/sowahq/hangar/internal/service/auth"
+	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/valyala/fasthttp"
 )
 
+var (
+	requestIDBase    = randomRequestIDBase()
+	requestIDCounter atomic.Uint64
+)
+
+func randomRequestIDBase() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:])
+}
+
+func nextRequestID() string {
+	const hexDigits = "0123456789abcdef"
+
+	v := requestIDBase + requestIDCounter.Add(1)
+	var out [16]byte
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i] = hexDigits[v&0xf]
+		v >>= 4
+	}
+	return string(out[:])
+}
+
 func accessLogMiddleware(c *fiber.Ctx) error {
 	start := time.Now()
-	var reqIDBytes [8]byte
-	_, _ = rand.Read(reqIDBytes[:])
-	reqID := hex.EncodeToString(reqIDBytes[:])
+	reqID := nextRequestID()
 	c.Locals("s3_req_id", reqID)
 
 	c.Set("x-amz-request-id", reqID)
@@ -29,9 +52,9 @@ func accessLogMiddleware(c *fiber.Ctx) error {
 		return err
 	}
 
-	var accessKey string
-	if k, ok := c.Locals("s3_key").(*auth.S3Key); ok && k != nil {
-		accessKey = k.AccessKeyID
+	accessKey, ok := loggableRequester(c)
+	if !ok || !bucketLoggingEnabled(bucketName) {
+		return err
 	}
 
 	accesslog.Enqueue(accesslog.Record{
@@ -51,6 +74,23 @@ func accessLogMiddleware(c *fiber.Ctx) error {
 	})
 
 	return err
+}
+
+func loggableRequester(c *fiber.Ctx) (string, bool) {
+	if k, ok := c.Locals("s3_key").(*auth.S3Key); ok && k != nil {
+		return k.AccessKeyID, true
+	}
+
+	anonymous, _ := c.Locals("s3_anonymous").(bool)
+	return "", anonymous && c.Response().StatusCode() < fiber.StatusBadRequest
+}
+
+func bucketLoggingEnabled(name string) bool {
+	cfg, err := bucket.CachedLogging(name)
+	if err != nil {
+		return true
+	}
+	return cfg != nil && cfg.TargetBucket != name
 }
 
 func responseBodyBytes(resp *fasthttp.Response) int64 {

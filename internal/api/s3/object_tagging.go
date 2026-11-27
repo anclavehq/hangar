@@ -64,7 +64,10 @@ func handlePutObjectTagging(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	body := c.Body()
+	body, err := readControlBody(c)
+	if err != nil {
+		return controlBodyError(c, err, "/"+name+"/"+key)
+	}
 	if len(body) == 0 {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "empty tagging body", "/"+name+"/"+key)
 	}

@@ -41,6 +41,7 @@ func Upload(c *fiber.Ctx) error {
 		Key:           key,
 		Body:          bodyStream,
 		ContentLength: contentLength,
+		Ctx:           c.Context(),
 	}
 
 	result, err := object.PutObject(req)
@@ -50,6 +51,9 @@ func Upload(c *fiber.Ctx) error {
 		}
 		if errors.Is(err, object.ErrInsufficientStorage) {
 			return response.Error(c, fiber.StatusInsufficientStorage, "Insufficient storage on node")
+		}
+		if errors.Is(err, object.ErrServerBusy) {
+			return response.Error(c, fiber.StatusServiceUnavailable, "Server busy, retry later")
 		}
 		if errors.Is(err, object.ErrLengthRequired) {
 			return response.Error(c, fiber.StatusLengthRequired, "Content-Length required")
