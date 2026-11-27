@@ -14,6 +14,8 @@ func newIngestBuffers(chunkSize int) *ingestBuffers {
 		return newHeapIngestBuffers()
 	}
 
+	_ = syscall.Madvise(region, syscall.MADV_NOHUGEPAGE)
+
 	return &ingestBuffers{
 		frame:  region[:frameLen:frameLen],
 		out:    region[frameLen : frameLen+chunkHeaderLen : frameLen+outLen],
