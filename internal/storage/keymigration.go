@@ -1,12 +1,10 @@
 package storage
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
-	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
 
 	"github.com/sowahq/hangar/internal/database"
@@ -21,7 +19,7 @@ const (
 type keyFamily struct {
 	prefix    string
 	hasSuffix bool
-	rewrite   func(raw []byte, key string) ([]byte, int64, error)
+	rewrite   func(raw []byte, key string) ([]byte, error)
 }
 
 var objectKeyFamilies = []keyFamily{
@@ -37,19 +35,21 @@ type KeyDecodeStats struct {
 }
 
 type escapedRecord struct {
-	family    keyFamily
-	sourceKey []byte
-	targetKey []byte
-	bucket    string
-	key       string
-	value     []byte
+	family     keyFamily
+	sourceKey  []byte
+	targetKey  []byte
+	bucket     string
+	escapedKey string
+	key        string
+	value      []byte
 }
 
 type keyDecodeBatch struct {
-	db      *database.PebbleDB
-	ops     []database.BatchOp
-	pending map[string][]byte
-	stats   *KeyDecodeStats
+	db       *database.PebbleDB
+	ops      []database.BatchOp
+	pending  map[string]struct{}
+	stats    *KeyDecodeStats
+	collided map[string]bool
 }
 
 func MigrateEscapedObjectKeys() (KeyDecodeStats, error) {
@@ -66,8 +66,9 @@ func MigrateEscapedObjectKeys() (KeyDecodeStats, error) {
 	}
 
 	if !complete {
+		collided := map[string]bool{}
 		for _, family := range objectKeyFamilies {
-			if err := migrateKeyFamily(db, family, &stats); err != nil {
+			if err := migrateKeyFamily(db, family, &stats, collided); err != nil {
 				return stats, fmt.Errorf("decode %s keys: %w", family.prefix, err)
 			}
 		}
@@ -84,14 +85,14 @@ func MigrateEscapedObjectKeys() (KeyDecodeStats, error) {
 	return stats, nil
 }
 
-func migrateKeyFamily(db *database.PebbleDB, family keyFamily, stats *KeyDecodeStats) error {
+func migrateKeyFamily(db *database.PebbleDB, family keyFamily, stats *KeyDecodeStats, collided map[string]bool) error {
 	it, err := db.NewIteratorWithPrefix([]byte(family.prefix))
 	if err != nil {
 		return fmt.Errorf("open iterator: %w", err)
 	}
 	defer it.Close()
 
-	batch := &keyDecodeBatch{db: db, pending: map[string][]byte{}, stats: stats}
+	batch := &keyDecodeBatch{db: db, pending: map[string]struct{}{}, stats: stats, collided: collided}
 	currentBucket := ""
 
 	for it.First(); it.Valid(); it.Next() {
@@ -155,66 +156,62 @@ func parseEscapedRecord(family keyFamily, pebbleKey []byte) (escapedRecord, bool
 	}
 
 	return escapedRecord{
-		family:    family,
-		sourceKey: append([]byte(nil), pebbleKey...),
-		targetKey: []byte(family.prefix + bucket + "/" + decoded + suffix),
-		bucket:    bucket,
-		key:       decoded,
+		family:     family,
+		sourceKey:  append([]byte(nil), pebbleKey...),
+		targetKey:  []byte(family.prefix + bucket + "/" + decoded + suffix),
+		bucket:     bucket,
+		escapedKey: rawKey,
+		key:        decoded,
 	}, true
 }
 
 func (b *keyDecodeBatch) add(rec escapedRecord) error {
-	value, sourceTime, err := rec.family.rewrite(rec.value, rec.key)
+	objectID := rec.bucket + "/" + rec.escapedKey
+	if b.collided[objectID] {
+		b.stats.Collisions++
+		return nil
+	}
+
+	value, err := rec.family.rewrite(rec.value, rec.key)
 	if err != nil {
 		return fmt.Errorf("rewrite %q: %w", rec.sourceKey, err)
 	}
 
-	existing, found, err := b.lookupTarget(rec.targetKey)
+	found, err := b.targetExists(rec.targetKey)
 	if err != nil {
 		return err
 	}
 
 	if found {
+		b.collided[objectID] = true
 		b.stats.Collisions++
-		keepSource := sourceTime > recordTimestamp(rec.family, existing)
-		log.Warn().
-			Str("source", string(rec.sourceKey)).
-			Str("target", string(rec.targetKey)).
-			Bool("kept_source", keepSource).
-			Msg("escaped and decoded object keys collide; keeping the newest record")
-
-		if !keepSource {
-			value = nil
-		}
-	}
-
-	if value != nil {
-		b.ops = append(b.ops, database.BatchOp{Key: rec.targetKey, Value: value})
-		b.pending[string(rec.targetKey)] = value
+		log.Error().
+			Str("escaped", string(rec.sourceKey)).
+			Str("decoded", string(rec.targetKey)).
+			Msg("Escaped and decoded object keys collide; both are kept, the escaped record stays under its literal name")
+		return nil
 	}
 
 	b.ops = append(b.ops,
+		database.BatchOp{Key: rec.targetKey, Value: value},
 		database.BatchOp{Key: rec.sourceKey, Delete: true},
 		database.BatchOp{Key: keyDecodeTargetMarker(rec.targetKey), Value: []byte{1}},
 	)
+	b.pending[string(rec.targetKey)] = struct{}{}
 	b.stats.Migrated++
 	return nil
 }
 
-func (b *keyDecodeBatch) lookupTarget(target []byte) ([]byte, bool, error) {
-	if v, ok := b.pending[string(target)]; ok {
-		return v, true, nil
+func (b *keyDecodeBatch) targetExists(target []byte) (bool, error) {
+	if _, ok := b.pending[string(target)]; ok {
+		return true, nil
 	}
 
-	v, err := b.db.Get(target)
-	if errors.Is(err, pebble.ErrNotFound) {
-		return nil, false, nil
-	}
+	exists, err := b.db.Exist(target)
 	if err != nil {
-		return nil, false, fmt.Errorf("read %q: %w", target, err)
+		return false, fmt.Errorf("read %q: %w", target, err)
 	}
-
-	return v, true, nil
+	return exists, nil
 }
 
 func (b *keyDecodeBatch) commit() error {
@@ -231,41 +228,33 @@ func (b *keyDecodeBatch) commit() error {
 	return nil
 }
 
-func rewriteMetadataKey(raw []byte, key string) ([]byte, int64, error) {
+func rewriteMetadataKey(raw []byte, key string) ([]byte, error) {
 	m, err := DecodeMetadata(raw)
 	if err != nil {
-		return nil, 0, fmt.Errorf("decode record: %w", err)
+		return nil, fmt.Errorf("decode record: %w", err)
 	}
 
 	m.Key = key
-	return encodeMetadata(m), m.CreatedAt, nil
+	return encodeMetadata(m), nil
 }
 
-func rewriteMultipartHeaderKey(raw []byte, key string) ([]byte, int64, error) {
+func rewriteMultipartHeaderKey(raw []byte, key string) ([]byte, error) {
 	h, err := decodeMultipartHeader(raw)
 	if err != nil {
-		return nil, 0, fmt.Errorf("decode record: %w", err)
+		return nil, fmt.Errorf("decode record: %w", err)
 	}
 
 	h.Key = key
-	return encodeMultipartHeader(h), h.CreatedAt, nil
+	return encodeMultipartHeader(h), nil
 }
 
-func reencodeMultipartPart(raw []byte, _ string) ([]byte, int64, error) {
+func reencodeMultipartPart(raw []byte, _ string) ([]byte, error) {
 	p, err := decodeMultipartPart(raw)
 	if err != nil {
-		return nil, 0, fmt.Errorf("decode record: %w", err)
+		return nil, fmt.Errorf("decode record: %w", err)
 	}
 
-	return encodeMultipartPart(p), p.UploadedAt, nil
-}
-
-func recordTimestamp(family keyFamily, raw []byte) int64 {
-	_, t, err := family.rewrite(raw, "")
-	if err != nil {
-		return 0
-	}
-	return t
+	return encodeMultipartPart(p), nil
 }
 
 func keyDecodeTargetMarker(target []byte) []byte {

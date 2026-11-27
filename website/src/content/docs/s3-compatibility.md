@@ -18,7 +18,7 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 
 The key is the percent-decoded request path after the bucket, byte for byte, as on AWS S3. A key sent as `a%28b%29` is stored, listed and returned as `a(b)`. `+` in the path is a literal plus, not a space. Paths are not normalized: `//`, `/./`, `/../` and a trailing `/` are part of the key. A path with an invalid percent escape is rejected with `400 InvalidURI`. The native HTTP API decodes keys the same way, so both APIs address the same object.
 
-Earlier releases stored the still-escaped path as the key. On the first start of a single-node server, a one-time migration rewrites those records (current object, versions, multipart uploads and parts) to the decoded key. If both the escaped and the decoded form exist, the record with the newest timestamp is kept and the collision is logged. Cluster mode skips this migration: legacy objects keep their escaped name there and stay addressable by requesting that literal name.
+Earlier releases stored the still-escaped path as the key. On the first start of a single-node server, a one-time migration rewrites those records (current object, versions, multipart uploads and parts) to the decoded key. If both the escaped and the decoded form exist, nothing is deleted: the decoded object stays as it is, the escaped object keeps its escaped name with its versions and uploads and stays addressable by requesting that literal name, and the collision is logged at error level. The migration does not retry collisions on later starts. Cluster mode skips this migration: legacy objects keep their escaped name there and stay addressable by requesting that literal name.
 
 ## Authentication
 

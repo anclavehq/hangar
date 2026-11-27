@@ -85,15 +85,15 @@ func TestMigrateEscapedObjectKeysFamilies(t *testing.T) {
 	assertNoKeyDecodeTargets(t)
 }
 
-func TestMigrateEscapedObjectKeysCollisionKeepsNewest(t *testing.T) {
+func TestMigrateEscapedObjectKeysCollisionKeepsBothRecords(t *testing.T) {
 	tests := []struct {
 		name      string
 		escapedAt int64
 		decodedAt int64
-		wantChunk string
 	}{
-		{name: "escaped newer wins", escapedAt: 20, decodedAt: 10, wantChunk: "escaped"},
-		{name: "decoded newer wins", escapedAt: 10, decodedAt: 20, wantChunk: "decoded"},
+		{name: "escaped newer", escapedAt: 20, decodedAt: 10},
+		{name: "decoded newer", escapedAt: 10, decodedAt: 20},
+		{name: "same timestamp", escapedAt: 10, decodedAt: 10},
 	}
 
 	for _, tc := range tests {
@@ -106,26 +106,44 @@ func TestMigrateEscapedObjectKeysCollisionKeepsNewest(t *testing.T) {
 			if err := StoreMetadataInBucket("bk", &Metadatas{Key: "k(", ChunkHashes: []string{"decoded"}, CreatedAt: tc.decodedAt}); err != nil {
 				t.Fatalf("seed decoded: %v", err)
 			}
+			if err := StoreObjectVersion("bk", &Metadatas{Key: "k%28", VersionID: "v-escaped", ChunkHashes: []string{"escaped"}, CreatedAt: tc.escapedAt}); err != nil {
+				t.Fatalf("seed escaped version: %v", err)
+			}
 
 			stats, err := MigrateEscapedObjectKeys()
 			if err != nil {
 				t.Fatalf("migrate: %v", err)
 			}
-			if stats.Collisions != 1 {
-				t.Fatalf("collisions = %d, want 1", stats.Collisions)
+			if stats.Collisions == 0 || stats.Migrated != 0 {
+				t.Fatalf("stats = %+v, want collisions and nothing migrated", stats)
 			}
 
-			m, err := GetMetadataFromBucket("bk", "k(")
-			if err != nil {
-				t.Fatalf("get decoded: %v", err)
+			records := []struct {
+				key   string
+				chunk string
+			}{
+				{key: "k(", chunk: "decoded"},
+				{key: "k%28", chunk: "escaped"},
 			}
-			if m.ChunkHashes[0] != tc.wantChunk || m.Key != "k(" {
-				t.Fatalf("kept %+v, want chunk %q", m, tc.wantChunk)
+			for _, r := range records {
+				m, err := GetMetadataFromBucket("bk", r.key)
+				if err != nil {
+					t.Fatalf("get %q after migration: %v", r.key, err)
+				}
+				if m.Key != r.key || m.ChunkHashes[0] != r.chunk {
+					t.Fatalf("record %q = %+v, want chunk %q", r.key, m, r.chunk)
+				}
 			}
 
-			if _, err := GetMetadataFromBucket("bk", "k%28"); !errors.Is(err, ErrMetadataNotFound) {
-				t.Fatalf("escaped record still present: err=%v", err)
+			v, err := GetObjectVersion("bk", "k%28", "v-escaped")
+			if err != nil || v.ChunkHashes[0] != "escaped" {
+				t.Fatalf("escaped version moved or lost: %+v err=%v", v, err)
 			}
+
+			if stats, err := MigrateEscapedObjectKeys(); err != nil || stats.Collisions != 0 {
+				t.Fatalf("collision retried after completion: stats=%+v err=%v", stats, err)
+			}
+			assertNoKeyDecodeTargets(t)
 		})
 	}
 }
