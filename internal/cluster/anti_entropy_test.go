@@ -36,8 +36,8 @@ func TestRunAntiEntropyNoPeers(t *testing.T) {
 	defer rt.Stop()
 
 	hash := "feedface000000000000000000000000000000000000000000000000beefcafe"
-	if err := storage.IncrementChunkRefs([]string{hash}); err != nil {
-		t.Fatalf("inc: %v", err)
+	if err := (storage.LocalChunkStore{}).PutRaw(hash, []byte("payload")); err != nil {
+		t.Fatalf("seed chunk: %v", err)
 	}
 
 	stats, err := rt.RunAntiEntropy(ctx)

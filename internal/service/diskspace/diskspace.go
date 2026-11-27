@@ -17,10 +17,14 @@ const usageCacheTTL = 30 * time.Second
 
 var (
 	usageMu        sync.Mutex
-	usageBytes     int64
+	usageBytes     int64 = unknownUsage
 	usageMeasured  time.Time
 	usageMeasuring bool
+
+	measureUsage = measureDir
 )
+
+const unknownUsage = -1
 
 type Stats struct {
 	DataPath     string
@@ -94,31 +98,25 @@ func Check(extra int64) error {
 
 func cachedNodeUsage(dataPath string) int64 {
 	usageMu.Lock()
+	defer usageMu.Unlock()
 
-	if !usageMeasured.IsZero() && time.Since(usageMeasured) < usageCacheTTL {
-		v := usageBytes
-		usageMu.Unlock()
-		return v
+	stale := usageMeasured.IsZero() || time.Since(usageMeasured) >= usageCacheTTL
+	if stale && !usageMeasuring {
+		usageMeasuring = true
+		go refreshUsage(dataPath)
 	}
 
-	if usageMeasuring {
-		v := usageBytes
-		usageMu.Unlock()
-		return v
-	}
+	return usageBytes
+}
 
-	usageMeasuring = true
-	usageMu.Unlock()
-
-	measured := measureDir(dataPath)
+func refreshUsage(dataPath string) {
+	measured := measureUsage(dataPath)
 
 	usageMu.Lock()
 	usageBytes = measured
 	usageMeasured = time.Now()
 	usageMeasuring = false
 	usageMu.Unlock()
-
-	return measured
 }
 
 func measureDir(root string) int64 {
@@ -152,5 +150,6 @@ func measureDir(root string) int64 {
 func InvalidateUsageCache() {
 	usageMu.Lock()
 	usageMeasured = time.Time{}
+	usageBytes = unknownUsage
 	usageMu.Unlock()
 }

@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/sowahq/hangar/internal/config"
@@ -20,7 +22,43 @@ import (
 const (
 	MinPartNumber = 1
 	MaxPartNumber = 10000
+
+	uploadLockStripes = 64
 )
+
+var uploadLocks [uploadLockStripes]sync.Mutex
+
+func lockUpload(uploadID string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(uploadID))
+	mu := &uploadLocks[h.Sum32()%uploadLockStripes]
+	mu.Lock()
+	return mu.Unlock
+}
+
+func multipartHeaderFor(bucket, key, uploadID string) (*storage.MultipartHeader, error) {
+	header, err := storage.GetMultipartHeader(bucket, key, uploadID)
+	if err != nil {
+		if errors.Is(err, storage.ErrMultipartNotFound) {
+			return nil, ErrMultipartNotFound
+		}
+		return nil, err
+	}
+	return header, nil
+}
+
+func storeUploadedPart(bucket, key, uploadID string, part *storage.MultipartPart) error {
+	unlock := lockUpload(uploadID)
+	defer unlock()
+
+	if _, err := multipartHeaderFor(bucket, key, uploadID); err != nil {
+		return err
+	}
+	if err := storage.StoreMultipartPart(bucket, key, uploadID, part); err != nil {
+		return fmt.Errorf("failed to store part %d of upload %s: %w", part.PartNumber, uploadID, err)
+	}
+	return nil
+}
 
 var (
 	ErrInvalidPartNumber = errors.New("invalid part number")
@@ -33,10 +71,17 @@ var (
 )
 
 type InitiateMultipartRequest struct {
-	Bucket      string
-	Key         string
-	ContentType string
-	SSE         *SSERequest
+	Bucket            string
+	Key               string
+	ContentType       string
+	SSE               *SSERequest
+	Headers           storage.ObjectHeaders
+	Tags              []storage.Tag
+	ChecksumAlgorithm string
+
+	ObjectLockMode             string
+	ObjectLockRetainUntilMilli int64
+	ObjectLockLegalHold        bool
 }
 
 type InitiateMultipartResponse struct {
@@ -62,11 +107,19 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 		return nil, fmt.Errorf("failed to generate upload id: %w", err)
 	}
 	h := &storage.MultipartHeader{
-		UploadID:    uploadID,
-		Bucket:      req.Bucket,
-		Key:         req.Key,
-		ContentType: req.ContentType,
-		CreatedAt:   time.Now().UnixMilli(),
+		UploadID:          uploadID,
+		Bucket:            req.Bucket,
+		Key:               req.Key,
+		ContentType:       req.ContentType,
+		CreatedAt:         time.Now().UnixMilli(),
+		ChecksumAlgorithm: req.ChecksumAlgorithm,
+
+		ObjectLockMode:             req.ObjectLockMode,
+		ObjectLockRetainUntilMilli: req.ObjectLockRetainUntilMilli,
+		ObjectLockLegalHold:        req.ObjectLockLegalHold,
+
+		Tags:          req.Tags,
+		ObjectHeaders: req.Headers,
 	}
 
 	if req.SSE != nil && req.SSE.Algorithm != SSEAlgoNone {
@@ -98,6 +151,9 @@ type UploadPartRequest struct {
 	Body       io.Reader
 	SSE        *SSERequest
 
+	ContentLength int64
+	BodyMD5       func() []byte
+
 	ChecksumAlgorithm string
 	ChecksumValue     string
 }
@@ -116,44 +172,29 @@ func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
 		return nil, ErrInvalidPartNumber
 	}
 
-	if err := diskspace.Check(0); err != nil {
+	if err := diskspace.Check(req.ContentLength); err != nil {
 		return nil, ErrInsufficientStorage
 	}
 
-	header, err := storage.GetMultipartHeader(req.Bucket, req.Key, req.UploadID)
+	header, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID)
 	if err != nil {
-		if errors.Is(err, storage.ErrMultipartNotFound) {
-			return nil, ErrMultipartNotFound
-		}
 		return nil, err
 	}
 
-	encParams, encErr := uploadPartEncryptParams(header, req)
+	encParams, keySalt, encErr := uploadPartEncryptParams(header, req)
 	if encErr != nil {
 		return nil, encErr
 	}
 
-	teeReader, etagFn := newMD5ETagReader(req.Body)
+	teeReader, etagFn := newMD5ETagReader(req.Body, req.BodyMD5)
 
-	chunks, _, size, err := storage.ChunkAndHashOpts(teeReader, config.ChunksPath(), encParams)
+	chunks, size, err := storage.ChunkObject(teeReader, encParams)
 	if err != nil {
 		return nil, fmt.Errorf("failed to chunk part: %w", err)
 	}
-
-	if err := storage.IncrementChunkRefs(chunks); err != nil {
-		storage.UnmarkChunksPending(chunks)
-		return nil, fmt.Errorf("failed to increment chunk refs: %w", err)
-	}
-
-	storage.UnmarkChunksPending(chunks)
+	defer storage.UnpinChunks(chunks)
 
 	etag := etagFn()
-
-	if existing, err := storage.GetMultipartPart(req.Bucket, req.Key, req.UploadID, req.PartNumber); err == nil {
-		if err := storage.DecrementChunkRefs(existing.ChunkHashes); err != nil {
-			return nil, fmt.Errorf("failed to decrement chunk refs of replaced part: %w", err)
-		}
-	}
 
 	part := &storage.MultipartPart{
 		PartNumber:        req.PartNumber,
@@ -161,13 +202,15 @@ func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
 		ETag:              etag,
 		ChunkHashes:       chunks,
 		UploadedAt:        time.Now().UnixMilli(),
+		ChunkSize:         int64(config.ChunkSize()),
 		ChecksumAlgorithm: req.ChecksumAlgorithm,
 		ChecksumValue:     req.ChecksumValue,
 	}
-	if err := storage.StoreMultipartPart(req.Bucket, req.Key, req.UploadID, part); err != nil {
-		if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-			return nil, fmt.Errorf("failed to store part (%v) and rollback chunkrefs: %w", err, rbErr)
-		}
+	if encParams != nil {
+		part.SSENoncePrefix = encParams.NoncePrefix
+		part.SSEKeySalt = keySalt
+	}
+	if err := storeUploadedPart(req.Bucket, req.Key, req.UploadID, part); err != nil {
 		return nil, err
 	}
 
@@ -186,14 +229,15 @@ type CompleteMultipartRequest struct {
 	UploadID      string
 	Parts         []int
 	ExpectedETags map[int]string
+	Conditions    WriteConditions
 }
 
 func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error) {
-	header, err := storage.GetMultipartHeader(req.Bucket, req.Key, req.UploadID)
+	unlock := lockUpload(req.UploadID)
+	defer unlock()
+
+	header, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID)
 	if err != nil {
-		if errors.Is(err, storage.ErrMultipartNotFound) {
-			return nil, ErrMultipartNotFound
-		}
 		return nil, err
 	}
 
@@ -249,6 +293,9 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 	var partChunkCounts []int
 	var partETags []string
 	var partSizes []int64
+	var partNoncePrefixes [][]byte
+	var partKeySalts [][]byte
+	hasPartKeySalts := false
 	for _, p := range ordered {
 		totalSize += p.Size
 		allChunks = append(allChunks, p.ChunkHashes...)
@@ -256,6 +303,9 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		partChunkCounts = append(partChunkCounts, len(p.ChunkHashes))
 		partETags = append(partETags, p.ETag)
 		partSizes = append(partSizes, p.Size)
+		partNoncePrefixes = append(partNoncePrefixes, partNoncePrefix(header, p))
+		partKeySalts = append(partKeySalts, p.SSEKeySalt)
+		hasPartKeySalts = hasPartKeySalts || len(p.SSEKeySalt) > 0
 	}
 
 	info, _ := bucket.GetBucket(req.Bucket)
@@ -281,12 +331,6 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 	combinedHash := stripETagQuotes(finalETag)
 	createdAt := time.Now().UnixMilli()
 
-	versioning := info != nil && info.VersioningEnabled
-	var versionID string
-	if versioning {
-		versionID = newVersionID()
-	}
-
 	contentType := header.ContentType
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -300,31 +344,36 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		CreatedAt:         createdAt,
 		ObjectHash:        combinedHash,
 		ChunkHashes:       allChunks,
-		VersionID:         versionID,
 		PartSizes:         partSizes,
+		ChunkSize:         commonPartChunkSize(ordered),
 		SSEAlgorithm:      header.SSEAlgorithm,
 		SSECustomerKeyMD5: header.SSECustomerKeyMD5,
 		SSESalt:           header.SSESalt,
 		SSENoncePrefix:    header.SSENoncePrefix,
 		SSEKeyID:          header.SSEKeyID,
+		ChecksumAlgorithm: header.ChecksumAlgorithm,
+		ChecksumValue:     multipartChecksum(header.ChecksumAlgorithm, ordered),
+
+		ObjectLockMode:             header.ObjectLockMode,
+		ObjectLockRetainUntilMilli: header.ObjectLockRetainUntilMilli,
+		ObjectLockLegalHold:        header.ObjectLockLegalHold,
+
+		Tags:          header.Tags,
+		ObjectHeaders: header.ObjectHeaders,
 	}
 
 	if header.SSEAlgorithm != SSEAlgoNone {
 		metadata.SSEPartNumbers = partNumbers
 		metadata.SSEPartChunkCounts = partChunkCounts
-	}
-
-	if versioning {
-		if err := storage.StoreObjectVersion(req.Bucket, metadata); err != nil {
-			return nil, fmt.Errorf("failed to store version: %w", err)
+		metadata.SSEPartNoncePrefixes = partNoncePrefixes
+		if hasPartKeySalts {
+			metadata.SSEPartKeySalts = partKeySalts
 		}
 	}
-	if err := storage.StoreMetadataInBucket(req.Bucket, metadata); err != nil {
-		return nil, fmt.Errorf("failed to store metadata: %w", err)
-	}
 
-	if _, err := storage.DeleteMultipart(req.Bucket, req.Key, req.UploadID); err != nil {
-		return nil, fmt.Errorf("failed to cleanup multipart state: %w", err)
+	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: req.UploadID}
+	if err := commitObjectWrite(write); err != nil {
+		return nil, fmt.Errorf("complete multipart upload %s: %w", req.UploadID, err)
 	}
 
 	metrics.MultipartInflightDec()
@@ -337,10 +386,34 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		ContentType:    metadata.ContentType,
 		CreatedAt:      createdAt,
 		ObjectHash:     combinedHash,
-		VersionID:      versionID,
+		VersionID:      metadata.VersionID,
 		SSEAlgorithm:   header.SSEAlgorithm,
 		SSECustomerMD5: header.SSECustomerKeyMD5,
+
+		ChecksumAlgorithm: metadata.ChecksumAlgorithm,
+		ChecksumValue:     metadata.ChecksumValue,
 	}, nil
+}
+
+func partNoncePrefix(header *storage.MultipartHeader, part *storage.MultipartPart) []byte {
+	if len(part.SSENoncePrefix) > 0 {
+		return part.SSENoncePrefix
+	}
+	return header.SSENoncePrefix
+}
+
+func commonPartChunkSize(parts []*storage.MultipartPart) int64 {
+	if len(parts) == 0 {
+		return 0
+	}
+
+	size := parts[0].ChunkSize
+	for _, p := range parts[1:] {
+		if p.ChunkSize != size {
+			return 0
+		}
+	}
+	return size
 }
 
 type AbortMultipartRequest struct {
@@ -350,24 +423,11 @@ type AbortMultipartRequest struct {
 }
 
 func AbortMultipart(req *AbortMultipartRequest) error {
-	if _, err := storage.GetMultipartHeader(req.Bucket, req.Key, req.UploadID); err != nil {
-		if errors.Is(err, storage.ErrMultipartNotFound) {
-			return ErrMultipartNotFound
-		}
+	unlock := lockUpload(req.UploadID)
+	defer unlock()
+
+	if _, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID); err != nil {
 		return err
-	}
-	parts, err := storage.ListMultipartParts(req.Bucket, req.Key, req.UploadID)
-	if err != nil {
-		return err
-	}
-	var allChunks []string
-	for _, p := range parts {
-		allChunks = append(allChunks, p.ChunkHashes...)
-	}
-	if len(allChunks) > 0 {
-		if err := storage.DecrementChunkRefs(allChunks); err != nil {
-			return fmt.Errorf("failed to decrement chunk refs: %w", err)
-		}
 	}
 	if _, err := storage.DeleteMultipart(req.Bucket, req.Key, req.UploadID); err != nil {
 		return err

@@ -19,9 +19,22 @@ const (
 	SSEAlgoS3   = "AES256"
 	SSEAlgoC    = "AES256-C"
 
-	hkdfInfoS3 = "hangar-sse-s3"
-	hkdfInfoC  = "hangar-sse-c"
+	hkdfInfoS3   = "hangar-sse-s3"
+	hkdfInfoC    = "hangar-sse-c"
+	hkdfInfoPart = "hangar-sse-part"
+
+	partKeySaltLen = 16
 )
+
+var partNoncePrefixSource = randomNoncePrefix
+
+func randomNoncePrefix() ([]byte, error) {
+	prefix := make([]byte, crypto.NoncePrefixLen)
+	if _, err := rand.Read(prefix); err != nil {
+		return nil, fmt.Errorf("part nonce rand: %w", err)
+	}
+	return prefix, nil
+}
 
 func constantTimeEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
@@ -38,9 +51,9 @@ var (
 )
 
 type SSERequest struct {
-	Algorithm        string
-	CustomerKey      []byte
-	CustomerKeyMD5   string
+	Algorithm      string
+	CustomerKey    []byte
+	CustomerKeyMD5 string
 }
 
 func ParseCustomerKey(b64Key, md5Header string) ([]byte, string, error) {
@@ -240,11 +253,36 @@ func ResolveReadKey(m *storage.Metadatas, req *SSERequest) ([]byte, error) {
 	return nil, ErrSSEAlgorithmInvalid
 }
 
-func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest) (*storage.EncryptParams, error) {
-	switch h.SSEAlgorithm {
-	case SSEAlgoNone:
-		return nil, nil
+func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest) (*storage.EncryptParams, []byte, error) {
+	if h.SSEAlgorithm == SSEAlgoNone {
+		return nil, nil, nil
+	}
 
+	uploadKey, err := uploadPartKey(h, req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	keySalt := make([]byte, partKeySaltLen)
+	if _, err := rand.Read(keySalt); err != nil {
+		return nil, nil, fmt.Errorf("part key salt rand: %w", err)
+	}
+
+	key, err := crypto.DeriveKey(uploadKey, keySalt, []byte(hkdfInfoPart))
+	if err != nil {
+		return nil, nil, fmt.Errorf("derive part %d key: %w", req.PartNumber, err)
+	}
+
+	noncePrefix, err := partNoncePrefixSource()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return &storage.EncryptParams{Key: key, NoncePrefix: noncePrefix, PartNumber: uint16(req.PartNumber)}, keySalt, nil
+}
+
+func uploadPartKey(h *storage.MultipartHeader, req *UploadPartRequest) ([]byte, error) {
+	switch h.SSEAlgorithm {
 	case SSEAlgoS3:
 		master, err := resolveSSEKey(h.SSEKeyID)
 		if err != nil {
@@ -254,7 +292,7 @@ func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest)
 		if err != nil {
 			return nil, fmt.Errorf("derive: %w", err)
 		}
-		return &storage.EncryptParams{Key: key, NoncePrefix: h.SSENoncePrefix, PartNumber: uint16(req.PartNumber)}, nil
+		return key, nil
 
 	case SSEAlgoC:
 		if req.SSE == nil || req.SSE.Algorithm != SSEAlgoC {
@@ -267,32 +305,58 @@ func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest)
 		if len(h.SSESalt) == 0 {
 			key := make([]byte, crypto.KeySize)
 			copy(key, req.SSE.CustomerKey)
-			return &storage.EncryptParams{Key: key, NoncePrefix: h.SSENoncePrefix, PartNumber: uint16(req.PartNumber)}, nil
+			return key, nil
 		}
 
 		key, err := crypto.DeriveKey(req.SSE.CustomerKey, h.SSESalt, []byte(hkdfInfoC))
 		if err != nil {
 			return nil, fmt.Errorf("derive: %w", err)
 		}
-		return &storage.EncryptParams{Key: key, NoncePrefix: h.SSENoncePrefix, PartNumber: uint16(req.PartNumber)}, nil
+		return key, nil
 	}
 
 	return nil, ErrSSEAlgorithmInvalid
 }
 
-func chunkPartLookup(m *storage.Metadatas, globalIdx int) (partNumber uint16, localIdx uint64) {
+type chunkPart struct {
+	index      int
+	number     uint16
+	localIndex uint64
+}
+
+func chunkPartLookup(m *storage.Metadatas, globalIdx int) chunkPart {
 	if len(m.SSEPartChunkCounts) == 0 {
-		return 1, uint64(globalIdx)
+		return chunkPart{index: 0, number: 1, localIndex: uint64(globalIdx)}
 	}
 
 	remaining := globalIdx
 	for i, count := range m.SSEPartChunkCounts {
 		if remaining < count {
-			return uint16(m.SSEPartNumbers[i]), uint64(remaining)
+			return chunkPart{index: i, number: uint16(m.SSEPartNumbers[i]), localIndex: uint64(remaining)}
 		}
 		remaining -= count
 	}
 
 	last := len(m.SSEPartChunkCounts) - 1
-	return uint16(m.SSEPartNumbers[last]), uint64(remaining)
+	return chunkPart{index: last, number: uint16(m.SSEPartNumbers[last]), localIndex: uint64(remaining)}
+}
+
+func chunkNonce(m *storage.Metadatas, part chunkPart, globalIdx int) ([]byte, error) {
+	prefix := m.SSENoncePrefix
+	if len(m.SSEPartNoncePrefixes) == len(m.SSEPartChunkCounts) && part.index < len(m.SSEPartNoncePrefixes) {
+		prefix = m.SSEPartNoncePrefixes[part.index]
+	}
+
+	nonce, err := crypto.ChunkNonce(prefix, storage.ChunkNonceIdx(part.number, part.localIndex))
+	if err != nil {
+		return nil, fmt.Errorf("chunk %d nonce: %w", globalIdx, err)
+	}
+	return nonce, nil
+}
+
+func partKeySalt(m *storage.Metadatas, part chunkPart) []byte {
+	if len(m.SSEPartKeySalts) != len(m.SSEPartChunkCounts) || part.index >= len(m.SSEPartKeySalts) {
+		return nil
+	}
+	return m.SSEPartKeySalts[part.index]
 }

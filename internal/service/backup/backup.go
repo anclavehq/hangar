@@ -31,7 +31,7 @@ var (
 	ErrInvalidBackup   = errors.New("invalid backup directory")
 )
 
-func Create(dataDir, outDir string) (*Manifest, error) {
+func Create(dataDir, outDir string) (m *Manifest, err error) {
 	if dataDir == "" || outDir == "" {
 		return nil, fmt.Errorf("dataDir and outDir are required")
 	}
@@ -53,23 +53,19 @@ func Create(dataDir, outDir string) (*Manifest, error) {
 		return nil, fmt.Errorf("mkdir out: %w", err)
 	}
 
-	db, err := database.NewPebbleDB(storeSrc)
-	if err != nil {
-		return nil, fmt.Errorf("open source store (is the server stopped?): %w", err)
-	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(outDir)
+		}
+	}()
 
 	storeDst := filepath.Join(outDir, "store")
-	if err := db.Checkpoint(storeDst); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("pebble checkpoint: %w", err)
-	}
-
-	if err := db.Close(); err != nil {
-		return nil, fmt.Errorf("close source store: %w", err)
+	if err := checkpointStore(dataDir, storeSrc, storeDst); err != nil {
+		return nil, err
 	}
 
 	chunksDst := filepath.Join(outDir, "chunks")
-	chunkFiles, chunkBytes, err := cloneTree(chunksSrc, chunksDst)
+	chunkFiles, chunkBytes, err := copyTree(chunksSrc, chunksDst)
 	if err != nil {
 		return nil, fmt.Errorf("copy chunks: %w", err)
 	}
@@ -79,7 +75,7 @@ func Create(dataDir, outDir string) (*Manifest, error) {
 		return nil, fmt.Errorf("size store: %w", err)
 	}
 
-	m := &Manifest{
+	m = &Manifest{
 		Version:    ManifestVersion,
 		CreatedAt:  time.Now().UTC(),
 		StoreBytes: storeBytes,
@@ -94,12 +90,41 @@ func Create(dataDir, outDir string) (*Manifest, error) {
 	return m, nil
 }
 
-func Restore(inDir, dataDir string) (*Manifest, error) {
+func checkpointStore(dataDir, storeSrc, storeDst string) error {
+	staging, err := os.MkdirTemp(dataDir, ".backup-checkpoint-")
+	if err != nil {
+		return fmt.Errorf("create checkpoint staging dir: %w", err)
+	}
+	defer os.RemoveAll(staging)
+
+	db, err := database.NewPebbleDB(storeSrc)
+	if err != nil {
+		return fmt.Errorf("open source store (is the server stopped?): %w", err)
+	}
+
+	checkpoint := filepath.Join(staging, "store")
+	if err := db.Checkpoint(checkpoint); err != nil {
+		_ = db.Close()
+		return fmt.Errorf("pebble checkpoint: %w", err)
+	}
+
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("close source store: %w", err)
+	}
+
+	if _, _, err := copyTree(checkpoint, storeDst); err != nil {
+		return fmt.Errorf("copy store checkpoint: %w", err)
+	}
+
+	return nil
+}
+
+func Restore(inDir, dataDir string) (m *Manifest, err error) {
 	if inDir == "" || dataDir == "" {
 		return nil, fmt.Errorf("inDir and dataDir are required")
 	}
 
-	m, err := readManifest(inDir)
+	m, err = readManifest(inDir)
 	if err != nil {
 		return nil, err
 	}
@@ -119,20 +144,26 @@ func Restore(inDir, dataDir string) (*Manifest, error) {
 		return nil, fmt.Errorf("mkdir data: %w", err)
 	}
 
-	if _, _, err := cloneTree(storeSrc, filepath.Join(dataDir, "store")); err != nil {
+	storeDst := filepath.Join(dataDir, "store")
+	chunksDst := filepath.Join(dataDir, "chunks")
+
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(storeDst)
+			_ = os.RemoveAll(chunksDst)
+		}
+	}()
+
+	if _, _, err := copyTree(storeSrc, storeDst); err != nil {
 		return nil, fmt.Errorf("restore store: %w", err)
 	}
 
-	if _, err := os.Stat(chunksSrc); err == nil {
-		if _, _, err := cloneTree(chunksSrc, filepath.Join(dataDir, "chunks")); err != nil {
-			return nil, fmt.Errorf("restore chunks: %w", err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("stat chunks src: %w", err)
-	} else {
-		if err := os.MkdirAll(filepath.Join(dataDir, "chunks"), 0o755); err != nil {
-			return nil, fmt.Errorf("mkdir chunks: %w", err)
-		}
+	if _, _, err := copyTree(chunksSrc, chunksDst); err != nil {
+		return nil, fmt.Errorf("restore chunks: %w", err)
+	}
+
+	if err := syncDir(dataDir); err != nil {
+		return nil, fmt.Errorf("sync data dir: %w", err)
 	}
 
 	return m, nil
@@ -161,7 +192,36 @@ func writeManifest(dir string, m *Manifest) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, ManifestFile), data, 0o644)
+
+	tmp := filepath.Join(dir, ManifestFile+".tmp")
+	if err := writeFileSync(tmp, data); err != nil {
+		return err
+	}
+
+	if err := os.Rename(tmp, filepath.Join(dir, ManifestFile)); err != nil {
+		return fmt.Errorf("rename manifest: %w", err)
+	}
+
+	return syncDir(dir)
+}
+
+func writeFileSync(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync %s: %w", path, err)
+	}
+
+	return f.Close()
 }
 
 func readManifest(dir string) (*Manifest, error) {
@@ -184,19 +244,19 @@ func readManifest(dir string) (*Manifest, error) {
 	return &m, nil
 }
 
-func cloneTree(src, dst string) (int64, int64, error) {
+func copyTree(src, dst string) (int64, int64, error) {
 	if _, err := os.Stat(src); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return 0, 0, os.MkdirAll(dst, 0o755)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return 0, 0, err
 		}
-		return 0, 0, err
-	}
-
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return 0, 0, err
+		if err := os.MkdirAll(dst, 0o755); err != nil {
+			return 0, 0, err
+		}
+		return 0, 0, syncDir(filepath.Dir(dst))
 	}
 
 	var files, bytes int64
+	dirs := []string{filepath.Dir(dst)}
 
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -210,6 +270,7 @@ func cloneTree(src, dst string) (int64, int64, error) {
 		target := filepath.Join(dst, rel)
 
 		if d.IsDir() {
+			dirs = append(dirs, target)
 			return os.MkdirAll(target, 0o755)
 		}
 
@@ -222,7 +283,7 @@ func cloneTree(src, dst string) (int64, int64, error) {
 			return err
 		}
 
-		if err := linkOrCopy(path, target, info.Mode()); err != nil {
+		if err := copyFile(path, target, info.Mode()); err != nil {
 			return err
 		}
 
@@ -230,32 +291,56 @@ func cloneTree(src, dst string) (int64, int64, error) {
 		bytes += info.Size()
 		return nil
 	})
-
-	return files, bytes, err
-}
-
-func linkOrCopy(src, dst string, mode fs.FileMode) error {
-	if err := os.Link(src, dst); err == nil {
-		return nil
+	if err != nil {
+		return files, bytes, err
 	}
 
+	for _, dir := range dirs {
+		if err := syncDir(dir); err != nil {
+			return files, bytes, err
+		}
+	}
+
+	return files, bytes, nil
+}
+
+func copyFile(src, dst string, mode fs.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("open %s: %w", src, err)
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode.Perm())
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
 	if err != nil {
-		return err
+		return fmt.Errorf("create %s: %w", dst, err)
 	}
 
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
-		return err
+		return fmt.Errorf("copy %s: %w", src, err)
+	}
+
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("sync %s: %w", dst, err)
 	}
 
 	return out.Close()
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open dir %s: %w", dir, err)
+	}
+
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync dir %s: %w", dir, err)
+	}
+
+	return f.Close()
 }
 
 func dirSize(dir string) (int64, error) {

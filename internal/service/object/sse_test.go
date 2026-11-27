@@ -14,6 +14,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
@@ -194,37 +195,66 @@ func TestGetSSECustomerOnS3Object(t *testing.T) {
 }
 
 func TestSSES3CiphertextOnDisk(t *testing.T) {
-	testutil.SetupServer(t)
-	setMaster(t)
+	marker := []byte("PLAINTEXT-MARKER-")
 
-	body := bytes.Repeat([]byte("PLAINTEXT-MARKER-"), 64)
-	if _, err := PutObject(&PutObjectRequest{Bucket: "b", Key: "k", Body: bytes.NewReader(body), SSE: &SSERequest{Algorithm: SSEAlgoS3}}); err != nil {
-		t.Fatalf("PutObject: %v", err)
+	tests := []struct {
+		name       string
+		body       []byte
+		wantInline bool
+	}{
+		{name: "inline object", body: bytes.Repeat(marker, 64), wantInline: true},
+		{name: "chunked object", body: bytes.Repeat(marker, storage.InlineMaxBytes/len(marker)+1)},
 	}
 
-	found := false
-	err := filepath.Walk(config.ChunksPath(), func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		data, rErr := os.ReadFile(path)
-		if rErr != nil {
-			return rErr
-		}
-		found = true
-		if bytes.Contains(data, []byte("PLAINTEXT-MARKER")) {
-			t.Fatalf("plaintext marker found in chunk file %s", path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if !found {
-		t.Fatal("no chunk files written")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testutil.SetupServer(t)
+			setMaster(t)
+
+			if _, err := PutObject(&PutObjectRequest{Bucket: "b", Key: "k", Body: bytes.NewReader(tc.body), SSE: &SSERequest{Algorithm: SSEAlgoS3}}); err != nil {
+				t.Fatalf("PutObject: %v", err)
+			}
+
+			m, err := storage.GetMetadataFromBucket("b", "k")
+			if err != nil {
+				t.Fatalf("metadata: %v", err)
+			}
+			if gotInline := m.InlineID != ""; gotInline != tc.wantInline {
+				t.Fatalf("inline=%v want %v", gotInline, tc.wantInline)
+			}
+			if !tc.wantInline && len(m.ChunkHashes) == 0 {
+				t.Fatal("no chunks written for chunked object")
+			}
+
+			err = filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
+				if err != nil || info.IsDir() {
+					return err
+				}
+				data, rErr := os.ReadFile(path)
+				if rErr != nil {
+					return rErr
+				}
+				if bytes.Contains(data, []byte("PLAINTEXT-MARKER")) {
+					t.Fatalf("plaintext marker found in %s", path)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("walk: %v", err)
+			}
+
+			got, err := GetObject(&GetObjectRequest{Bucket: "b", Key: "k", SSE: &SSERequest{Algorithm: SSEAlgoS3}})
+			if err != nil {
+				t.Fatalf("GetObject: %v", err)
+			}
+			body, err := io.ReadAll(got.Reader)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if !bytes.Equal(body, tc.body) {
+				t.Fatalf("round trip: got %d bytes want %d", len(body), len(tc.body))
+			}
+		})
 	}
 }
 

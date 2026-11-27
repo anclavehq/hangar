@@ -87,6 +87,15 @@ func ApplyDefaultRetentionIfMissing(bucketName string, in *RetentionInput) (*Ret
 }
 
 func mutateMetadata(bucketName, key, versionID string, mutator func(*storage.Metadatas) error) (*storage.Metadatas, error) {
+	unlock := lockObjectKey(bucketName, key)
+	defer unlock()
+
+	if versionID == NullVersionID {
+		if cur, err := storage.GetMetadataFromBucket(bucketName, key); err == nil && cur.VersionID == "" {
+			versionID = ""
+		}
+	}
+
 	if versionID != "" {
 		m, err := storage.GetObjectVersion(bucketName, key, versionID)
 		if err != nil {
@@ -102,7 +111,9 @@ func mutateMetadata(bucketName, key, versionID string, mutator func(*storage.Met
 		cur, curErr := storage.GetMetadataFromBucket(bucketName, key)
 		if curErr == nil && cur.VersionID == versionID {
 			if err := mutator(cur); err == nil {
-				_ = storage.StoreMetadataInBucket(bucketName, cur)
+				if err := storage.StoreMetadataInBucket(bucketName, cur); err != nil {
+					return nil, fmt.Errorf("store current metadata: %w", err)
+				}
 			}
 		}
 		return m, nil
@@ -123,7 +134,9 @@ func mutateMetadata(bucketName, key, versionID string, mutator func(*storage.Met
 		v, vErr := storage.GetObjectVersion(bucketName, key, m.VersionID)
 		if vErr == nil {
 			if err := mutator(v); err == nil {
-				_ = storage.StoreObjectVersion(bucketName, v)
+				if err := storage.StoreObjectVersion(bucketName, v); err != nil {
+					return nil, fmt.Errorf("store current version: %w", err)
+				}
 			}
 		}
 	}
@@ -139,11 +152,18 @@ func PutObjectRetention(bucketName, key, versionID string, in *RetentionInput, b
 		return ErrObjectLockBucketDisabled
 	}
 
-	if err := ValidateRetentionInput(in, time.Now().UnixMilli()); err != nil {
+	now := time.Now().UnixMilli()
+	if err := ValidateRetentionInput(in, now); err != nil {
 		return err
 	}
 
 	_, err = mutateMetadata(bucketName, key, versionID, func(m *storage.Metadatas) error {
+		if m.ObjectLockRetainUntilMilli <= now {
+			m.ObjectLockMode = in.Mode
+			m.ObjectLockRetainUntilMilli = in.RetainUntilMilli
+			return nil
+		}
+
 		if m.ObjectLockMode == bucket.ObjectLockModeCompliance {
 			if in.Mode != bucket.ObjectLockModeCompliance {
 				return ErrObjectLockModeDowngrade
@@ -169,7 +189,7 @@ func GetObjectRetention(bucketName, key, versionID string) (*RetentionInput, err
 	var m *storage.Metadatas
 	var err error
 	if versionID != "" {
-		m, err = storage.GetObjectVersion(bucketName, key, versionID)
+		m, err = GetVersionMetadata(bucketName, key, versionID)
 	} else {
 		m, err = storage.GetMetadataFromBucket(bucketName, key)
 	}
@@ -202,7 +222,7 @@ func GetObjectLegalHold(bucketName, key, versionID string) (bool, error) {
 	var m *storage.Metadatas
 	var err error
 	if versionID != "" {
-		m, err = storage.GetObjectVersion(bucketName, key, versionID)
+		m, err = GetVersionMetadata(bucketName, key, versionID)
 	} else {
 		m, err = storage.GetMetadataFromBucket(bucketName, key)
 	}

@@ -1,6 +1,7 @@
 package object
 
 import (
+	"crypto/cipher"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -29,7 +30,7 @@ func GetObject(req *GetObjectRequest) (*GetObjectResponse, error) {
 	var metadata *storage.Metadatas
 	var err error
 	if req.VersionID != "" {
-		metadata, err = storage.GetObjectVersion(req.Bucket, req.Key, req.VersionID)
+		metadata, err = GetVersionMetadata(req.Bucket, req.Key, req.VersionID)
 	} else {
 		metadata, err = storage.GetMetadataFromBucket(req.Bucket, req.Key)
 	}
@@ -55,18 +56,22 @@ func GetObject(req *GetObjectRequest) (*GetObjectResponse, error) {
 }
 
 func newReaderFor(m *storage.Metadatas, sse *SSERequest, startIdx int) (*ChunkReader, error) {
-	cr := &ChunkReader{
-		metadata:    m,
-		chunkHashes: m.ChunkHashes,
-		chunksPath:  config.ChunksPath(),
-		currentIdx:  startIdx,
-	}
+	cr := NewChunkReaderAt(m, startIdx)
 
 	key, err := ResolveReadKey(m, sse)
 	if err != nil {
 		return nil, err
 	}
-	cr.key = key
+	if key == nil {
+		return cr, nil
+	}
+
+	aead, err := crypto.NewAEAD(key)
+	if err != nil {
+		return nil, fmt.Errorf("init object cipher: %w", err)
+	}
+	cr.readKey = key
+	cr.aead = aead
 
 	return cr, nil
 }
@@ -76,7 +81,15 @@ func GetMetadata(bucket, key string) (*storage.Metadatas, error) {
 }
 
 func GetVersionMetadata(bucket, key, versionID string) (*storage.Metadatas, error) {
-	return storage.GetObjectVersion(bucket, key, versionID)
+	if versionID != NullVersionID {
+		return storage.GetObjectVersion(bucket, key, versionID)
+	}
+
+	current, err := currentObject(bucket, key)
+	if err != nil {
+		return nil, err
+	}
+	return lookupVersion(bucket, key, versionID, current)
 }
 
 type ObjectVersionInfo struct {
@@ -121,11 +134,16 @@ func ListVersions(bucket, key string) (*ListVersionsResponse, error) {
 }
 
 func NewChunkReaderAt(metadata *storage.Metadatas, startIdx int) *ChunkReader {
+	chunkHashes := metadata.ChunkHashes
+	if metadata.InlineID != "" {
+		chunkHashes = []string{metadata.InlineID}
+	}
+
 	return &ChunkReader{
-		metadata:    metadata,
-		chunkHashes: metadata.ChunkHashes,
-		chunksPath:  config.ChunksPath(),
-		currentIdx:  startIdx,
+		metadata:            metadata,
+		chunkHashes:         chunkHashes,
+		configuredChunkSize: int64(config.ChunkSize()),
+		currentIdx:          startIdx,
 	}
 }
 
@@ -142,12 +160,14 @@ func (cr *ChunkReader) SkipBytes(n int64) error {
 }
 
 type ChunkReader struct {
-	metadata    *storage.Metadatas
-	chunkHashes []string
-	chunksPath  string
-	currentIdx  int
-	current     io.ReadCloser
-	key         []byte
+	metadata            *storage.Metadatas
+	chunkHashes         []string
+	configuredChunkSize int64
+	currentIdx          int
+	current             io.ReadCloser
+	readKey             []byte
+	aead                cipher.AEAD
+	partAEADs           map[int]cipher.AEAD
 }
 
 func (cr *ChunkReader) Read(p []byte) (n int, err error) {
@@ -159,18 +179,7 @@ func (cr *ChunkReader) Read(p []byte) (n int, err error) {
 
 			hash := cr.chunkHashes[cr.currentIdx]
 
-			var rc io.ReadCloser
-			var openErr error
-			if cr.key != nil {
-				partNum, localIdx := chunkPartLookup(cr.metadata, cr.currentIdx)
-				nonce, nErr := crypto.ChunkNonce(cr.metadata.SSENoncePrefix, storage.ChunkNonceIdx(partNum, localIdx))
-				if nErr != nil {
-					return 0, fmt.Errorf("chunk nonce: %w", nErr)
-				}
-				rc, openErr = storage.OpenChunkEncrypted(hash, cr.key, nonce)
-			} else {
-				rc, openErr = storage.OpenChunk(hash)
-			}
+			rc, openErr := cr.openChunk(hash)
 			if openErr != nil {
 				return 0, fmt.Errorf("failed to open chunk %s: %w", hash, openErr)
 			}
@@ -192,6 +201,63 @@ func (cr *ChunkReader) Read(p []byte) (n int, err error) {
 		}
 		return n, err
 	}
+}
+
+func (cr *ChunkReader) openChunk(id string) (io.ReadCloser, error) {
+	isInline := cr.metadata.InlineID != ""
+
+	if cr.aead == nil {
+		if isInline {
+			return storage.OpenInline(id)
+		}
+		return storage.OpenChunk(id)
+	}
+
+	part := chunkPartLookup(cr.metadata, cr.currentIdx)
+
+	nonce, err := chunkNonce(cr.metadata, part, cr.currentIdx)
+	if err != nil {
+		return nil, err
+	}
+
+	aead, err := cr.partAEAD(part)
+	if err != nil {
+		return nil, err
+	}
+
+	if isInline {
+		return storage.OpenSealedInline(id, aead, nonce)
+	}
+
+	expectedLen := chunkPlainLength(cr.metadata, cr.currentIdx, cr.configuredChunkSize)
+	return storage.OpenSealedChunk(id, aead, nonce, expectedLen)
+}
+
+func (cr *ChunkReader) partAEAD(part chunkPart) (cipher.AEAD, error) {
+	salt := partKeySalt(cr.metadata, part)
+	if len(salt) == 0 {
+		return cr.aead, nil
+	}
+
+	if aead, ok := cr.partAEADs[part.index]; ok {
+		return aead, nil
+	}
+
+	key, err := crypto.DeriveKey(cr.readKey, salt, []byte(hkdfInfoPart))
+	if err != nil {
+		return nil, fmt.Errorf("derive part %d key: %w", part.number, err)
+	}
+
+	aead, err := crypto.NewAEAD(key)
+	if err != nil {
+		return nil, fmt.Errorf("init part %d cipher: %w", part.number, err)
+	}
+
+	if cr.partAEADs == nil {
+		cr.partAEADs = map[int]cipher.AEAD{}
+	}
+	cr.partAEADs[part.index] = aead
+	return aead, nil
 }
 
 func (cr *ChunkReader) Close() error {

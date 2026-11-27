@@ -65,16 +65,6 @@ func (localChunkAdapter) DeleteChunkReplica(hash string) error {
 	return storage.LocalChunkStore{}.Delete(hash)
 }
 
-type localRefcountAdapter struct{}
-
-func (localRefcountAdapter) IncRefs(opID string, hashes []string) error {
-	return storage.ApplyRefOp(opID, true, hashes)
-}
-
-func (localRefcountAdapter) DecRefs(opID string, hashes []string) error {
-	return storage.ApplyRefOp(opID, false, hashes)
-}
-
 type localLayoutAdapter struct{}
 
 func (localLayoutAdapter) GetLayout(version uint64) ([]byte, error) {

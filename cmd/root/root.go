@@ -2,12 +2,16 @@ package root
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	nethttp "net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 	auditCmd "github.com/sowahq/hangar/cmd/audit"
 	"github.com/sowahq/hangar/cmd/backup"
 	"github.com/sowahq/hangar/cmd/bucket"
@@ -19,24 +23,41 @@ import (
 	"github.com/sowahq/hangar/cmd/tokens"
 	"github.com/sowahq/hangar/internal/api/http"
 	metricsRouter "github.com/sowahq/hangar/internal/api/metrics"
+	pprofServer "github.com/sowahq/hangar/internal/api/pprof"
 	"github.com/sowahq/hangar/internal/api/s3"
 	"github.com/sowahq/hangar/internal/cluster"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/internal/memlimit"
 	"github.com/sowahq/hangar/internal/service/accesslog"
 	"github.com/sowahq/hangar/internal/service/audit"
 	gcService "github.com/sowahq/hangar/internal/service/gc"
 	lifecycleService "github.com/sowahq/hangar/internal/service/lifecycle"
 	metricsService "github.com/sowahq/hangar/internal/service/metrics"
+	"github.com/sowahq/hangar/internal/service/object"
 	scrubService "github.com/sowahq/hangar/internal/service/scrub"
 	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/urfave/cli/v2"
 )
 
 const shutdownTimeout = 30 * time.Second
+
+func applyMemoryLimit() {
+	result, err := memlimit.Apply(memlimit.CgroupRoot)
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to detect the container memory limit; Go soft memory limit left unset.")
+		return
+	}
+	if result.Source != memlimit.SourceCgroup {
+		return
+	}
+
+	log.Info().
+		Int64("cgroup_limit_bytes", result.CgroupLimit).
+		Int64("soft_limit_bytes", result.Limit).
+		Msg("Go soft memory limit derived from the container memory limit")
+}
 
 func Execute() {
 	app := &cli.App{
@@ -100,6 +121,8 @@ func Execute() {
 
 					log.Info().Msgf("Starting Hangar server with config file: %s", configPath)
 
+					applyMemoryLimit()
+
 					if err := config.LoadServerConfig(configPath); err != nil {
 						log.Error().Err(err).Msg("Failed to load configuration.")
 						return err
@@ -115,8 +138,8 @@ func Execute() {
 
 					log.Debug().Msgf("Created data directory: %s", config.ServerConfig().DataDirectory)
 
-					if err := storage.BootstrapChunkRefs(); err != nil {
-						log.Error().Err(err).Msg("Failed to bootstrap chunkref index.")
+					if err := migrateEscapedObjectKeys(); err != nil {
+						log.Error().Err(err).Msg("Failed to migrate escaped object keys.")
 						return err
 					}
 
@@ -173,6 +196,18 @@ func Execute() {
 						}()
 					}
 
+					var pprofSrv *nethttp.Server
+					pprofErr := make(chan error, 1)
+					if config.PprofEnabled() {
+						pprofSrv = pprofServer.NewServer()
+						go func() {
+							if err := pprofSrv.ListenAndServe(); !errors.Is(err, nethttp.ErrServerClosed) {
+								pprofErr <- fmt.Errorf("pprof listener %s: %w", pprofSrv.Addr, err)
+							}
+						}()
+						log.Warn().Str("addr", pprofSrv.Addr).Msg("pprof profiling endpoints enabled")
+					}
+
 					ctx, cancel := context.WithCancel(context.Background())
 
 					var clusterRuntime *cluster.Runtime
@@ -220,7 +255,6 @@ func Execute() {
 
 						storage.SetMetadataStore(cluster.NewClusteredMetadataStore(clusterRuntime.Cluster, clusterRuntime.Pool))
 						storage.SetChunkStore(cluster.NewClusteredChunkStore(clusterRuntime.Cluster, clusterRuntime.Pool))
-						storage.SetRefcountStore(cluster.NewClusteredRefcountStore(clusterRuntime.Cluster, clusterRuntime.Pool))
 
 						cl := clusterRuntime.Cluster
 						gcService.SetClusterLeaderCheck(cl.IsGCLeader)
@@ -269,6 +303,12 @@ func Execute() {
 					lifecycleDone := make(chan struct{})
 					go lifecycleService.StartScheduled(ctx, lifecycleDone)
 
+					objectHashDone := make(chan struct{})
+					go object.StartObjectHashBackfill(ctx, objectHashDone)
+
+					memoryReleaseDone := make(chan struct{})
+					go storage.StartIdleMemoryRelease(ctx, memoryReleaseDone)
+
 					diskDone := make(chan struct{})
 					if config.MetricsEnabled() {
 						go metricsService.StartDiskSampler(ctx, diskDone)
@@ -288,6 +328,8 @@ func Execute() {
 						log.Error().Err(err).Msg("S3 server exited unexpectedly")
 					case err := <-metricsErr:
 						log.Error().Err(err).Msg("Metrics server exited unexpectedly")
+					case err := <-pprofErr:
+						log.Error().Err(err).Msg("pprof server exited unexpectedly")
 					}
 
 					log.Info().Dur("timeout", shutdownTimeout).Msg("Shutting down Hangar...")
@@ -303,6 +345,11 @@ func Execute() {
 					if metricsApp != nil {
 						if err := metricsApp.ShutdownWithTimeout(shutdownTimeout); err != nil {
 							log.Error().Err(err).Msg("Metrics server shutdown error")
+						}
+					}
+					if pprofSrv != nil {
+						if err := pprofSrv.Close(); err != nil {
+							log.Error().Err(err).Msg("pprof server shutdown error")
 						}
 					}
 
@@ -327,6 +374,16 @@ func Execute() {
 					case <-lifecycleDone:
 					case <-time.After(shutdownTimeout):
 						log.Warn().Msg("Lifecycle goroutine did not exit within timeout")
+					}
+					select {
+					case <-memoryReleaseDone:
+					case <-time.After(shutdownTimeout):
+						log.Warn().Msg("Idle memory release did not exit within timeout")
+					}
+					select {
+					case <-objectHashDone:
+					case <-time.After(shutdownTimeout):
+						log.Warn().Msg("Object hash backfill did not exit within timeout")
 					}
 					select {
 					case <-diskDone:
@@ -360,4 +417,22 @@ func Execute() {
 		fmt.Fprintf(os.Stderr, "\nERROR: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func migrateEscapedObjectKeys() error {
+	if config.ClusterEnabled() {
+		log.Info().Msg("Cluster mode: legacy percent-escaped object keys are not migrated and keep their escaped names.")
+		return nil
+	}
+
+	stats, err := storage.MigrateEscapedObjectKeys()
+	if err != nil {
+		return err
+	}
+
+	if stats.Migrated > 0 {
+		log.Info().Int("migrated", stats.Migrated).Int("collisions", stats.Collisions).Msg("Decoded legacy percent-escaped object keys.")
+	}
+
+	return nil
 }

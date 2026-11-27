@@ -7,12 +7,22 @@ import (
 	"io"
 )
 
-func newMD5ETagReader(r io.Reader) (io.Reader, func() string) {
+func newMD5ETagReader(r io.Reader, precomputed func() []byte) (io.Reader, func() string) {
+	if precomputed != nil {
+		return r, func() string {
+			return quotedETag(precomputed())
+		}
+	}
+
 	h := md5.New()
 
 	return io.TeeReader(r, h), func() string {
-		return fmt.Sprintf("%q", hex.EncodeToString(h.Sum(nil)))
+		return quotedETag(h.Sum(nil))
 	}
+}
+
+func quotedETag(digest []byte) string {
+	return fmt.Sprintf("%q", hex.EncodeToString(digest))
 }
 
 func combineMD5PartETags(partETags []string) (string, error) {

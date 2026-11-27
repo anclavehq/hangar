@@ -1,12 +1,13 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/cockroachdb/pebble"
 )
+
+var ErrMetadataNotFound = errors.New("metadata not found")
 
 type Metadatas struct {
 	Key            string   `json:"key"`
@@ -19,14 +20,18 @@ type Metadatas struct {
 	VersionID      string   `json:"version_id,omitempty"`
 	IsDeleteMarker bool     `json:"is_delete_marker,omitempty"`
 	PartSizes      []int64  `json:"part_sizes,omitempty"`
+	ChunkSize      int64    `json:"chunk_size,omitempty"`
+	InlineID       string   `json:"inline_id,omitempty"`
 
-	SSEAlgorithm        string  `json:"sse_algorithm,omitempty"`
-	SSECustomerKeyMD5   string  `json:"sse_customer_key_md5,omitempty"`
-	SSESalt             []byte  `json:"sse_salt,omitempty"`
-	SSENoncePrefix      []byte  `json:"sse_nonce_prefix,omitempty"`
-	SSEPartNumbers      []int   `json:"sse_part_numbers,omitempty"`
-	SSEPartChunkCounts  []int   `json:"sse_part_chunk_counts,omitempty"`
-	SSEKeyID            string  `json:"sse_key_id,omitempty"`
+	SSEAlgorithm         string   `json:"sse_algorithm,omitempty"`
+	SSECustomerKeyMD5    string   `json:"sse_customer_key_md5,omitempty"`
+	SSESalt              []byte   `json:"sse_salt,omitempty"`
+	SSENoncePrefix       []byte   `json:"sse_nonce_prefix,omitempty"`
+	SSEPartNumbers       []int    `json:"sse_part_numbers,omitempty"`
+	SSEPartChunkCounts   []int    `json:"sse_part_chunk_counts,omitempty"`
+	SSEPartNoncePrefixes [][]byte `json:"sse_part_nonce_prefixes,omitempty"`
+	SSEPartKeySalts      [][]byte `json:"sse_part_key_salts,omitempty"`
+	SSEKeyID             string   `json:"sse_key_id,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`
@@ -36,6 +41,17 @@ type Metadatas struct {
 	ObjectLockLegalHold        bool   `json:"object_lock_legal_hold,omitempty"`
 
 	Tags []Tag `json:"tags,omitempty"`
+
+	ObjectHeaders
+}
+
+type ObjectHeaders struct {
+	CacheControl       string            `json:"cache_control,omitempty"`
+	ContentDisposition string            `json:"content_disposition,omitempty"`
+	ContentEncoding    string            `json:"content_encoding,omitempty"`
+	ContentLanguage    string            `json:"content_language,omitempty"`
+	Expires            string            `json:"expires,omitempty"`
+	UserMetadata       map[string]string `json:"user_metadata,omitempty"`
 }
 
 type Tag struct {
@@ -44,11 +60,7 @@ type Tag struct {
 }
 
 func StoreMetadataInBucket(bucket string, metadata *Metadatas) error {
-	data, err := json.Marshal(metadata)
-	if err != nil {
-		return fmt.Errorf("failed to marshal metadata: %w", err)
-	}
-	if err := ActiveMetadataStore().PutRaw(bucket, metadata.Key, data); err != nil {
+	if err := ActiveMetadataStore().PutRaw(bucket, metadata.Key, encodeMetadata(metadata)); err != nil {
 		return fmt.Errorf("failed to store metadata: %w", err)
 	}
 	return nil
@@ -62,24 +74,16 @@ func DeleteMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to delete metadata: %w", err)
 	}
-	var metadata Metadatas
-	if err := json.Unmarshal(data, &metadata); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
-	}
-	return &metadata, nil
+	return DecodeMetadata(data)
 }
 
 func GetMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 	data, err := ActiveMetadataStore().GetRaw(bucket, filename)
 	if err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, fmt.Errorf("metadata not found")
+			return nil, ErrMetadataNotFound
 		}
 		return nil, fmt.Errorf("failed to get metadata: %w", err)
 	}
-	var metadata Metadatas
-	if err := json.Unmarshal(data, &metadata); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
-	}
-	return &metadata, nil
+	return DecodeMetadata(data)
 }

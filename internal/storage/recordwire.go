@@ -1,0 +1,404 @@
+package storage
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+const binaryRecordV1 byte = 0x01
+
+const chunkDigestSize = 32
+
+const userMetadataStackKeys = 16
+
+const (
+	fieldKey                  protowire.Number = 1
+	fieldETag                 protowire.Number = 2
+	fieldSize                 protowire.Number = 3
+	fieldContentType          protowire.Number = 4
+	fieldCreatedAt            protowire.Number = 5
+	fieldObjectHash           protowire.Number = 6
+	fieldChunkHashes          protowire.Number = 7
+	fieldChunkDigests         protowire.Number = 8
+	fieldVersionID            protowire.Number = 9
+	fieldIsDeleteMarker       protowire.Number = 10
+	fieldPartSizes            protowire.Number = 11
+	fieldChunkSize            protowire.Number = 12
+	fieldInlineID             protowire.Number = 13
+	fieldUploadID             protowire.Number = 14
+	fieldBucket               protowire.Number = 15
+	fieldPartNumber           protowire.Number = 16
+	fieldUploadedAt           protowire.Number = 17
+	fieldSSEAlgorithm         protowire.Number = 20
+	fieldSSECustomerKeyMD5    protowire.Number = 21
+	fieldSSESalt              protowire.Number = 22
+	fieldSSENoncePrefix       protowire.Number = 23
+	fieldSSEPartNumbers       protowire.Number = 24
+	fieldSSEPartChunkCounts   protowire.Number = 25
+	fieldSSEPartNoncePrefixes protowire.Number = 26
+	fieldSSEPartKeySalts      protowire.Number = 27
+	fieldSSEKeyID             protowire.Number = 28
+	fieldSSEKeySalt           protowire.Number = 29
+	fieldChecksumAlgorithm    protowire.Number = 30
+	fieldChecksumValue        protowire.Number = 31
+	fieldObjectLockMode       protowire.Number = 40
+	fieldObjectLockRetain     protowire.Number = 41
+	fieldObjectLockLegalHold  protowire.Number = 42
+	fieldTags                 protowire.Number = 50
+	fieldCacheControl         protowire.Number = 60
+	fieldContentDisposition   protowire.Number = 61
+	fieldContentEncoding      protowire.Number = 62
+	fieldContentLanguage      protowire.Number = 63
+	fieldExpires              protowire.Number = 64
+	fieldUserMetadata         protowire.Number = 65
+)
+
+const (
+	fieldPairKey   protowire.Number = 1
+	fieldPairValue protowire.Number = 2
+)
+
+var errMalformedRecord = errors.New("malformed binary record")
+
+func isBinaryRecord(raw []byte) bool {
+	return len(raw) > 0 && raw[0] == binaryRecordV1
+}
+
+type recordWriter struct {
+	buf []byte
+}
+
+func newRecordWriter(sizeHint int) *recordWriter {
+	buf := make([]byte, 1, sizeHint)
+	buf[0] = binaryRecordV1
+	return &recordWriter{buf: buf}
+}
+
+func (w *recordWriter) string(num protowire.Number, v string) {
+	if v == "" {
+		return
+	}
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+	w.buf = protowire.AppendString(w.buf, v)
+}
+
+func (w *recordWriter) bytes(num protowire.Number, v []byte) {
+	if len(v) == 0 {
+		return
+	}
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+	w.buf = protowire.AppendBytes(w.buf, v)
+}
+
+func (w *recordWriter) repeatedBytes(num protowire.Number, values [][]byte) {
+	for _, v := range values {
+		w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+		w.buf = protowire.AppendBytes(w.buf, v)
+	}
+}
+
+func (w *recordWriter) int64(num protowire.Number, v int64) {
+	if v == 0 {
+		return
+	}
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.VarintType)
+	w.buf = protowire.AppendVarint(w.buf, protowire.EncodeZigZag(v))
+}
+
+func (w *recordWriter) bool(num protowire.Number, v bool) {
+	if !v {
+		return
+	}
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.VarintType)
+	w.buf = protowire.AppendVarint(w.buf, 1)
+}
+
+func appendPackedVarints[T int | int64](w *recordWriter, num protowire.Number, values []T) {
+	if len(values) == 0 {
+		return
+	}
+
+	size := 0
+	for _, v := range values {
+		size += protowire.SizeVarint(protowire.EncodeZigZag(int64(v)))
+	}
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+	w.buf = protowire.AppendVarint(w.buf, uint64(size))
+	for _, v := range values {
+		w.buf = protowire.AppendVarint(w.buf, protowire.EncodeZigZag(int64(v)))
+	}
+}
+
+func (w *recordWriter) pair(num protowire.Number, key, value string) {
+	size := protowire.SizeTag(fieldPairKey) + protowire.SizeBytes(len(key)) +
+		protowire.SizeTag(fieldPairValue) + protowire.SizeBytes(len(value))
+
+	w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+	w.buf = protowire.AppendVarint(w.buf, uint64(size))
+	w.buf = protowire.AppendTag(w.buf, fieldPairKey, protowire.BytesType)
+	w.buf = protowire.AppendString(w.buf, key)
+	w.buf = protowire.AppendTag(w.buf, fieldPairValue, protowire.BytesType)
+	w.buf = protowire.AppendString(w.buf, value)
+}
+
+func (w *recordWriter) tags(tags []Tag) {
+	for _, t := range tags {
+		w.pair(fieldTags, t.Key, t.Value)
+	}
+}
+
+func (w *recordWriter) chunkHashes(hashes []string) {
+	if len(hashes) == 0 {
+		return
+	}
+
+	if w.chunkDigests(hashes) {
+		return
+	}
+
+	for _, h := range hashes {
+		w.buf = protowire.AppendTag(w.buf, fieldChunkHashes, protowire.BytesType)
+		w.buf = protowire.AppendString(w.buf, h)
+	}
+}
+
+func (w *recordWriter) chunkDigests(hashes []string) bool {
+	start := len(w.buf)
+	w.buf = protowire.AppendTag(w.buf, fieldChunkDigests, protowire.BytesType)
+	w.buf = protowire.AppendVarint(w.buf, uint64(len(hashes)*chunkDigestSize))
+
+	for _, h := range hashes {
+		if len(h) != hex.EncodedLen(chunkDigestSize) {
+			w.buf = w.buf[:start]
+			return false
+		}
+
+		var digest [chunkDigestSize]byte
+		var invalid byte
+		for i := range digest {
+			hi, lo := lowerHexValues[h[2*i]], lowerHexValues[h[2*i+1]]
+			invalid |= hi | lo
+			digest[i] = hi<<4 | lo&0x0f
+		}
+		if invalid > 0x0f {
+			w.buf = w.buf[:start]
+			return false
+		}
+
+		w.buf = append(w.buf, digest[:]...)
+	}
+	return true
+}
+
+var lowerHexValues = buildLowerHexValues()
+
+func buildLowerHexValues() [256]byte {
+	var t [256]byte
+	for i := range t {
+		t[i] = 0xff
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		t[c] = c - '0'
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		t[c] = c - 'a' + 10
+	}
+	return t
+}
+
+func (w *recordWriter) headers(h *ObjectHeaders) {
+	w.string(fieldCacheControl, h.CacheControl)
+	w.string(fieldContentDisposition, h.ContentDisposition)
+	w.string(fieldContentEncoding, h.ContentEncoding)
+	w.string(fieldContentLanguage, h.ContentLanguage)
+	w.string(fieldExpires, h.Expires)
+
+	if len(h.UserMetadata) == 0 {
+		return
+	}
+
+	keys := make([]string, 0, userMetadataStackKeys)
+	for k := range h.UserMetadata {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	for _, k := range keys {
+		w.pair(fieldUserMetadata, k, h.UserMetadata[k])
+	}
+}
+
+type recordReader struct {
+	buf    []byte
+	num    protowire.Number
+	typ    protowire.Type
+	varint uint64
+	value  []byte
+	err    error
+}
+
+func newRecordReader(raw []byte) *recordReader {
+	return &recordReader{buf: raw[1:]}
+}
+
+func (r *recordReader) next() bool {
+	if len(r.buf) == 0 || r.err != nil {
+		return false
+	}
+
+	num, typ, n := protowire.ConsumeTag(r.buf)
+	if n < 0 {
+		r.err = fmt.Errorf("%w: tag: %v", errMalformedRecord, protowire.ParseError(n))
+		return false
+	}
+	r.buf = r.buf[n:]
+	r.num, r.typ = num, typ
+
+	switch typ {
+	case protowire.VarintType:
+		r.varint, n = protowire.ConsumeVarint(r.buf)
+	case protowire.BytesType:
+		r.value, n = protowire.ConsumeBytes(r.buf)
+	default:
+		n = protowire.ConsumeFieldValue(num, typ, r.buf)
+	}
+	if n < 0 {
+		r.err = fmt.Errorf("%w: field %d: %v", errMalformedRecord, num, protowire.ParseError(n))
+		return false
+	}
+	r.buf = r.buf[n:]
+	return true
+}
+
+func (r *recordReader) expect(typ protowire.Type) bool {
+	if r.typ == typ {
+		return true
+	}
+
+	r.err = fmt.Errorf("%w: field %d has wire type %d, want %d", errMalformedRecord, r.num, r.typ, typ)
+	return false
+}
+
+func (r *recordReader) string() string {
+	if !r.expect(protowire.BytesType) {
+		return ""
+	}
+	return string(r.value)
+}
+
+func (r *recordReader) bytes() []byte {
+	if !r.expect(protowire.BytesType) {
+		return nil
+	}
+	return append([]byte{}, r.value...)
+}
+
+func (r *recordReader) int64() int64 {
+	if !r.expect(protowire.VarintType) {
+		return 0
+	}
+	return protowire.DecodeZigZag(r.varint)
+}
+
+func (r *recordReader) bool() bool {
+	if !r.expect(protowire.VarintType) {
+		return false
+	}
+	return r.varint != 0
+}
+
+func consumePackedVarints[T int | int64](r *recordReader) []T {
+	if !r.expect(protowire.BytesType) {
+		return nil
+	}
+
+	var out []T
+	for b := r.value; len(b) > 0; {
+		v, n := protowire.ConsumeVarint(b)
+		if n < 0 {
+			r.err = fmt.Errorf("%w: packed field %d: %v", errMalformedRecord, r.num, protowire.ParseError(n))
+			return nil
+		}
+		out = append(out, T(protowire.DecodeZigZag(v)))
+		b = b[n:]
+	}
+	return out
+}
+
+func (r *recordReader) pair() (string, string) {
+	if !r.expect(protowire.BytesType) {
+		return "", ""
+	}
+
+	inner := &recordReader{buf: r.value}
+	var key, value string
+	for inner.next() {
+		switch inner.num {
+		case fieldPairKey:
+			key = inner.string()
+		case fieldPairValue:
+			value = inner.string()
+		}
+	}
+	if inner.err != nil {
+		r.err = inner.err
+	}
+	return key, value
+}
+
+func (r *recordReader) chunkDigests() []byte {
+	if !r.expect(protowire.BytesType) {
+		return nil
+	}
+
+	if len(r.value)%chunkDigestSize != 0 {
+		r.err = fmt.Errorf("%w: chunk digests length %d", errMalformedRecord, len(r.value))
+		return nil
+	}
+	return r.value
+}
+
+func appendHexDigests(dst []string, digests []byte) []string {
+	encoded := hex.EncodeToString(digests)
+	width := hex.EncodedLen(chunkDigestSize)
+
+	for off := 0; off < len(encoded); off += width {
+		dst = append(dst, encoded[off:off+width])
+	}
+	return dst
+}
+
+func (r *recordReader) header(h *ObjectHeaders) {
+	switch r.num {
+	case fieldCacheControl:
+		h.CacheControl = r.string()
+	case fieldContentDisposition:
+		h.ContentDisposition = r.string()
+	case fieldContentEncoding:
+		h.ContentEncoding = r.string()
+	case fieldContentLanguage:
+		h.ContentLanguage = r.string()
+	case fieldExpires:
+		h.Expires = r.string()
+	case fieldUserMetadata:
+		k, v := r.pair()
+		if h.UserMetadata == nil {
+			h.UserMetadata = make(map[string]string)
+		}
+		h.UserMetadata[k] = v
+	}
+}
+
+func (r *recordReader) tag(tags []Tag) []Tag {
+	k, v := r.pair()
+	return append(tags, Tag{Key: k, Value: v})
+}

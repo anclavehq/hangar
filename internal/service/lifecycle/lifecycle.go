@@ -2,22 +2,23 @@ package lifecycle
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/phuslu/log"
 )
 
 type Stats struct {
-	BucketsScanned   int
-	ObjectsExpired   int
+	BucketsScanned    int
+	ObjectsExpired    int
 	MultipartsAborted int
 }
 
@@ -71,63 +72,95 @@ func Run(ctx context.Context) (*Stats, error) {
 }
 
 func expireObjects(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
+	candidates, err := scanExpiryCandidates(bucketName, cfg)
+	if err != nil {
+		return err
+	}
+
+	for _, key := range candidates {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		expired, err := expireIfStillDue(bucketName, key, cfg)
+		if err != nil {
+			log.Warn().Err(err).Str("bucket", bucketName).Str("key", key).Msg("lifecycle delete failed")
+			continue
+		}
+		if expired {
+			stats.ObjectsExpired++
+		}
+	}
+
+	return nil
+}
+
+func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration) ([]string, error) {
 	db := database.LocalStore()
 	if db == nil {
-		return nil
+		return nil, nil
 	}
 
 	prefix := []byte("metadata:" + bucketName + "/")
 	iter, err := db.NewIteratorWithPrefix(prefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer iter.Close()
 
-	type victim struct {
-		key string
-	}
-	var victims []victim
-
+	var keys []string
 	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
 		k := iter.Key()
 		if !strings.HasPrefix(string(k), string(prefix)) {
 			break
 		}
 
-		var m storage.Metadatas
-		if err := json.Unmarshal(iter.Value(), &m); err != nil {
-			continue
-		}
-		if m.IsDeleteMarker {
-			continue
-		}
-
-		rule := bucket.MatchLifecycleRule(cfg, m.Key)
-		if rule == nil {
-			continue
-		}
-
-		age := now().Sub(time.UnixMilli(m.CreatedAt))
-		if age < time.Duration(rule.ExpirationDays)*24*time.Hour {
-			continue
-		}
-
-		victims = append(victims, victim{key: m.Key})
-	}
-	iter.Close()
-
-	for _, v := range victims {
-		if ctx != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_, err := object.DeleteObject(&object.DeleteObjectRequest{Bucket: bucketName, Key: v.key})
+		m, err := storage.DecodeMetadata(iter.Value())
 		if err != nil {
-			log.Warn().Err(err).Str("bucket", bucketName).Str("key", v.key).Msg("lifecycle delete failed")
 			continue
 		}
-		stats.ObjectsExpired++
+		if isExpired(cfg, m) {
+			keys = append(keys, m.Key)
+		}
+	}
+	return keys, nil
+}
+
+func expireIfStillDue(bucketName, key string, cfg *bucket.LifecycleConfiguration) (bool, error) {
+	current, err := storage.GetMetadataFromBucket(bucketName, key)
+	if errors.Is(err, storage.ErrMetadataNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("revalidate %s/%s: %w", bucketName, key, err)
+	}
+	if !isExpired(cfg, current) {
+		return false, nil
 	}
 
-	return nil
+	stillDue := func(m *storage.Metadatas) bool { return m != nil && isExpired(cfg, m) }
+	_, err = object.DeleteObject(&object.DeleteObjectRequest{Bucket: bucketName, Key: key, OnlyIf: stillDue})
+	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("expire %s/%s: %w", bucketName, key, err)
+	}
+	return true, nil
+}
+
+func isExpired(cfg *bucket.LifecycleConfiguration, m *storage.Metadatas) bool {
+	if m.IsDeleteMarker {
+		return false
+	}
+
+	rule := bucket.MatchLifecycleRule(cfg, m.Key)
+	if rule == nil {
+		return false
+	}
+
+	age := now().Sub(time.UnixMilli(m.CreatedAt))
+	return age >= time.Duration(rule.ExpirationDays)*24*time.Hour
 }
 
 func abortStaleMultiparts(bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {

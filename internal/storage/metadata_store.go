@@ -8,6 +8,8 @@ import (
 	"github.com/sowahq/hangar/internal/database"
 )
 
+const metadataPrefix = "metadata:"
+
 type MetadataStore interface {
 	GetRaw(bucket, key string) ([]byte, error)
 	PutRaw(bucket, key string, raw []byte) error
@@ -17,11 +19,16 @@ type MetadataStore interface {
 
 type LocalMetadataStore struct{}
 
+func MetadataStoreIsLocal() bool {
+	_, local := ActiveMetadataStore().(LocalMetadataStore)
+	return local
+}
+
 func (LocalMetadataStore) key(bucket, k string) []byte {
 	if bucket == "" {
-		return []byte("metadata:" + k)
+		return []byte(metadataPrefix + k)
 	}
-	return []byte("metadata:" + bucket + "/" + k)
+	return []byte(metadataPrefix + bucket + "/" + k)
 }
 
 func (s LocalMetadataStore) GetRaw(bucket, key string) ([]byte, error) {

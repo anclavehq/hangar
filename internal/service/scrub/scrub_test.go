@@ -133,8 +133,11 @@ func TestRunDetectsMissingChunkFile(t *testing.T) {
 	testutil.SetupServer(t)
 
 	const missing = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	if err := storage.IncrementChunkRefs([]string{missing}); err != nil {
-		t.Fatalf("IncrementChunkRefs: %v", err)
+	if err := storage.StoreMetadataInBucket("b", &storage.Metadatas{Key: "k", ChunkHashes: []string{missing, missing}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
+	}
+	if err := storage.StoreObjectVersion("b", &storage.Metadatas{Key: "k", VersionID: "v1", ChunkHashes: []string{missing, "short"}}); err != nil {
+		t.Fatalf("StoreObjectVersion: %v", err)
 	}
 
 	stats, err := Run(Opts{})
@@ -144,6 +147,9 @@ func TestRunDetectsMissingChunkFile(t *testing.T) {
 	if stats.MissingFiles != 1 {
 		t.Errorf("MissingFiles=%d want=1", stats.MissingFiles)
 	}
+	if stats.DanglingRefs != 1 {
+		t.Errorf("DanglingRefs=%d want=1", stats.DanglingRefs)
+	}
 }
 
 func TestRunSkipsPendingChunk(t *testing.T) {
@@ -152,8 +158,8 @@ func TestRunSkipsPendingChunk(t *testing.T) {
 	hash := hashOf([]byte("pending"))
 	writeChunk(t, hash, []byte("garbage that wouldn't verify"))
 
-	storage.MarkChunkPending(hash)
-	defer storage.UnmarkChunkPending(hash)
+	storage.PinChunk(hash)
+	defer storage.UnpinChunks([]string{hash})
 
 	stats, err := Run(Opts{})
 	if err != nil {

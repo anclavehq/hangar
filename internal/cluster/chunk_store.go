@@ -3,8 +3,6 @@ package cluster
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,12 +11,6 @@ import (
 	"github.com/sowahq/hangar/internal/api/rpc"
 	"github.com/sowahq/hangar/internal/storage"
 )
-
-func newOpID() string {
-	var b [12]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
-}
 
 const (
 	chunkRF         = 2
@@ -347,73 +339,4 @@ func (s *ClusteredChunkStore) deleteAt(id NodeID, key string) {
 		return
 	}
 	_, _ = cli.DeleteChunkReplica(ctx, &rpc.ChunkRef{Hash: key})
-}
-
-type ClusteredRefcountStore struct {
-	cl   *Cluster
-	pool *ConnPool
-
-	local storage.LocalRefcountStore
-}
-
-func NewClusteredRefcountStore(cl *Cluster, pool *ConnPool) *ClusteredRefcountStore {
-	return &ClusteredRefcountStore{cl: cl, pool: pool}
-}
-
-func (s *ClusteredRefcountStore) replicationFactor() int {
-	if s.cl.ECEnabled() {
-		return s.cl.ECTotal()
-	}
-	return chunkRF
-}
-
-func (s *ClusteredRefcountStore) IncRefs(hashes []string) error {
-	return s.deltaByOwner(hashes, true)
-}
-
-func (s *ClusteredRefcountStore) DecRefs(hashes []string) error {
-	return s.deltaByOwner(hashes, false)
-}
-
-func (s *ClusteredRefcountStore) Referenced(hash string) (bool, error) {
-	return s.local.Referenced(hash)
-}
-
-func (s *ClusteredRefcountStore) deltaByOwner(hashes []string, inc bool) error {
-	rf := s.replicationFactor()
-	ec := s.cl.ECEnabled()
-	byNode := map[NodeID][]string{}
-	for _, h := range hashes {
-		var owners []NodeID
-		if ec {
-			owners = s.cl.ChunkOwnersStable(h, rf)
-		} else {
-			owners = s.cl.ChunkOwners(h, rf)
-		}
-		for _, owner := range owners {
-			byNode[owner] = append(byNode[owner], h)
-		}
-	}
-
-	opID := newOpID()
-
-	for id, hs := range byNode {
-		if id == s.cl.Self() {
-			_ = storage.ApplyRefOp(opID, inc, hs)
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), metadataRPCWait)
-		cli, err := s.pool.Client(ctx, id)
-		if err != nil {
-			cancel()
-			continue
-		}
-		if inc {
-			_, _ = cli.IncRefs(ctx, &rpc.RefDelta{OpId: opID, Hashes: hs})
-		} else {
-			_, _ = cli.DecRefs(ctx, &rpc.RefDelta{OpId: opID, Hashes: hs})
-		}
-		cancel()
-	}
-	return nil
 }

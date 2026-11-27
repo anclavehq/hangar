@@ -3,14 +3,11 @@ package cluster
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"io"
 	"time"
 
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/zeebo/blake3"
 )
 
 type DeepScrubStats struct {
@@ -50,8 +47,8 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 		return stats, err
 	}
 	for metaIt.First(); metaIt.Valid(); metaIt.Next() {
-		var m storage.Metadatas
-		if jerr := json.Unmarshal(metaIt.Value(), &m); jerr != nil {
+		m, jerr := storage.DecodeMetadata(metaIt.Value())
+		if jerr != nil {
 			continue
 		}
 		for _, h := range m.ChunkHashes {
@@ -66,23 +63,13 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 		return stats, err
 	}
 
-	refIt, err := db.NewIteratorWithPrefix([]byte("chunkref:"))
-	if err != nil {
-		return stats, err
-	}
-	for refIt.First(); refIt.Valid(); refIt.Next() {
-		k := refIt.Key()
-		if !bytes.HasPrefix(k, []byte("chunkref:")) {
-			continue
-		}
-		h := string(k[len("chunkref:"):])
+	if err := storage.ForEachLocalChunkHash(func(h string) {
 		if _, ok := seen[h]; ok {
-			continue
+			return
 		}
 		seen[h] = struct{}{}
 		hashes = append(hashes, h)
-	}
-	if err := refIt.Close(); err != nil {
+	}); err != nil {
 		return stats, err
 	}
 
@@ -141,13 +128,12 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncode
 		return
 	}
 
-	expectHash, hexErr := hex.DecodeString(hash)
-	if hexErr != nil {
+	if !storage.IsValidChunkID(hash) {
 		stats.Errors++
 		return
 	}
 
-	payload, found := findGoodPayload(stored, expectHash, enc)
+	payload, found := findGoodPayload(stored, hash, enc)
 	if !found {
 		stats.Errors++
 		return
@@ -183,9 +169,9 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncode
 	}
 }
 
-func findGoodPayload(stored [][]byte, expectHash []byte, enc *ECEncoder) ([]byte, bool) {
+func findGoodPayload(stored [][]byte, chunkID string, enc *ECEncoder) ([]byte, bool) {
 	if payload, ok := tryDecode(stored, enc); ok {
-		if hashMatches(payload, expectHash) {
+		if storage.VerifyStoredChunk(chunkID, payload) {
 			return payload, true
 		}
 	}
@@ -205,7 +191,7 @@ func findGoodPayload(stored [][]byte, expectHash []byte, enc *ECEncoder) ([]byte
 		if !ok {
 			continue
 		}
-		if hashMatches(payload, expectHash) {
+		if storage.VerifyStoredChunk(chunkID, payload) {
 			return payload, true
 		}
 	}
@@ -228,9 +214,4 @@ func tryDecode(shards [][]byte, enc *ECEncoder) ([]byte, bool) {
 		return nil, false
 	}
 	return payload, true
-}
-
-func hashMatches(payload, expect []byte) bool {
-	sum := blake3.Sum256(payload)
-	return bytes.Equal(sum[:], expect)
 }

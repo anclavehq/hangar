@@ -9,10 +9,10 @@ import (
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
-func TestPutObjectIncrementsChunkRefs(t *testing.T) {
+func TestPutObjectChunksSurviveGC(t *testing.T) {
 	testutil.SetupServer(t)
 
-	body := bytes.Repeat([]byte("A"), 3500)
+	body := chunkedBody("A")
 	resp, err := PutObject(&PutObjectRequest{
 		Bucket: "b",
 		Key:    "obj",
@@ -25,28 +25,18 @@ func TestPutObjectIncrementsChunkRefs(t *testing.T) {
 		t.Errorf("Size: got=%d want=%d", resp.Size, len(body))
 	}
 
-	meta, err := storage.GetMetadataFromBucket("b", "obj")
-	if err != nil {
-		t.Fatalf("GetMetadataFromBucket: %v", err)
+	if stats := collectGarbage(t); stats.DeletedChunks != 0 {
+		t.Errorf("DeletedChunks: got=%d want=0", stats.DeletedChunks)
 	}
-	if len(meta.ChunkHashes) == 0 {
-		t.Fatal("metadata has no chunk hashes")
-	}
-	for _, h := range meta.ChunkHashes {
-		ref, err := storage.IsChunkReferenced(h)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", h, err)
-		}
-		if !ref {
-			t.Errorf("chunk %s not referenced after PUT", h)
-		}
+	if got := readObject(t, "b", "obj"); !bytes.Equal(got, body) {
+		t.Fatalf("content mismatch after GC: got %d bytes want %d", len(got), len(body))
 	}
 }
 
-func TestDeleteObjectDecrementsChunkRefs(t *testing.T) {
+func TestDeleteObjectReleasesChunksToGC(t *testing.T) {
 	testutil.SetupServer(t)
 
-	body := bytes.Repeat([]byte("B"), 3500)
+	body := chunkedBody("B-unique-delete-payload")
 	if _, err := PutObject(&PutObjectRequest{Bucket: "b", Key: "obj", Body: bytes.NewReader(body)}); err != nil {
 		t.Fatalf("PutObject: %v", err)
 	}
@@ -55,19 +45,15 @@ func TestDeleteObjectDecrementsChunkRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMetadataFromBucket: %v", err)
 	}
-	chunkHashes := append([]string{}, meta.ChunkHashes...)
 
 	if _, err := DeleteObject(&DeleteObjectRequest{Bucket: "b", Key: "obj"}); err != nil {
 		t.Fatalf("DeleteObject: %v", err)
 	}
 
-	for _, h := range chunkHashes {
-		ref, err := storage.IsChunkReferenced(h)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", h, err)
-		}
-		if ref {
-			t.Errorf("chunk %s still referenced after DELETE", h)
+	collectGarbage(t)
+	for _, h := range meta.ChunkHashes {
+		if chunkFileExists(t, h) {
+			t.Errorf("chunk %s kept after DELETE and GC", h)
 		}
 	}
 }
@@ -80,10 +66,10 @@ func TestDeleteObjectMissingReturnsErrObjectNotFound(t *testing.T) {
 	}
 }
 
-func TestPutObjectDedupSharedChunksRefcount(t *testing.T) {
+func TestPutObjectDedupSharedChunksSurviveSingleDelete(t *testing.T) {
 	testutil.SetupServer(t)
 
-	body := bytes.Repeat([]byte("C"), 3500)
+	body := chunkedBody("C")
 	if _, err := PutObject(&PutObjectRequest{Bucket: "b", Key: "obj1", Body: bytes.NewReader(body)}); err != nil {
 		t.Fatalf("PutObject obj1: %v", err)
 	}
@@ -99,27 +85,18 @@ func TestPutObjectDedupSharedChunksRefcount(t *testing.T) {
 	if _, err := DeleteObject(&DeleteObjectRequest{Bucket: "b", Key: "obj1"}); err != nil {
 		t.Fatalf("DeleteObject obj1: %v", err)
 	}
-
-	for _, h := range meta.ChunkHashes {
-		ref, err := storage.IsChunkReferenced(h)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", h, err)
-		}
-		if !ref {
-			t.Errorf("chunk %s lost ref while obj2 still references it", h)
-		}
+	collectGarbage(t)
+	if got := readObject(t, "b", "obj2"); !bytes.Equal(got, body) {
+		t.Fatal("obj2 unreadable after deleting its dedup twin")
 	}
 
 	if _, err := DeleteObject(&DeleteObjectRequest{Bucket: "b", Key: "obj2"}); err != nil {
 		t.Fatalf("DeleteObject obj2: %v", err)
 	}
+	collectGarbage(t)
 	for _, h := range meta.ChunkHashes {
-		ref, err := storage.IsChunkReferenced(h)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", h, err)
-		}
-		if ref {
-			t.Errorf("chunk %s still referenced after both deletes", h)
+		if chunkFileExists(t, h) {
+			t.Errorf("chunk %s kept after both deletes and GC", h)
 		}
 	}
 }

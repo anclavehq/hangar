@@ -1,19 +1,25 @@
 package gc
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
 func writeChunkFile(t *testing.T, hash string, age time.Duration) string {
 	t.Helper()
-	path := config.ChunkHashToPath(hash)
+	return writeAgedFile(t, config.ChunkHashToPath(hash), age)
+}
+
+func writeAgedFile(t *testing.T, path string, age time.Duration) string {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -42,6 +48,22 @@ func writeTmpFile(t *testing.T, name string, age time.Duration) string {
 		t.Fatalf("Chtimes: %v", err)
 	}
 	return path
+}
+
+func disableClusterMode(t *testing.T, dir string) {
+	t.Helper()
+	cfg := filepath.Join(dir, "standalone.toml")
+	if err := os.WriteFile(cfg, []byte("[cluster]\nenabled = false\n"), 0644); err != nil {
+		t.Fatalf("write standalone config: %v", err)
+	}
+	if err := config.LoadServerConfig(cfg); err != nil {
+		t.Fatalf("LoadServerConfig standalone: %v", err)
+	}
+	if db := database.LocalStore(); db != nil {
+		if err := db.Close(); err != nil {
+			t.Fatalf("close standalone db: %v", err)
+		}
+	}
 }
 
 func fileExists(t *testing.T, path string) bool {
@@ -83,8 +105,8 @@ func TestRunGarbageCollectionKeepsReferencedChunk(t *testing.T) {
 
 	const hash = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
 	path := writeChunkFile(t, hash, 2*time.Hour)
-	if err := storage.IncrementChunkRefs([]string{hash}); err != nil {
-		t.Fatalf("IncrementChunkRefs: %v", err)
+	if err := storage.StoreMetadataInBucket("b", &storage.Metadatas{Key: "k", ChunkHashes: []string{hash}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
 	}
 
 	stats, err := RunGarbageCollection(false)
@@ -144,8 +166,8 @@ func TestRunGarbageCollectionSkipsPendingChunk(t *testing.T) {
 	const hash = "deadbeefcafebabe1234567890abcdefdeadbeefcafebabe1234567890abcdef"
 	path := writeChunkFile(t, hash, 2*time.Hour)
 
-	storage.MarkChunkPending(hash)
-	defer storage.UnmarkChunkPending(hash)
+	storage.PinChunk(hash)
+	defer storage.UnpinChunks([]string{hash})
 
 	stats, err := RunGarbageCollection(false)
 	if err != nil {
@@ -175,5 +197,178 @@ func TestRunGarbageCollectionReclaimsStaleTmpFile(t *testing.T) {
 	}
 	if !fileExists(t, youngPath) {
 		t.Error("fresh .tmp within grace was reclaimed")
+	}
+}
+
+func TestRunGarbageCollectionLiveSources(t *testing.T) {
+	const hash = "5555666677778888999900001111222233334444555566667777888899990000"
+
+	tests := []struct {
+		name  string
+		store func(t *testing.T)
+	}{
+		{
+			name: "version record",
+			store: func(t *testing.T) {
+				if err := storage.StoreObjectVersion("b", &storage.Metadatas{Key: "k", VersionID: "v1", ChunkHashes: []string{hash}}); err != nil {
+					t.Fatalf("StoreObjectVersion: %v", err)
+				}
+			},
+		},
+		{
+			name: "multipart part record",
+			store: func(t *testing.T) {
+				if err := storage.StoreMultipartPart("b", "k", "u1", &storage.MultipartPart{PartNumber: 1, ChunkHashes: []string{hash}}); err != nil {
+					t.Fatalf("StoreMultipartPart: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.SetupServer(t)
+			path := writeChunkFile(t, hash, 2*time.Hour)
+			tt.store(t)
+
+			if _, err := RunGarbageCollection(false); err != nil {
+				t.Fatalf("RunGarbageCollection: %v", err)
+			}
+			if !fileExists(t, path) {
+				t.Errorf("chunk referenced by a %s was removed", tt.name)
+			}
+		})
+	}
+}
+
+func TestRunGarbageCollectionHandlesShardFiles(t *testing.T) {
+	testutil.SetupServer(t)
+
+	const liveHash = "aaaa000000000000000000000000000000000000000000000000000000000001"
+	const deadHash = "bbbb000000000000000000000000000000000000000000000000000000000002"
+	livePath := writeAgedFile(t, config.ChunkHashToPath(liveHash)+"_s1", 2*time.Hour)
+	deadPath := writeAgedFile(t, config.ChunkHashToPath(deadHash)+"_s0", 2*time.Hour)
+	if err := storage.StoreMetadataInBucket("b", &storage.Metadatas{Key: "k", ChunkHashes: []string{liveHash}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
+	}
+
+	if _, err := RunGarbageCollection(false); err != nil {
+		t.Fatalf("RunGarbageCollection: %v", err)
+	}
+	if !fileExists(t, livePath) {
+		t.Error("shard of a live chunk was removed")
+	}
+	if fileExists(t, deadPath) {
+		t.Error("shard of an orphan chunk was kept")
+	}
+}
+
+func TestRunGarbageCollectionHandlesV3ChunkIDs(t *testing.T) {
+	const (
+		liveBase  = "11112222333344440000000000000400.v3"
+		liveProbe = "11112222333344440000000000000400-1.v3"
+		deadBase  = "55556666777788880000000000000400.v3"
+		deadProbe = "55556666777788880000000000000400-2.v3"
+	)
+
+	tests := []struct {
+		name     string
+		file     string
+		wantKept bool
+	}{
+		{name: "live base", file: liveBase, wantKept: true},
+		{name: "live collision probe", file: liveProbe, wantKept: true},
+		{name: "live probe shard", file: liveProbe + "_s3", wantKept: true},
+		{name: "unreferenced probe of a live base", file: "11112222333344440000000000000400-2.v3"},
+		{name: "dead base", file: deadBase},
+		{name: "dead collision probe", file: deadProbe},
+		{name: "dead base shard", file: deadBase + "_s0"},
+	}
+
+	testutil.SetupServer(t)
+
+	paths := make(map[string]string, len(tests))
+	for _, tc := range tests {
+		paths[tc.name] = writeAgedFile(t, config.ChunkHashToPath(tc.file), 2*time.Hour)
+	}
+	if err := storage.StoreMetadataInBucket("b", &storage.Metadatas{Key: "k", ChunkHashes: []string{liveBase, liveProbe}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
+	}
+
+	if _, err := RunGarbageCollection(false); err != nil {
+		t.Fatalf("RunGarbageCollection: %v", err)
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if kept := fileExists(t, paths[tc.name]); kept != tc.wantKept {
+				t.Fatalf("kept=%v want %v", kept, tc.wantKept)
+			}
+		})
+	}
+}
+
+func TestRunGarbageCollectionFailsClosedOnCorruptRecord(t *testing.T) {
+	testutil.SetupServer(t)
+
+	const hash = "cccc000000000000000000000000000000000000000000000000000000000003"
+	path := writeChunkFile(t, hash, 2*time.Hour)
+	if err := database.LocalStore().Put([]byte("metadata:b/broken"), []byte("{not json")); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+
+	if _, err := RunGarbageCollection(false); err == nil {
+		t.Fatal("RunGarbageCollection succeeded with an undecodable record, want error")
+	}
+	if !fileExists(t, path) {
+		t.Error("chunk removed although the live set could not be built")
+	}
+}
+
+func TestRunGarbageCollectionDisabledInClusterMode(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := filepath.Join(tmp, "config.toml")
+	contents := []byte(`data_directory = "` + tmp + `"
+
+[api]
+bind_addr = ":0"
+
+[storage]
+chunk_size = 1024
+
+[garbage_collection]
+interval_hours = 24
+
+[cluster]
+enabled = true
+node_id = "gc-test"
+listen = "127.0.0.1:0"
+shared_secret_b64 = "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `"
+`)
+	if err := os.WriteFile(cfg, contents, 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if err := config.LoadServerConfig(cfg); err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
+	t.Cleanup(func() { disableClusterMode(t, tmp) })
+	t.Cleanup(func() {
+		if db := database.LocalStore(); db != nil {
+			_ = db.Close()
+		}
+	})
+
+	const hash = "dddd000000000000000000000000000000000000000000000000000000000004"
+	path := writeChunkFile(t, hash, 2*time.Hour)
+
+	stats, err := RunGarbageCollection(false)
+	if err != nil {
+		t.Fatalf("RunGarbageCollection: %v", err)
+	}
+	if stats.DeletedChunks != 0 {
+		t.Errorf("DeletedChunks: got=%d want=0 in cluster mode", stats.DeletedChunks)
+	}
+	if !fileExists(t, path) {
+		t.Error("cluster-mode GC removed a chunk")
 	}
 }

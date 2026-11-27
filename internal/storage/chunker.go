@@ -1,17 +1,16 @@
 package storage
 
 import (
-	"encoding/hex"
+	"bytes"
+	"crypto/cipher"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"slices"
 	"sync"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/pkg/crypto"
-	"github.com/klauspost/compress/zstd"
-	"github.com/zeebo/blake3"
 )
 
 type EncryptParams struct {
@@ -24,14 +23,14 @@ func ChunkNonceIdx(part uint16, local uint64) uint64 {
 	return (uint64(part) << 40) | local
 }
 
-var zstdEncoderPool = sync.Pool{
-	New: func() any {
-		enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBetterCompression))
-		if err != nil {
-			panic(fmt.Errorf("zstd encoder init: %w", err))
-		}
-		return enc
-	},
+var zstdEncoder = newZstdEncoder()
+
+func newZstdEncoder() *zstd.Encoder {
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithLowerEncoderMem(true))
+	if err != nil {
+		panic(fmt.Errorf("zstd encoder init: %w", err))
+	}
+	return enc
 }
 
 var chunkBufPool = sync.Pool{
@@ -54,6 +53,49 @@ func getChunkBuf(size int) *[]byte {
 func putChunkBuf(bp *[]byte) {
 	*bp = (*bp)[:0]
 	chunkBufPool.Put(bp)
+}
+
+const smallFrameBytes = 64 << 10
+
+type frameBuffer struct {
+	buf       *[]byte
+	chunkSize int
+}
+
+func newFrameBuffer(buf *[]byte, chunkSize int) *frameBuffer {
+	initial := chunkHeaderLen + min(smallFrameBytes, chunkSize)
+	if cap(*buf) < initial {
+		*buf = make([]byte, initial)
+	}
+
+	*buf = (*buf)[:min(cap(*buf), chunkHeaderLen+chunkSize)]
+	return &frameBuffer{buf: buf, chunkSize: chunkSize}
+}
+
+func (f *frameBuffer) frame() []byte {
+	return *f.buf
+}
+
+func (f *frameBuffer) payload() []byte {
+	return (*f.buf)[chunkHeaderLen:]
+}
+
+func (f *frameBuffer) fill(r io.Reader) (int, error) {
+	filled := 0
+	for {
+		n, err := io.ReadFull(r, f.payload()[filled:])
+		filled += n
+		if err != nil || filled == f.chunkSize {
+			return filled, err
+		}
+		f.grow(filled)
+	}
+}
+
+func (f *frameBuffer) grow(filled int) {
+	next := make([]byte, chunkHeaderLen+min(2*len(f.payload()), f.chunkSize))
+	copy(next[chunkHeaderLen:], f.payload()[:filled])
+	*f.buf = next
 }
 
 var zstdDecoderPool = sync.Pool{
@@ -79,156 +121,136 @@ func ChunkAndHash(r io.Reader, chunkDir string) ([]string, string, int64, error)
 	return ChunkAndHashOpts(r, chunkDir, nil)
 }
 
-func ChunkAndHashOpts(r io.Reader, chunkDir string, enc *EncryptParams) (returnedHashes []string, returnedFileHash string, returnedSize int64, returnedErr error) {
-	chunkSize := config.ChunkSize()
-	compressionEnabled := config.CompressionEnabled()
-
-	var chunkHashes []string
-	bufPtr := getChunkBuf(chunkSize)
-	defer putChunkBuf(bufPtr)
-	buf := *bufPtr
-	globalHasher := blake3.New()
-	var totalSize int64
-
-	defer func() {
-		if returnedErr != nil {
-			UnmarkChunksPending(chunkHashes)
-		}
-	}()
-
-	var localIdx uint64
-	for {
-		n, err := io.ReadFull(r, buf)
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return nil, "", 0, err
-		}
-		if n == 0 {
-			break
-		}
-
-		totalSize += int64(n)
-		globalHasher.Write(buf[:n])
-
-		var payload []byte
-		var hashStr string
-
-		if enc != nil {
-			plain := buf[:n]
-			if compressionEnabled {
-				encoder := zstdEncoderPool.Get().(*zstd.Encoder)
-				plain = encoder.EncodeAll(plain, nil)
-				zstdEncoderPool.Put(encoder)
-			}
-
-			nonce, nerr := crypto.ChunkNonce(enc.NoncePrefix, ChunkNonceIdx(enc.PartNumber, localIdx))
-			if nerr != nil {
-				return nil, "", 0, fmt.Errorf("chunk nonce: %w", nerr)
-			}
-
-			sealed, sErr := crypto.Seal(enc.Key, nonce, plain, nil)
-			if sErr != nil {
-				return nil, "", 0, fmt.Errorf("seal chunk: %w", sErr)
-			}
-
-			payload = sealed
-			h := blake3.Sum256(sealed)
-			hashStr = hex.EncodeToString(h[:])
-		} else {
-			hash := blake3.Sum256(buf[:n])
-			hashStr = hex.EncodeToString(hash[:])
-		}
-
-		MarkChunkPending(hashStr)
-		chunkHashes = append(chunkHashes, hashStr)
-
-		var finalPayload []byte
-		if enc != nil {
-			finalPayload = payload
-		} else if compressionEnabled {
-			encoder := zstdEncoderPool.Get().(*zstd.Encoder)
-			finalPayload = encoder.EncodeAll(buf[:n], nil)
-			zstdEncoderPool.Put(encoder)
-		} else {
-			finalPayload = make([]byte, n)
-			copy(finalPayload, buf[:n])
-		}
-
-		if err := ActiveChunkStore().PutRaw(hashStr, finalPayload); err != nil {
-			return nil, "", 0, err
-		}
-
-		localIdx++
-
-		if err == io.EOF {
-			break
-		}
-	}
-
-	globalHash := hex.EncodeToString(globalHasher.Sum(nil))
-	return chunkHashes, globalHash, totalSize, nil
+type chunkEncoder struct {
+	enc      *EncryptParams
+	aead     cipher.AEAD
+	compress bool
+	outBuf   *[]byte
+	sealBuf  *[]byte
 }
 
-func writeChunkRaw(chunkPath string, data []byte) error {
-	dir := filepath.Dir(chunkPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	tmp, err := os.CreateTemp(dir, ".chunk-*.tmp")
+func newChunkEncoder(enc *EncryptParams) (*chunkEncoder, error) {
+	aead, err := newChunkAEAD(enc)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	tmpName := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpName) }
 
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		cleanup()
-		return err
+	e := &chunkEncoder{
+		enc:      enc,
+		aead:     aead,
+		compress: config.CompressionEnabled(),
+		outBuf:   getChunkBuf(chunkHeaderLen),
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		cleanup()
-		return err
+	if enc != nil {
+		e.sealBuf = getChunkBuf(0)
 	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmpName, chunkPath); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return e, nil
 }
 
-func OpenChunkEncrypted(hash string, key, nonce []byte) (io.ReadCloser, error) {
-	rc, err := ActiveChunkStore().OpenRaw(hash)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open chunk %s: %w", hash, err)
+func newBufferedChunkEncoder(enc *EncryptParams, aead cipher.AEAD, buffers *ingestBuffers) *chunkEncoder {
+	return &chunkEncoder{
+		enc:      enc,
+		aead:     aead,
+		compress: config.CompressionEnabled(),
+		outBuf:   &buffers.out,
+		sealBuf:  &buffers.seal,
 	}
-	data, err := io.ReadAll(rc)
-	_ = rc.Close()
-	if err != nil {
-		return nil, fmt.Errorf("read chunk %s: %w", hash, err)
+}
+
+func newChunkAEAD(enc *EncryptParams) (cipher.AEAD, error) {
+	if enc == nil {
+		return nil, nil
 	}
 
-	plain, err := crypto.Open(key, nonce, data, nil)
+	aead, err := crypto.NewAEAD(enc.Key)
 	if err != nil {
-		return nil, fmt.Errorf("decrypt chunk %s: %w", hash, err)
+		return nil, fmt.Errorf("init chunk cipher: %w", err)
+	}
+	return aead, nil
+}
+
+func (e *chunkEncoder) release() {
+	putChunkBuf(e.outBuf)
+	if e.sealBuf != nil {
+		putChunkBuf(e.sealBuf)
+	}
+}
+
+func (w *chunkEncoder) encode(frame []byte, localIdx uint64) (string, []byte, error) {
+	payload, err := w.encodeFrame(frame, localIdx)
+	if err != nil {
+		return "", nil, err
 	}
 
-	if config.CompressionEnabled() {
-		decoder := GetZstdDecoder()
-		decoded, dErr := decoder.DecodeAll(plain, nil)
-		PutZstdDecoder(decoder)
-		if dErr != nil {
-			return nil, fmt.Errorf("zstd decode chunk: %w", dErr)
+	if w.enc != nil {
+		return chunkID(currentChunkLayout, currentChunkLayout.digest(payload)), payload, nil
+	}
+	return chunkID(currentChunkLayout, currentChunkLayout.digest(frame[chunkHeaderLen:])), payload, nil
+}
+
+func (w *chunkEncoder) encodeFrame(frame []byte, localIdx uint64) ([]byte, error) {
+	plain := frame[chunkHeaderLen:]
+
+	if w.enc != nil {
+		return w.seal(plain, localIdx)
+	}
+
+	if compressed, ok := w.compressInto((*w.outBuf)[:chunkHeaderLen], plain); ok {
+		header := chunkHeader(currentChunkLayout, chunkFlagZstd)
+		copy(compressed, header[:])
+		return compressed, nil
+	}
+
+	header := chunkHeader(currentChunkLayout, 0)
+	copy(frame, header[:])
+	return frame, nil
+}
+
+func (w *chunkEncoder) seal(plain []byte, localIdx uint64) ([]byte, error) {
+	body := plain
+	flags := chunkFlagSealed
+
+	if compressed, ok := w.compressInto((*w.outBuf)[:0], plain); ok {
+		body = compressed
+		flags |= chunkFlagZstd
+	}
+
+	nonce, err := crypto.ChunkNonce(w.enc.NoncePrefix, ChunkNonceIdx(w.enc.PartNumber, localIdx))
+	if err != nil {
+		return nil, fmt.Errorf("chunk nonce: %w", err)
+	}
+
+	header := chunkHeader(currentChunkLayout, flags)
+	sealed := append((*w.sealBuf)[:0], header[:]...)
+	sealed = w.aead.Seal(sealed, nonce, body, header[:])
+	*w.sealBuf = sealed
+
+	return sealed, nil
+}
+
+func (w *chunkEncoder) compressInto(dst, plain []byte) ([]byte, bool) {
+	if !w.compress {
+		return nil, false
+	}
+
+	if len(plain) > compressionSampleBytes {
+		sample := plain[:compressionSampleBytes]
+		dst = w.encodeZstd(dst, sample)
+		if !compressionSaves(len(sample), len(*w.outBuf)-len(dst), minSampleSavingDivisor) {
+			return nil, false
 		}
-		plain = decoded
 	}
 
-	return &memReadCloser{buf: plain}, nil
+	dst = w.encodeZstd(dst, plain)
+	out := *w.outBuf
+
+	return out, compressionSaves(len(plain), len(out)-len(dst), minCompressionSavingDivisor)
+}
+
+func (w *chunkEncoder) encodeZstd(dst, plain []byte) []byte {
+	dst = slices.Grow(dst, zstdEncoder.MaxEncodedSize(len(plain)))
+	*w.outBuf = zstdEncoder.EncodeAll(plain, dst)
+	return dst
 }
 
 type memReadCloser struct {
@@ -247,13 +269,41 @@ func (m *memReadCloser) Read(p []byte) (int, error) {
 
 func (m *memReadCloser) Close() error { return nil }
 
-func OpenChunk(hash string) (io.ReadCloser, error) {
-	rc, err := ActiveChunkStore().OpenRaw(hash)
+func OpenChunk(id string) (io.ReadCloser, error) {
+	layout, digest, err := ParseChunkID(id)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open chunk %s: %w", hash, err)
+		return nil, err
 	}
 
-	if !config.CompressionEnabled() {
+	rc, err := ActiveChunkStore().OpenRaw(id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open chunk %s: %w", id, err)
+	}
+
+	if layout == ChunkLayoutLegacy {
+		return openLegacyPlainChunk(id, digest, rc)
+	}
+	return openFramedPlainChunk(id, layout, rc)
+}
+
+func openFramedPlainChunk(id string, layout ChunkLayout, rc io.ReadCloser) (io.ReadCloser, error) {
+	var header [chunkHeaderLen]byte
+	if _, err := io.ReadFull(rc, header[:]); err != nil {
+		_ = rc.Close()
+		return nil, fmt.Errorf("read chunk %s header: %w", id, err)
+	}
+
+	flags, err := parseChunkHeader(layout, header[:])
+	if err != nil {
+		_ = rc.Close()
+		return nil, fmt.Errorf("chunk %s: %w", id, err)
+	}
+	if flags&chunkFlagSealed != 0 {
+		_ = rc.Close()
+		return nil, fmt.Errorf("chunk %s: %w: sealed chunk read without key", id, ErrInvalidChunkHeader)
+	}
+
+	if flags&chunkFlagZstd == 0 {
 		return rc, nil
 	}
 
@@ -261,11 +311,81 @@ func OpenChunk(hash string) (io.ReadCloser, error) {
 	if err := decoder.Reset(rc); err != nil {
 		PutZstdDecoder(decoder)
 		_ = rc.Close()
-		return nil, fmt.Errorf("failed to reset zstd decoder for %s: %w", hash, err)
+		return nil, fmt.Errorf("failed to reset zstd decoder for %s: %w", id, err)
 	}
 
 	return &chunkReader{decoder: decoder, file: rc}, nil
 }
+
+func openLegacyPlainChunk(id string, digest []byte, rc io.ReadCloser) (io.ReadCloser, error) {
+	prefix := make([]byte, len(zstdFrameMagic))
+	n, err := io.ReadFull(rc, prefix)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		_ = rc.Close()
+		return nil, fmt.Errorf("read chunk %s: %w", id, err)
+	}
+	prefix = prefix[:n]
+
+	if !hasZstdMagic(prefix) {
+		return &prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), rc), closer: rc}, nil
+	}
+
+	rest, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		return nil, fmt.Errorf("read chunk %s: %w", id, err)
+	}
+
+	plain, err := decodeLegacyPlainChunk(digest, append(prefix, rest...))
+	if err != nil {
+		return nil, fmt.Errorf("decode chunk %s: %w", id, err)
+	}
+	return &memReadCloser{buf: plain}, nil
+}
+
+func OpenSealedChunk(id string, aead cipher.AEAD, nonce []byte, expectedLen int64) (io.ReadCloser, error) {
+	layout, _, err := ParseChunkID(id)
+	if err != nil {
+		return nil, err
+	}
+
+	rc, err := ActiveChunkStore().OpenRaw(id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open chunk %s: %w", id, err)
+	}
+	stored, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		return nil, fmt.Errorf("read chunk %s: %w", id, err)
+	}
+
+	var plain []byte
+	if layout != ChunkLayoutLegacy {
+		plain, err = openFramedSealedChunk(layout, stored, aead, nonce)
+	} else {
+		plain, err = openLegacySealedChunk(stored, aead, nonce, expectedLen)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open sealed chunk %s: %w", id, err)
+	}
+
+	return &memReadCloser{buf: plain}, nil
+}
+
+func openLegacySealedChunk(stored []byte, aead cipher.AEAD, nonce []byte, expectedLen int64) ([]byte, error) {
+	opened, err := aead.Open(nil, nonce, stored, nil)
+	if err != nil {
+		return nil, crypto.ErrAuthFailed
+	}
+	return legacySealedPlaintext(opened, expectedLen, config.CompressionEnabled())
+}
+
+type prefixedReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (p *prefixedReadCloser) Close() error { return p.closer.Close() }
 
 type chunkReader struct {
 	decoder *zstd.Decoder

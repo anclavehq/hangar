@@ -30,6 +30,7 @@ type PutObjectRequest struct {
 	ContentLength int64
 	ContentType   string
 	SSE           *SSERequest
+	BodyMD5       func() []byte
 
 	ChecksumAlgorithm string
 	ChecksumValue     string
@@ -39,6 +40,11 @@ type PutObjectRequest struct {
 	ObjectLockLegalHold        bool
 
 	Tags []storage.Tag
+
+	Headers    storage.ObjectHeaders
+	Conditions WriteConditions
+
+	DeferObjectHash bool
 }
 
 type PutObjectResponse struct {
@@ -75,14 +81,6 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 	}
 
 	info, _ := bucket.GetBucket(req.Bucket)
-
-	if info != nil && info.ObjectLockEnabled && !info.VersioningEnabled {
-		if existing, getErr := storage.GetMetadataFromBucket(req.Bucket, req.Key); getErr == nil {
-			if blocked := RetentionBlocks(existing, false, time.Now().UnixMilli()); blocked != nil {
-				return nil, blocked
-			}
-		}
-	}
 
 	quotaEnabled := info != nil && (info.MaxBytes > 0 || info.MaxObjects > 0)
 	if quotaEnabled {
@@ -121,21 +119,25 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		return nil, err
 	}
 
-	teeReader, etagFn := newMD5ETagReader(fullReader)
+	teeReader, etagFn := newMD5ETagReader(fullReader, req.BodyMD5)
 
-	chunks, fileHash, size, err := storage.ChunkAndHashOpts(teeReader, config.ChunksPath(), sse.encParams)
+	deferHash := req.DeferObjectHash && objectHashDeferrable(sse)
+	ingest := storage.IngestObject
+	if deferHash {
+		defer hashBackfill.beginWrite()()
+		ingest = storage.IngestObjectWithoutHash
+	}
+
+	ingested, err := ingest(teeReader, sse.encParams)
 	if err != nil {
 		return nil, fmt.Errorf("failed to chunk and hash object: %w", err)
 	}
+	defer storage.UnpinChunks(ingested.ChunkIDs)
+
+	fileHash, size := ingested.ObjectHash, ingested.Size
 
 	etag := etagFn()
 	createdAt := time.Now().UnixMilli()
-
-	versioning := info != nil && info.VersioningEnabled
-	var versionID string
-	if versioning {
-		versionID = newVersionID()
-	}
 
 	metadata := &storage.Metadatas{
 		Key:               req.Key,
@@ -144,8 +146,9 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ContentType:       contentType,
 		CreatedAt:         createdAt,
 		ObjectHash:        fileHash,
-		ChunkHashes:       chunks,
-		VersionID:         versionID,
+		ChunkHashes:       ingested.ChunkIDs,
+		ChunkSize:         int64(config.ChunkSize()),
+		InlineID:          ingested.InlineID(),
 		SSEAlgorithm:      sse.algo,
 		SSECustomerKeyMD5: sse.customerKeyMD5,
 		SSESalt:           sse.salt,
@@ -159,40 +162,27 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ObjectLockLegalHold:        req.ObjectLockLegalHold,
 
 		Tags: req.Tags,
+
+		ObjectHeaders: req.Headers,
 	}
 
-	if err := storage.IncrementChunkRefs(chunks); err != nil {
-		storage.UnmarkChunksPending(chunks)
-		return nil, fmt.Errorf("failed to increment chunk refs: %w", err)
+	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions}); err != nil {
+		return nil, err
 	}
 
-	storage.UnmarkChunksPending(chunks)
-
-	if versioning {
-		if err := storage.StoreObjectVersion(req.Bucket, metadata); err != nil {
-			if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-				return nil, fmt.Errorf("failed to store version (%v) and to rollback chunkrefs: %w", err, rbErr)
-			}
-			return nil, fmt.Errorf("failed to store version: %w", err)
-		}
-	}
-
-	if err := storage.StoreMetadataInBucket(req.Bucket, metadata); err != nil {
-		if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-			return nil, fmt.Errorf("failed to store metadata (%v) and to rollback chunkrefs: %w", err, rbErr)
-		}
-		return nil, fmt.Errorf("failed to store metadata: %w", err)
+	if deferHash {
+		hashBackfill.enqueue(req.Bucket, metadata)
 	}
 
 	return &PutObjectResponse{
-		Key:            req.Key,
-		Filename:       pathutil.ExtractFilename(req.Key),
-		ETag:           etag,
-		Size:           size,
-		ContentType:    contentType,
-		CreatedAt:      createdAt,
-		ObjectHash:     fileHash,
-		VersionID:      versionID,
+		Key:               req.Key,
+		Filename:          pathutil.ExtractFilename(req.Key),
+		ETag:              etag,
+		Size:              size,
+		ContentType:       contentType,
+		CreatedAt:         createdAt,
+		ObjectHash:        fileHash,
+		VersionID:         metadata.VersionID,
 		SSEAlgorithm:      sse.algo,
 		SSECustomerMD5:    sse.customerKeyMD5,
 		ChecksumAlgorithm: req.ChecksumAlgorithm,

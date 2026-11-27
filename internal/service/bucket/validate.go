@@ -1,6 +1,7 @@
 package bucket
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -8,10 +9,12 @@ import (
 
 func BucketName(bucket string) error {
 	if !validBucketName(bucket) {
-		return fmt.Errorf("invalid bucket name: %s", bucket)
+		return fmt.Errorf("%w: %s", ErrInvalidBucketName, bucket)
 	}
 	return nil
 }
+
+var ErrInvalidBucketName = errors.New("invalid bucket name")
 
 var reservedBucketNames = map[string]struct{}{
 	"admin":  {},

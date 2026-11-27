@@ -1,6 +1,7 @@
 package object
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -9,7 +10,7 @@ import (
 
 func loadObjectForTagging(bucketName, key, versionID string) (*storage.Metadatas, error) {
 	if versionID != "" {
-		m, err := storage.GetObjectVersion(bucketName, key, versionID)
+		m, err := GetVersionMetadata(bucketName, key, versionID)
 		if err != nil {
 			return nil, ErrObjectNotFound
 		}
@@ -25,26 +26,28 @@ func loadObjectForTagging(bucketName, key, versionID string) (*storage.Metadatas
 	return m, nil
 }
 
-func saveObjectAfterTagging(bucketName string, m *storage.Metadatas, versionID string) error {
-	if versionID != "" {
-		return storage.StoreObjectVersion(bucketName, m)
+func setObjectTags(bucketName, key, versionID string, tags []storage.Tag) error {
+	_, err := mutateMetadata(bucketName, key, versionID, func(m *storage.Metadatas) error {
+		if versionID == "" && m.IsDeleteMarker {
+			return ErrObjectNotFound
+		}
+		m.Tags = tags
+		return nil
+	})
+	if errors.Is(err, storage.ErrMetadataNotFound) || errors.Is(err, storage.ErrVersionNotFound) {
+		return ErrObjectNotFound
 	}
-	return storage.StoreMetadataInBucket(bucketName, m)
+	if err != nil {
+		return fmt.Errorf("save tags for %s/%s: %w", bucketName, key, err)
+	}
+	return nil
 }
 
 func PutObjectTagging(bucketName, key, versionID string, tags []storage.Tag) error {
 	if err := bucket.ValidateTags(tags); err != nil {
 		return err
 	}
-	m, err := loadObjectForTagging(bucketName, key, versionID)
-	if err != nil {
-		return err
-	}
-	m.Tags = tags
-	if err := saveObjectAfterTagging(bucketName, m, versionID); err != nil {
-		return fmt.Errorf("save tags: %w", err)
-	}
-	return nil
+	return setObjectTags(bucketName, key, versionID, tags)
 }
 
 func GetObjectTagging(bucketName, key, versionID string) ([]storage.Tag, error) {
@@ -56,10 +59,5 @@ func GetObjectTagging(bucketName, key, versionID string) ([]storage.Tag, error) 
 }
 
 func DeleteObjectTagging(bucketName, key, versionID string) error {
-	m, err := loadObjectForTagging(bucketName, key, versionID)
-	if err != nil {
-		return err
-	}
-	m.Tags = nil
-	return saveObjectAfterTagging(bucketName, m, versionID)
+	return setObjectTags(bucketName, key, versionID, nil)
 }

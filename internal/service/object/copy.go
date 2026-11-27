@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	ErrCopySourceNotFound      = errors.New("copy source not found")
-	ErrCopyPreconditionFailed  = errors.New("copy source precondition failed")
+	ErrCopySourceNotFound     = errors.New("copy source not found")
+	ErrCopyPreconditionFailed = errors.New("copy source precondition failed")
 )
 
 type CopyConditions struct {
@@ -23,6 +23,11 @@ type CopyConditions struct {
 	IfUnmodifiedSince int64
 }
 
+const (
+	DirectiveCopy    = "COPY"
+	DirectiveReplace = "REPLACE"
+)
+
 type CopyObjectRequest struct {
 	SrcBucket         string
 	SrcKey            string
@@ -31,13 +36,22 @@ type CopyObjectRequest struct {
 	DstKey            string
 	MetadataDirective string
 	ContentType       string
+	Headers           storage.ObjectHeaders
+	TaggingDirective  string
+	Tags              []storage.Tag
 	SrcSSE            *SSERequest
 	DstSSE            *SSERequest
 	Conditions        CopyConditions
+	DstConditions     WriteConditions
+
+	ObjectLockMode             string
+	ObjectLockRetainUntilMilli int64
+	ObjectLockLegalHold        bool
 }
 
 func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
-	if _, err := bucket.GetBucket(req.DstBucket); err != nil {
+	info, err := bucket.GetBucket(req.DstBucket)
+	if err != nil {
 		return nil, err
 	}
 
@@ -50,92 +64,103 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 		return nil, err
 	}
 
-	srcEncryptedHint := src.SSEAlgorithm != SSEAlgoNone
-	dstWantsEncryptionHint := req.DstSSE != nil && req.DstSSE.Algorithm != SSEAlgoNone
+	srcEncrypted := src.SSEAlgorithm != SSEAlgoNone
+	dstWantsEncryption := req.DstSSE != nil && req.DstSSE.Algorithm != SSEAlgoNone
 
-	if srcEncryptedHint || dstWantsEncryptionHint {
+	if srcEncrypted || dstWantsEncryption {
 		if dsErr := diskspace.Check(src.Size); dsErr != nil {
 			return nil, ErrInsufficientStorage
 		}
 	}
 
-	info, _ := bucket.GetBucket(req.DstBucket)
-
 	if err := checkCopyQuota(info, req.DstBucket, src.Size); err != nil {
 		return nil, err
 	}
 
-	contentType := src.ContentType
-	if req.MetadataDirective == "REPLACE" && req.ContentType != "" {
-		contentType = req.ContentType
-	}
-
-	createdAt := nowMillis()
-
-	versioning := info != nil && info.VersioningEnabled
-	var versionID string
-	if versioning {
-		versionID = newVersionID()
-	}
-
-	srcEncrypted := src.SSEAlgorithm != SSEAlgoNone
-	dstWantsEncryption := req.DstSSE != nil && req.DstSSE.Algorithm != SSEAlgoNone
+	dst := copyDestinationMetadata(req, src)
 
 	if !srcEncrypted && !dstWantsEncryption {
-		return fastCopy(req, src, contentType, createdAt, versionID, versioning)
+		return fastCopy(req, info, src, dst)
 	}
 
-	return reencryptCopy(req, src, contentType, createdAt, versionID, versioning)
+	return reencryptCopy(req, info, src, dst)
 }
 
-func fastCopy(req *CopyObjectRequest, src *storage.Metadatas, contentType string, createdAt int64, versionID string, versioning bool) (*PutObjectResponse, error) {
+func copyDestinationMetadata(req *CopyObjectRequest, src *storage.Metadatas) *storage.Metadatas {
 	dst := &storage.Metadatas{
 		Key:               req.DstKey,
-		ETag:              src.ETag,
-		Size:              src.Size,
-		ContentType:       contentType,
-		CreatedAt:         createdAt,
-		ObjectHash:        src.ObjectHash,
-		ChunkHashes:       src.ChunkHashes,
-		VersionID:         versionID,
+		ContentType:       src.ContentType,
+		CreatedAt:         nowMillis(),
 		ChecksumAlgorithm: src.ChecksumAlgorithm,
 		ChecksumValue:     src.ChecksumValue,
+		ObjectHeaders:     cloneObjectHeaders(src.ObjectHeaders),
+		Tags:              append([]storage.Tag(nil), src.Tags...),
+
+		ObjectLockMode:             req.ObjectLockMode,
+		ObjectLockRetainUntilMilli: req.ObjectLockRetainUntilMilli,
+		ObjectLockLegalHold:        req.ObjectLockLegalHold,
 	}
 
-	if err := storage.IncrementChunkRefs(dst.ChunkHashes); err != nil {
-		return nil, fmt.Errorf("failed to increment chunk refs: %w", err)
-	}
-
-	if versioning {
-		if err := storage.StoreObjectVersion(req.DstBucket, dst); err != nil {
-			if rbErr := storage.DecrementChunkRefs(dst.ChunkHashes); rbErr != nil {
-				return nil, fmt.Errorf("failed to store version (%v) and rollback chunkrefs: %w", err, rbErr)
-			}
-			return nil, fmt.Errorf("failed to store version: %w", err)
+	if req.MetadataDirective == DirectiveReplace {
+		dst.ObjectHeaders = cloneObjectHeaders(req.Headers)
+		if req.ContentType != "" {
+			dst.ContentType = req.ContentType
 		}
 	}
 
-	if err := storage.StoreMetadataInBucket(req.DstBucket, dst); err != nil {
-		if rbErr := storage.DecrementChunkRefs(dst.ChunkHashes); rbErr != nil {
-			return nil, fmt.Errorf("failed to store metadata (%v) and rollback chunkrefs: %w", err, rbErr)
-		}
-		return nil, fmt.Errorf("failed to store metadata: %w", err)
+	if req.TaggingDirective == DirectiveReplace {
+		dst.Tags = append([]storage.Tag(nil), req.Tags...)
 	}
 
-	return &PutObjectResponse{
-		Key:               req.DstKey,
-		ETag:              src.ETag,
-		Size:              src.Size,
-		ContentType:       contentType,
-		CreatedAt:         createdAt,
-		ObjectHash:        src.ObjectHash,
-		VersionID:         versionID,
-		ChecksumAlgorithm: src.ChecksumAlgorithm,
-		ChecksumValue:     src.ChecksumValue,
-	}, nil
+	return dst
 }
 
-func reencryptCopy(req *CopyObjectRequest, src *storage.Metadatas, contentType string, createdAt int64, versionID string, versioning bool) (*PutObjectResponse, error) {
+func cloneObjectHeaders(h storage.ObjectHeaders) storage.ObjectHeaders {
+	out := h
+	if h.UserMetadata != nil {
+		out.UserMetadata = make(map[string]string, len(h.UserMetadata))
+		for k, v := range h.UserMetadata {
+			out.UserMetadata[k] = v
+		}
+	}
+	return out
+}
+
+func fastCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage.Metadatas) (*PutObjectResponse, error) {
+	dst.ETag = src.ETag
+	dst.Size = src.Size
+	dst.ObjectHash = src.ObjectHash
+	dst.ChunkHashes = src.ChunkHashes
+	dst.PartSizes = src.PartSizes
+	dst.ChunkSize = src.ChunkSize
+
+	storage.PinChunks(dst.ChunkHashes)
+	defer storage.UnpinChunks(dst.ChunkHashes)
+
+	if err := ensureChunksPresent(dst.ChunkHashes); err != nil {
+		return nil, err
+	}
+
+	inline, err := cloneInlineSource(src)
+	if err != nil {
+		return nil, err
+	}
+	if inline != nil {
+		dst.InlineID = inline.ID
+	}
+
+	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: inline, conditions: req.DstConditions}); err != nil {
+		return nil, err
+	}
+
+	if dst.ObjectHash == "" {
+		hashBackfill.enqueue(req.DstBucket, dst)
+	}
+
+	return copyResponse(dst, nil), nil
+}
+
+func reencryptCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage.Metadatas) (*PutObjectResponse, error) {
 	reader, err := newReaderFor(src, req.SrcSSE, 0)
 	if err != nil {
 		return nil, err
@@ -146,94 +171,101 @@ func reencryptCopy(req *CopyObjectRequest, src *storage.Metadatas, contentType s
 		return nil, err
 	}
 
-	teeReader, etagFn := newMD5ETagReader(reader)
+	teeReader, etagFn := newMD5ETagReader(reader, nil)
 
-	chunks, fileHash, size, err := storage.ChunkAndHashOpts(teeReader, config.ChunksPath(), sse.encParams)
+	ingested, err := storage.IngestObject(teeReader, sse.encParams)
 	if err != nil {
 		return nil, fmt.Errorf("copy chunk: %w", err)
 	}
+	defer storage.UnpinChunks(ingested.ChunkIDs)
 
-	etag := etagFn()
+	dst.ETag = etagFn()
+	dst.Size = ingested.Size
+	dst.ObjectHash = ingested.ObjectHash
+	dst.ChunkHashes = ingested.ChunkIDs
+	dst.ChunkSize = int64(config.ChunkSize())
+	dst.InlineID = ingested.InlineID()
+	dst.SSEAlgorithm = sse.algo
+	dst.SSECustomerKeyMD5 = sse.customerKeyMD5
+	dst.SSESalt = sse.salt
+	dst.SSENoncePrefix = sse.noncePrefix
+	dst.SSEKeyID = sse.keyID
 
-	dst := &storage.Metadatas{
-		Key:               req.DstKey,
-		ETag:              etag,
-		Size:              size,
-		ContentType:       contentType,
-		CreatedAt:         createdAt,
-		ObjectHash:        fileHash,
-		ChunkHashes:       chunks,
-		VersionID:         versionID,
-		SSEAlgorithm:      sse.algo,
-		SSECustomerKeyMD5: sse.customerKeyMD5,
-		SSESalt:           sse.salt,
-		SSENoncePrefix:    sse.noncePrefix,
-		SSEKeyID:          sse.keyID,
-		ChecksumAlgorithm: src.ChecksumAlgorithm,
-		ChecksumValue:     src.ChecksumValue,
+	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: ingested.Inline, conditions: req.DstConditions}); err != nil {
+		return nil, err
 	}
 
-	if err := storage.IncrementChunkRefs(chunks); err != nil {
-		storage.UnmarkChunksPending(chunks)
-		return nil, fmt.Errorf("failed to increment chunk refs: %w", err)
+	return copyResponse(dst, sse), nil
+}
+
+func copyResponse(dst *storage.Metadatas, sse *ssePutCtx) *PutObjectResponse {
+	res := &PutObjectResponse{
+		Key:               dst.Key,
+		ETag:              dst.ETag,
+		Size:              dst.Size,
+		ContentType:       dst.ContentType,
+		CreatedAt:         dst.CreatedAt,
+		ObjectHash:        dst.ObjectHash,
+		VersionID:         dst.VersionID,
+		ChecksumAlgorithm: dst.ChecksumAlgorithm,
+		ChecksumValue:     dst.ChecksumValue,
+	}
+	if sse != nil {
+		res.SSEAlgorithm = sse.algo
+		res.SSECustomerMD5 = sse.customerKeyMD5
+	}
+	return res
+}
+
+func cloneInlineSource(src *storage.Metadatas) (*storage.InlinePayload, error) {
+	if src.InlineID == "" {
+		return nil, nil
 	}
 
-	storage.UnmarkChunksPending(chunks)
+	inline, err := storage.CloneInlinePayload(src.InlineID)
+	if errors.Is(err, storage.ErrInlinePayloadNotFound) {
+		return nil, fmt.Errorf("%w: %v", ErrCopySourceNotFound, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("copy inline source %s: %w", src.Key, err)
+	}
+	return inline, nil
+}
 
-	if versioning {
-		if err := storage.StoreObjectVersion(req.DstBucket, dst); err != nil {
-			if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-				return nil, fmt.Errorf("failed to store version (%v) and rollback chunkrefs: %w", err, rbErr)
-			}
-			return nil, fmt.Errorf("failed to store version: %w", err)
+func ensureChunksPresent(hashes []string) error {
+	store := storage.ActiveChunkStore()
+	for _, h := range hashes {
+		ok, err := store.Exists(h)
+		if err != nil {
+			return fmt.Errorf("check copy source chunk %s: %w", h, err)
+		}
+		if !ok {
+			return fmt.Errorf("%w: chunk %s is gone", ErrCopySourceNotFound, h)
 		}
 	}
-
-	if err := storage.StoreMetadataInBucket(req.DstBucket, dst); err != nil {
-		if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-			return nil, fmt.Errorf("failed to store metadata (%v) and rollback chunkrefs: %w", err, rbErr)
-		}
-		return nil, fmt.Errorf("failed to store metadata: %w", err)
-	}
-
-	return &PutObjectResponse{
-		Key:            req.DstKey,
-		ETag:           etag,
-		Size:           size,
-		ContentType:    contentType,
-		CreatedAt:      createdAt,
-		ObjectHash:     fileHash,
-		VersionID:      versionID,
-		SSEAlgorithm:      sse.algo,
-		SSECustomerMD5:    sse.customerKeyMD5,
-		ChecksumAlgorithm: src.ChecksumAlgorithm,
-		ChecksumValue:     src.ChecksumValue,
-	}, nil
+	return nil
 }
 
 func checkCopyConditions(src *storage.Metadatas, cond CopyConditions) error {
 	etag := stripETagQuotes(src.ETag)
+	lastModified := src.CreatedAt - src.CreatedAt%1000
 
 	if cond.IfMatch != "" {
 		if !etagAnyMatch(cond.IfMatch, etag) {
 			return ErrCopyPreconditionFailed
 		}
+	} else if cond.IfUnmodifiedSince > 0 && lastModified > cond.IfUnmodifiedSince {
+		return ErrCopyPreconditionFailed
 	}
+
 	if cond.IfNoneMatch != "" {
 		if etagAnyMatch(cond.IfNoneMatch, etag) {
 			return ErrCopyPreconditionFailed
 		}
+	} else if cond.IfModifiedSince > 0 && lastModified <= cond.IfModifiedSince {
+		return ErrCopyPreconditionFailed
 	}
-	if cond.IfUnmodifiedSince > 0 {
-		if src.CreatedAt > cond.IfUnmodifiedSince {
-			return ErrCopyPreconditionFailed
-		}
-	}
-	if cond.IfModifiedSince > 0 {
-		if src.CreatedAt <= cond.IfModifiedSince {
-			return ErrCopyPreconditionFailed
-		}
-	}
+
 	return nil
 }
 
@@ -260,7 +292,7 @@ func loadCopySource(req *CopyObjectRequest) (*storage.Metadatas, error) {
 	var err error
 
 	if req.SrcVersion != "" {
-		src, err = storage.GetObjectVersion(req.SrcBucket, req.SrcKey, req.SrcVersion)
+		src, err = GetVersionMetadata(req.SrcBucket, req.SrcKey, req.SrcVersion)
 	} else {
 		src, err = storage.GetMetadataFromBucket(req.SrcBucket, req.SrcKey)
 	}

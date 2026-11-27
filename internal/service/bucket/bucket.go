@@ -3,24 +3,32 @@ package bucket
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/cockroachdb/pebble"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/cockroachdb/pebble"
+)
+
+var (
+	ErrBucketExists            = errors.New("bucket already exists")
+	ErrBucketNotFound          = errors.New("bucket not found")
+	ErrBucketNotEmpty          = errors.New("bucket not empty")
+	ErrBucketHasPendingUploads = errors.New("bucket has pending multipart uploads")
 )
 
 type BucketInfo struct {
-	Name              string `json:"name"`
-	CreatedAt         int64  `json:"created_at"`
-	UpdatedAt         int64  `json:"updated_at"`
-	Public            bool   `json:"public"`
-	MaxBytes          int64  `json:"max_bytes"`
-	MaxObjects        int64  `json:"max_objects"`
-	VersioningEnabled    bool `json:"versioning_enabled,omitempty"`
-	VersioningConfigured bool `json:"versioning_configured,omitempty"`
-	ObjectLockEnabled    bool `json:"object_lock_enabled,omitempty"`
+	Name                 string `json:"name"`
+	CreatedAt            int64  `json:"created_at"`
+	UpdatedAt            int64  `json:"updated_at"`
+	Public               bool   `json:"public"`
+	MaxBytes             int64  `json:"max_bytes"`
+	MaxObjects           int64  `json:"max_objects"`
+	VersioningEnabled    bool   `json:"versioning_enabled,omitempty"`
+	VersioningConfigured bool   `json:"versioning_configured,omitempty"`
+	ObjectLockEnabled    bool   `json:"object_lock_enabled,omitempty"`
 }
 
 type CreateBucketRequest struct {
@@ -60,7 +68,7 @@ func CreateBucket(req *CreateBucketRequest) (*CreateBucketResponse, error) {
 	}
 
 	if exists {
-		return nil, fmt.Errorf("bucket already exists: %s", req.Name)
+		return nil, fmt.Errorf("%w: %s", ErrBucketExists, req.Name)
 	}
 
 	now := time.Now().UnixMilli()
@@ -150,7 +158,7 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 	}
 
 	if !exists {
-		return fmt.Errorf("bucket not found: %s", req.Name)
+		return fmt.Errorf("%w: %s", ErrBucketNotFound, req.Name)
 	}
 
 	metaPrefix := []byte(fmt.Sprintf("metadata:%s/", req.Name))
@@ -161,7 +169,6 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 	}
 
 	var metaKeys [][]byte
-	var chunkHashes []string
 	for iter.SeekGE(metaPrefix); iter.Valid(); iter.Next() {
 		k := iter.Key()
 		if !bytes.HasPrefix(k, metaPrefix) {
@@ -169,19 +176,11 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		}
 		if !req.Force {
 			iter.Close()
-			return fmt.Errorf("bucket not empty: %s. Use force=true to delete", req.Name)
+			return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketNotEmpty, req.Name)
 		}
 		keyCopy := make([]byte, len(k))
 		copy(keyCopy, k)
 		metaKeys = append(metaKeys, keyCopy)
-
-		var meta storage.Metadatas
-		if err := json.Unmarshal(iter.Value(), &meta); err != nil {
-			continue
-		}
-		if meta.VersionID == "" {
-			chunkHashes = append(chunkHashes, meta.ChunkHashes...)
-		}
 	}
 	iter.Close()
 
@@ -191,24 +190,21 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 			return fmt.Errorf("failed to scan versions: %w", vErr)
 		}
 		if len(versions) > 0 {
-			return fmt.Errorf("bucket not empty: %s. Use force=true to delete", req.Name)
+			return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketNotEmpty, req.Name)
 		}
 		mpus, mErr := storage.ScanBucketMultiparts(req.Name)
 		if mErr != nil {
 			return fmt.Errorf("failed to scan multiparts: %w", mErr)
 		}
 		if len(mpus) > 0 {
-			return fmt.Errorf("bucket has pending multipart uploads: %s. Use force=true to delete", req.Name)
+			return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketHasPendingUploads, req.Name)
 		}
 	}
 
 	if req.Force {
-		versions, versionKeys, vErr := storage.ScanBucketVersions(req.Name)
+		_, versionKeys, vErr := storage.ScanBucketVersions(req.Name)
 		if vErr != nil {
 			return fmt.Errorf("failed to scan versions: %w", vErr)
-		}
-		for _, v := range versions {
-			chunkHashes = append(chunkHashes, v.ChunkHashes...)
 		}
 		if len(versionKeys) > 0 {
 			if err := db.DeleteBatch(versionKeys); err != nil {
@@ -216,13 +212,6 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 			}
 		}
 
-		mpuParts, mpErr := storage.ScanBucketMultipartParts(req.Name)
-		if mpErr != nil {
-			return fmt.Errorf("failed to scan mpu parts: %w", mpErr)
-		}
-		for _, p := range mpuParts {
-			chunkHashes = append(chunkHashes, p.ChunkHashes...)
-		}
 		mpus, mpuErr := storage.ScanBucketMultiparts(req.Name)
 		if mpuErr != nil {
 			return fmt.Errorf("failed to scan mpu headers: %w", mpuErr)
@@ -237,11 +226,6 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 	if len(metaKeys) > 0 {
 		if err := db.DeleteBatch(metaKeys); err != nil {
 			return fmt.Errorf("failed to delete bucket metadata: %w", err)
-		}
-	}
-	if len(chunkHashes) > 0 {
-		if err := storage.DecrementChunkRefs(chunkHashes); err != nil {
-			return fmt.Errorf("failed to decrement chunk refs: %w", err)
 		}
 	}
 

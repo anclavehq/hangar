@@ -8,6 +8,26 @@ import (
 	"github.com/sowahq/hangar/internal/database"
 )
 
+type VersioningState int
+
+const (
+	VersioningUnversioned VersioningState = iota
+	VersioningActive
+	VersioningSuspended
+)
+
+func (b *BucketInfo) Versioning() VersioningState {
+	switch {
+	case b == nil:
+		return VersioningUnversioned
+	case b.VersioningEnabled:
+		return VersioningActive
+	case b.VersioningConfigured:
+		return VersioningSuspended
+	}
+	return VersioningUnversioned
+}
+
 func UpdateVersioning(name string, enabled bool) (*BucketInfo, error) {
 	info, err := GetBucket(name)
 	if err != nil {

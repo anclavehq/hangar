@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
 	dbutils "github.com/sowahq/hangar/pkg/database"
-	"github.com/phuslu/log"
 )
 
 var (
@@ -44,12 +44,34 @@ type GCStats struct {
 	OrphanChunks  int
 	DeletedChunks int
 	FreedSpace    int64
+
+	InlinePayloads int
+	OrphanInline   int
+	DeletedInline  int
 }
 
 const gcGrace = time.Hour
 
+var clusterSweepNotice sync.Once
+
 func RunGarbageCollection(dryRun bool) (*GCStats, error) {
+	if config.ClusterEnabled() {
+		clusterSweepNotice.Do(func() {
+			log.Warn().Msg("Garbage collection sweep is disabled in cluster mode: the local metadata view is incomplete")
+		})
+		return &GCStats{}, nil
+	}
+
 	log.Info().Bool("dry_run", dryRun).Msg("Starting garbage collection")
+
+	storage.BeginChunkSweep()
+	defer storage.EndChunkSweep()
+
+	live, err := storage.BuildLiveChunkSet()
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to mark live chunks")
+		return nil, fmt.Errorf("failed to mark live chunks: %w", err)
+	}
 
 	stats := &GCStats{}
 	chunksPath := config.ChunksPath()
@@ -57,7 +79,7 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 
 	cutoff := time.Now().Add(-gcGrace)
 
-	err := filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -88,17 +110,7 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 
 		stats.TotalChunks++
 
-		if storage.IsChunkPending(chunkHash) {
-			log.Debug().Str("chunk", chunkHash).Msg("Skipping pending in-flight chunk")
-			return nil
-		}
-
-		referenced, refErr := storage.IsChunkReferenced(chunkHash)
-		if refErr != nil {
-			log.Warn().Err(refErr).Str("chunk", chunkHash).Msg("Failed to check chunkref; skipping")
-			return nil
-		}
-		if referenced {
+		if live.MayContain(chunkHash) {
 			return nil
 		}
 
@@ -113,20 +125,30 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 			return nil
 		}
 
-		stats.OrphanChunks++
-		stats.FreedSpace += info.Size()
-
 		if dryRun {
+			if storage.IsChunkSweepable(chunkHash) {
+				stats.OrphanChunks++
+				stats.FreedSpace += info.Size()
+			}
 			return nil
 		}
 
-		log.Debug().Str("chunk", chunkHash).Str("path", path).Msg("Removing orphan chunk")
-		if err := os.Remove(path); err == nil {
-			stats.DeletedChunks++
-		} else {
-			log.Warn().Err(err).Str("path", path).Msg("Failed to remove chunk")
+		removed, rmErr := storage.RemoveChunkIfUnpinned(chunkHash, func() error {
+			return os.Remove(path)
+		})
+		if rmErr != nil {
+			log.Warn().Err(rmErr).Str("path", path).Msg("Failed to remove chunk")
+			return nil
+		}
+		if !removed {
+			log.Debug().Str("chunk", chunkHash).Msg("Skipping chunk used by an in-flight write")
+			return nil
 		}
 
+		log.Debug().Str("chunk", chunkHash).Str("path", path).Msg("Removed orphan chunk")
+		stats.OrphanChunks++
+		stats.DeletedChunks++
+		stats.FreedSpace += info.Size()
 		return nil
 	})
 
@@ -135,10 +157,22 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 		return nil, fmt.Errorf("failed to walk chunks directory: %w", err)
 	}
 
+	inline, err := storage.SweepOrphanInlinePayloads(dryRun, time.Now(), gcGrace)
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to sweep inline payloads")
+		return nil, fmt.Errorf("failed to sweep inline payloads: %w", err)
+	}
+	stats.InlinePayloads = inline.Total
+	stats.OrphanInline = inline.Orphans
+	stats.DeletedInline = inline.Deleted
+	stats.FreedSpace += inline.FreedBytes
+
 	log.Info().
 		Int("total_chunks", stats.TotalChunks).
 		Int("orphan_chunks", stats.OrphanChunks).
 		Int("deleted_chunks", stats.DeletedChunks).
+		Int("orphan_inline", stats.OrphanInline).
+		Int("deleted_inline", stats.DeletedInline).
 		Int64("freed_space", stats.FreedSpace).
 		Msg("Garbage collection completed")
 

@@ -1,176 +1,149 @@
 package storage
 
 import (
-	"encoding/binary"
-	"errors"
 	"sync"
-	"time"
-
-	"github.com/cockroachdb/pebble"
-
-	"github.com/sowahq/hangar/internal/database"
+	"sync/atomic"
 )
 
-const pendingPrefix = "pending:"
+const (
+	pinShardCount = 256
+	fnvOffset32   = 2166136261
+	fnvPrime32    = 16777619
+)
 
-const PendingLeaseTTL = time.Hour
-
-var pendingMu sync.Mutex
-
-func pendingKey(hash string) []byte {
-	return []byte(pendingPrefix + hash)
+type pinShard struct {
+	mu      sync.Mutex
+	counts  map[string]int
+	touched map[string]struct{}
 }
 
-func encodePending(count uint32, ts int64) []byte {
-	var buf [12]byte
-	binary.BigEndian.PutUint32(buf[0:4], count)
-	binary.BigEndian.PutUint64(buf[4:12], uint64(ts))
-	return buf[:]
-}
+var (
+	pinShards   [pinShardCount]pinShard
+	sweepActive atomic.Bool
+	sweepMu     sync.Mutex
+)
 
-func decodePending(data []byte) (uint32, int64, bool) {
-	if len(data) != 12 {
-		return 0, 0, false
+func init() {
+	for i := range pinShards {
+		pinShards[i].counts = make(map[string]int)
+		pinShards[i].touched = make(map[string]struct{})
 	}
-	return binary.BigEndian.Uint32(data[0:4]), int64(binary.BigEndian.Uint64(data[4:12])), true
 }
 
-func MarkChunkPending(hash string) {
+func chunkKeyHash(hash string) uint32 {
+	h := uint32(fnvOffset32)
+	for i := 0; i < len(hash); i++ {
+		h ^= uint32(hash[i])
+		h *= fnvPrime32
+	}
+	return h
+}
+
+func shardFor(hash string) *pinShard {
+	return &pinShards[chunkKeyHash(hash)%pinShardCount]
+}
+
+func PinChunk(hash string) {
 	if hash == "" {
 		return
 	}
-	markPendingDelta(hash, 1)
+
+	s := shardFor(hash)
+	s.mu.Lock()
+	s.counts[hash]++
+	if sweepActive.Load() {
+		s.touched[hash] = struct{}{}
+	}
+	s.mu.Unlock()
 }
 
-func MarkChunksPending(hashes []string) {
+func PinChunks(hashes []string) {
 	for _, h := range hashes {
-		if h == "" {
-			continue
-		}
-		markPendingDelta(h, 1)
+		PinChunk(h)
 	}
 }
 
-func UnmarkChunkPending(hash string) {
+func UnpinChunks(hashes []string) {
+	for _, h := range hashes {
+		unpinChunk(h)
+	}
+}
+
+func unpinChunk(hash string) {
 	if hash == "" {
 		return
 	}
-	markPendingDelta(hash, -1)
-}
 
-func UnmarkChunksPending(hashes []string) {
-	for _, h := range hashes {
-		if h == "" {
-			continue
-		}
-		markPendingDelta(h, -1)
+	s := shardFor(hash)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if sweepActive.Load() {
+		s.touched[hash] = struct{}{}
 	}
-}
 
-func markPendingDelta(hash string, delta int) {
-	pendingMu.Lock()
-	defer pendingMu.Unlock()
-
-	db := database.LocalStore()
-	if db == nil {
+	n := s.counts[hash]
+	if n <= 1 {
+		delete(s.counts, hash)
 		return
 	}
-	key := pendingKey(hash)
-
-	count := uint32(0)
-	if data, err := db.Get(key); err == nil {
-		if c, _, ok := decodePending(data); ok {
-			count = c
-		}
-	} else if !errors.Is(err, pebble.ErrNotFound) {
-		return
-	}
-
-	switch {
-	case delta > 0:
-		count += uint32(delta)
-	case delta < 0:
-		dec := uint32(-delta)
-		if count <= dec {
-			_ = db.DeleteSilent(key)
-			return
-		}
-		count -= dec
-	default:
-		return
-	}
-
-	_ = db.PutSilent(key, encodePending(count, time.Now().UnixMilli()))
+	s.counts[hash] = n - 1
 }
 
-func IsChunkPending(hash string) bool {
-	db := database.LocalStore()
-	if db == nil {
-		return false
-	}
-	data, err := db.Get(pendingKey(hash))
-	if err != nil {
-		return false
-	}
-	count, ts, ok := decodePending(data)
-	if !ok {
-		return false
-	}
-	if count == 0 {
-		return false
-	}
-	if time.Since(time.UnixMilli(ts)) > PendingLeaseTTL {
-		return false
-	}
-	return true
+func IsChunkPinned(hash string) bool {
+	s := shardFor(hash)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.counts[hash] > 0
 }
 
-func PendingChunkCount() int {
-	db := database.LocalStore()
-	if db == nil {
-		return 0
-	}
-	it, err := db.NewIteratorWithPrefix([]byte(pendingPrefix))
-	if err != nil {
-		return 0
-	}
-	defer it.Close()
-	n := 0
-	for it.First(); it.Valid(); it.Next() {
-		n++
-	}
-	return n
+func BeginChunkSweep() {
+	sweepMu.Lock()
+	resetTouched()
+	sweepActive.Store(true)
 }
 
-func SweepExpiredPending(maxAge time.Duration) (int, error) {
-	pendingMu.Lock()
-	defer pendingMu.Unlock()
+func EndChunkSweep() {
+	sweepActive.Store(false)
+	resetTouched()
+	sweepMu.Unlock()
+}
 
-	db := database.LocalStore()
-	if db == nil {
-		return 0, errors.New("database not initialized")
+func resetTouched() {
+	for i := range pinShards {
+		s := &pinShards[i]
+		s.mu.Lock()
+		clear(s.touched)
+		s.mu.Unlock()
 	}
-	cutoff := time.Now().Add(-maxAge).UnixMilli()
+}
 
-	it, err := db.NewIteratorWithPrefix([]byte(pendingPrefix))
-	if err != nil {
-		return 0, err
+func RemoveChunkIfUnpinned(hash string, remove func() error) (bool, error) {
+	s := shardFor(hash)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.counts[hash] > 0 {
+		return false, nil
 	}
-	var stale [][]byte
-	for it.First(); it.Valid(); it.Next() {
-		_, ts, ok := decodePending(it.Value())
-		if !ok {
-			continue
-		}
-		if ts < cutoff {
-			stale = append(stale, append([]byte(nil), it.Key()...))
-		}
+	if _, ok := s.touched[hash]; ok {
+		return false, nil
 	}
-	if err := it.Close(); err != nil {
-		return 0, err
+
+	if err := remove(); err != nil {
+		return false, err
 	}
-	for _, k := range stale {
-		_ = db.DeleteSilent(k)
+	return true, nil
+}
+
+func IsChunkSweepable(hash string) bool {
+	s := shardFor(hash)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.counts[hash] > 0 {
+		return false
 	}
-	return len(stale), nil
+	_, touched := s.touched[hash]
+	return !touched
 }

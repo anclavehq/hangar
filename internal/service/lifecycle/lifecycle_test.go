@@ -128,3 +128,84 @@ func TestMatchLifecycleRule(t *testing.T) {
 		})
 	}
 }
+
+func TestExpireObjectsRevalidatesStaleCandidates(t *testing.T) {
+	tests := []struct {
+		name        string
+		mutate      func(t *testing.T)
+		wantExpired int
+		wantSurvive bool
+	}{
+		{
+			name:        "candidate unchanged is expired",
+			mutate:      func(*testing.T) {},
+			wantExpired: 1,
+			wantSurvive: false,
+		},
+		{
+			name: "candidate overwritten after the scan survives",
+			mutate: func(t *testing.T) {
+				if _, err := object.PutObject(&object.PutObjectRequest{
+					Bucket: "lcb", Key: "tmp/a",
+					Body: bytes.NewReader([]byte("fresh")),
+				}); err != nil {
+					t.Fatalf("overwrite: %v", err)
+				}
+			},
+			wantExpired: 0,
+			wantSurvive: true,
+		},
+		{
+			name: "candidate deleted after the scan is skipped",
+			mutate: func(t *testing.T) {
+				if _, err := object.DeleteObject(&object.DeleteObjectRequest{Bucket: "lcb", Key: "tmp/a"}); err != nil {
+					t.Fatalf("delete: %v", err)
+				}
+			},
+			wantExpired: 0,
+			wantSurvive: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.SetupServer(t)
+			if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "lcb"}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			cfg := &bucket.LifecycleConfiguration{Rules: []bucket.LifecycleRule{
+				{ID: "tmp", Enabled: true, Prefix: "tmp/", ExpirationDays: 7},
+			}}
+			putOld(t, "lcb", "tmp/a", 10)
+
+			candidates, err := scanExpiryCandidates("lcb", cfg)
+			if err != nil {
+				t.Fatalf("scanExpiryCandidates: %v", err)
+			}
+			if len(candidates) != 1 {
+				t.Fatalf("candidates=%v want one", candidates)
+			}
+
+			tt.mutate(t)
+
+			expired := 0
+			for _, key := range candidates {
+				ok, err := expireIfStillDue("lcb", key, cfg)
+				if err != nil {
+					t.Fatalf("expireIfStillDue: %v", err)
+				}
+				if ok {
+					expired++
+				}
+			}
+
+			if expired != tt.wantExpired {
+				t.Errorf("expired=%d want=%d", expired, tt.wantExpired)
+			}
+			_, getErr := object.GetMetadata("lcb", "tmp/a")
+			if survived := getErr == nil; survived != tt.wantSurvive {
+				t.Errorf("object survived=%v want=%v", survived, tt.wantSurvive)
+			}
+		})
+	}
+}

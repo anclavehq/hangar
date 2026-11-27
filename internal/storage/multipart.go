@@ -2,7 +2,6 @@ package storage
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -18,7 +17,7 @@ const (
 )
 
 var (
-	ErrMultipartNotFound = errors.New("multipart upload not found")
+	ErrMultipartNotFound     = errors.New("multipart upload not found")
 	ErrMultipartPartNotFound = errors.New("multipart part not found")
 )
 
@@ -34,6 +33,16 @@ type MultipartHeader struct {
 	SSESalt           []byte `json:"sse_salt,omitempty"`
 	SSENoncePrefix    []byte `json:"sse_nonce_prefix,omitempty"`
 	SSEKeyID          string `json:"sse_key_id,omitempty"`
+
+	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
+
+	ObjectLockMode             string `json:"object_lock_mode,omitempty"`
+	ObjectLockRetainUntilMilli int64  `json:"object_lock_retain_until_milli,omitempty"`
+	ObjectLockLegalHold        bool   `json:"object_lock_legal_hold,omitempty"`
+
+	Tags []Tag `json:"tags,omitempty"`
+
+	ObjectHeaders
 }
 
 type MultipartPart struct {
@@ -42,6 +51,10 @@ type MultipartPart struct {
 	ETag        string   `json:"etag"`
 	ChunkHashes []string `json:"chunk_hashes"`
 	UploadedAt  int64    `json:"uploaded_at"`
+	ChunkSize   int64    `json:"chunk_size,omitempty"`
+
+	SSENoncePrefix []byte `json:"sse_nonce_prefix,omitempty"`
+	SSEKeySalt     []byte `json:"sse_key_salt,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`
@@ -63,20 +76,12 @@ func mpuBucketPrefix(bucket string) []byte {
 	return []byte(fmt.Sprintf("%s%s/", mpuPrefix, bucket))
 }
 
-func mpuPartBucketPrefix(bucket string) []byte {
-	return []byte(fmt.Sprintf("%s%s/", mpuPartPrefix, bucket))
-}
-
 func StoreMultipartHeader(h *MultipartHeader) error {
 	db := database.LocalStore()
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	data, err := json.Marshal(h)
-	if err != nil {
-		return fmt.Errorf("failed to marshal mpu header: %w", err)
-	}
-	return db.Put(mpuKey(h.Bucket, h.Key, h.UploadID), data)
+	return db.Put(mpuKey(h.Bucket, h.Key, h.UploadID), encodeMultipartHeader(h))
 }
 
 func GetMultipartHeader(bucket, key, uploadID string) (*MultipartHeader, error) {
@@ -91,11 +96,7 @@ func GetMultipartHeader(bucket, key, uploadID string) (*MultipartHeader, error) 
 		}
 		return nil, fmt.Errorf("failed to read mpu header: %w", err)
 	}
-	var h MultipartHeader
-	if err := json.Unmarshal(data, &h); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal mpu header: %w", err)
-	}
-	return &h, nil
+	return decodeMultipartHeader(data)
 }
 
 func StoreMultipartPart(bucket, key, uploadID string, p *MultipartPart) error {
@@ -103,11 +104,7 @@ func StoreMultipartPart(bucket, key, uploadID string, p *MultipartPart) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	data, err := json.Marshal(p)
-	if err != nil {
-		return fmt.Errorf("failed to marshal mpu part: %w", err)
-	}
-	return db.Put(mpuPartKey(bucket, key, uploadID, p.PartNumber), data)
+	return db.Put(mpuPartKey(bucket, key, uploadID, p.PartNumber), encodeMultipartPart(p))
 }
 
 func GetMultipartPart(bucket, key, uploadID string, partNumber int) (*MultipartPart, error) {
@@ -122,11 +119,7 @@ func GetMultipartPart(bucket, key, uploadID string, partNumber int) (*MultipartP
 		}
 		return nil, fmt.Errorf("failed to read mpu part: %w", err)
 	}
-	var p MultipartPart
-	if err := json.Unmarshal(data, &p); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal mpu part: %w", err)
-	}
-	return &p, nil
+	return decodeMultipartPart(data)
 }
 
 func ListMultipartParts(bucket, key, uploadID string) ([]*MultipartPart, error) {
@@ -146,12 +139,11 @@ func ListMultipartParts(bucket, key, uploadID string) ([]*MultipartPart, error) 
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		var p MultipartPart
-		if err := json.Unmarshal(iter.Value(), &p); err != nil {
+		p, err := decodeMultipartPart(iter.Value())
+		if err != nil {
 			continue
 		}
-		pc := p
-		parts = append(parts, &pc)
+		parts = append(parts, p)
 	}
 	return parts, nil
 }
@@ -162,8 +154,19 @@ func DeleteMultipart(bucket, key, uploadID string) ([][]byte, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	var toDelete [][]byte
-	toDelete = append(toDelete, mpuKey(bucket, key, uploadID))
+	toDelete, err := multipartRecordKeys(db, bucket, key, uploadID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := db.DeleteBatch(toDelete); err != nil {
+		return nil, fmt.Errorf("failed to delete mpu records: %w", err)
+	}
+	return toDelete, nil
+}
+
+func multipartRecordKeys(db *database.PebbleDB, bucket, key, uploadID string) ([][]byte, error) {
+	keys := [][]byte{mpuKey(bucket, key, uploadID)}
 
 	prefix := mpuPartListPrefix(bucket, key, uploadID)
 	iter, err := db.NewIteratorWithPrefix(prefix)
@@ -174,18 +177,12 @@ func DeleteMultipart(bucket, key, uploadID string) ([][]byte, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		keyCopy := make([]byte, len(iter.Key()))
-		copy(keyCopy, iter.Key())
-		toDelete = append(toDelete, keyCopy)
+		keys = append(keys, append([]byte(nil), iter.Key()...))
 	}
 	if err := iter.Close(); err != nil {
 		return nil, fmt.Errorf("failed to close iterator: %w", err)
 	}
-
-	if err := db.DeleteBatch(toDelete); err != nil {
-		return nil, fmt.Errorf("failed to delete mpu records: %w", err)
-	}
-	return toDelete, nil
+	return keys, nil
 }
 
 func ScanBucketMultiparts(bucket string) ([]*MultipartHeader, error) {
@@ -205,39 +202,11 @@ func ScanBucketMultiparts(bucket string) ([]*MultipartHeader, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		var h MultipartHeader
-		if err := json.Unmarshal(iter.Value(), &h); err != nil {
+		h, err := decodeMultipartHeader(iter.Value())
+		if err != nil {
 			continue
 		}
-		hc := h
-		out = append(out, &hc)
+		out = append(out, h)
 	}
 	return out, nil
-}
-
-func ScanBucketMultipartParts(bucket string) ([]*MultipartPart, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
-	prefix := mpuPartBucketPrefix(bucket)
-	iter, err := db.NewIteratorWithPrefix(prefix)
-	if err != nil {
-		return nil, fmt.Errorf("failed to iterate mpu parts: %w", err)
-	}
-	defer iter.Close()
-
-	var parts []*MultipartPart
-	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
-		if !bytes.HasPrefix(iter.Key(), prefix) {
-			break
-		}
-		var p MultipartPart
-		if err := json.Unmarshal(iter.Value(), &p); err != nil {
-			continue
-		}
-		pc := p
-		parts = append(parts, &pc)
-	}
-	return parts, nil
 }

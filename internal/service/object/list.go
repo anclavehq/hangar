@@ -1,8 +1,14 @@
 package object
 
 import (
+	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/phuslu/log"
 
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
@@ -67,6 +73,11 @@ func ListObjectsInBucket(bucket, prefix string) (*ListObjectsResponse, error) {
 			continue // Skip corrupted metadata
 		}
 
+		if _, err := ResolveObjectHash(context.Background(), bucket, metadata); err != nil {
+			log.Warn().Err(err).Str("bucket", bucket).Str("key", objectKey).Msg("Skipping object whose hash could not be computed")
+			continue
+		}
+
 		objects = append(objects, ObjectInfo{
 			Key:         objectKey,
 			Filename:    pathutil.ExtractFilename(objectKey),
@@ -101,6 +112,20 @@ type ListObjectsV2Result struct {
 	KeyCount              int
 }
 
+var ErrInvalidContinuationToken = errors.New("invalid continuation token")
+
+func EncodeContinuationToken(key string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(key))
+}
+
+func DecodeContinuationToken(token string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) == 0 || !utf8.Valid(raw) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidContinuationToken, token)
+	}
+	return string(raw), nil
+}
+
 func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 	db := database.LocalStore()
 	if db == nil {
@@ -113,6 +138,17 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 		req.MaxKeys = 1000
 	}
 
+	startKey := req.StartAfter
+	skipStartKey := req.StartAfter != ""
+	if req.ContinuationToken != "" {
+		decoded, err := DecodeContinuationToken(req.ContinuationToken)
+		if err != nil {
+			return nil, err
+		}
+		startKey = decoded
+		skipStartKey = false
+	}
+
 	searchPrefix := fmt.Sprintf("metadata:%s/", req.Bucket)
 	iter, err := db.NewIteratorWithPrefix([]byte(searchPrefix))
 	if err != nil {
@@ -120,55 +156,52 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 	}
 	defer iter.Close()
 
-	startKey := ""
-	if req.ContinuationToken != "" {
-		startKey = req.ContinuationToken
-	} else if req.StartAfter != "" {
-		startKey = req.StartAfter
+	seekKey := req.Prefix
+	if startKey > seekKey {
+		seekKey = startKey
 	}
 
 	result := &ListObjectsV2Result{}
 	seenPrefixes := map[string]struct{}{}
-	skipFirst := req.StartAfter != "" && req.ContinuationToken == ""
+	localMetadata := storage.MetadataStoreIsLocal()
 
-	for iter.First(); iter.Valid(); iter.Next() {
-		fullKey := string(iter.Key())
-		objectKey := dbutils.ExtractFilenameFromKey(fullKey)
-		if strings.HasPrefix(objectKey, req.Bucket+"/") {
-			objectKey = objectKey[len(req.Bucket)+1:]
+	for valid := iter.SeekGE([]byte(searchPrefix + seekKey)); valid; valid = iter.Next() {
+		objectKey := strings.TrimPrefix(string(iter.Key()), searchPrefix)
+
+		if !strings.HasPrefix(objectKey, req.Prefix) {
+			break
 		}
 
-		if req.Prefix != "" && !strings.HasPrefix(objectKey, req.Prefix) {
+		if skipStartKey && objectKey == startKey {
 			continue
-		}
-
-		if startKey != "" {
-			if objectKey < startKey {
-				continue
-			}
-			if skipFirst && objectKey == startKey {
-				continue
-			}
 		}
 
 		if req.Delimiter != "" {
 			rest := objectKey[len(req.Prefix):]
 			if idx := strings.Index(rest, req.Delimiter); idx >= 0 {
 				cp := req.Prefix + rest[:idx+len(req.Delimiter)]
-				if _, ok := seenPrefixes[cp]; !ok {
-					if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {
-						result.IsTruncated = true
-						result.NextContinuationToken = objectKey
-						break
-					}
-					seenPrefixes[cp] = struct{}{}
-					result.CommonPrefixes = append(result.CommonPrefixes, cp)
+				if _, ok := seenPrefixes[cp]; ok {
+					continue
+				}
+				if skipStartKey && cp <= startKey {
+					continue
+				}
+				if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {
+					result.IsTruncated = true
+					result.NextContinuationToken = EncodeContinuationToken(objectKey)
+					break
+				}
+				seenPrefixes[cp] = struct{}{}
+				result.CommonPrefixes = append(result.CommonPrefixes, cp)
+
+				if upper := prefixUpperBound([]byte(searchPrefix + cp)); upper != nil {
+					iter.SeekLT(upper)
 				}
 				continue
 			}
 		}
 
-		meta, err := storage.GetMetadataFromBucket(req.Bucket, objectKey)
+		meta, err := listedEntry(req.Bucket, objectKey, iter.Value(), localMetadata)
 		if err != nil {
 			continue
 		}
@@ -178,7 +211,7 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 
 		if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {
 			result.IsTruncated = true
-			result.NextContinuationToken = objectKey
+			result.NextContinuationToken = EncodeContinuationToken(objectKey)
 			break
 		}
 
@@ -195,4 +228,27 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 
 	result.KeyCount = len(result.Objects) + len(result.CommonPrefixes)
 	return result, nil
+}
+
+func listedEntry(bucketName, key string, raw []byte, local bool) (storage.ListEntry, error) {
+	if local {
+		return storage.DecodeListEntry(raw)
+	}
+
+	m, err := storage.GetMetadataFromBucket(bucketName, key)
+	if err != nil {
+		return storage.ListEntry{}, err
+	}
+	return m.ListEntry(), nil
+}
+
+func prefixUpperBound(prefix []byte) []byte {
+	upper := append([]byte(nil), prefix...)
+	for i := len(upper) - 1; i >= 0; i-- {
+		upper[i]++
+		if upper[i] != 0 {
+			return upper[:i+1]
+		}
+	}
+	return nil
 }

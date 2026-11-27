@@ -3,7 +3,6 @@ package cluster
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"time"
 
@@ -55,8 +54,8 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 		return stats, err
 	}
 	for metaIt.First(); metaIt.Valid(); metaIt.Next() {
-		var m storage.Metadatas
-		if err := json.Unmarshal(metaIt.Value(), &m); err != nil {
+		m, err := storage.DecodeMetadata(metaIt.Value())
+		if err != nil {
 			continue
 		}
 		for _, h := range m.ChunkHashes {
@@ -71,23 +70,13 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 		return stats, err
 	}
 
-	refIt, err := db.NewIteratorWithPrefix([]byte("chunkref:"))
-	if err != nil {
-		return stats, err
-	}
-	for refIt.First(); refIt.Valid(); refIt.Next() {
-		k := refIt.Key()
-		if !bytes.HasPrefix(k, []byte("chunkref:")) {
-			continue
-		}
-		h := string(k[len("chunkref:"):])
+	if err := storage.ForEachLocalChunkHash(func(h string) {
 		if _, ok := seen[h]; ok {
-			continue
+			return
 		}
 		seen[h] = struct{}{}
 		hashes = append(hashes, h)
-	}
-	if err := refIt.Close(); err != nil {
+	}); err != nil {
 		return stats, err
 	}
 

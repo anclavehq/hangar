@@ -1,53 +1,61 @@
 package bucket
 
 import (
+	"encoding/hex"
 	"testing"
+
+	"github.com/zeebo/blake3"
 
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
-func TestDeleteBucketForceDecrementsChunkRefs(t *testing.T) {
+func testChunkHash(tag string) string {
+	sum := blake3.Sum256([]byte(tag))
+	return hex.EncodeToString(sum[:])
+}
+
+func liveChunkSet(t *testing.T) *storage.LiveChunkSet {
+	t.Helper()
+	live, err := storage.BuildLiveChunkSet()
+	if err != nil {
+		t.Fatalf("BuildLiveChunkSet: %v", err)
+	}
+	return live
+}
+
+func TestDeleteBucketForceReleasesEveryChunkReference(t *testing.T) {
 	testutil.SetupDB(t)
 
 	if _, err := CreateBucket(&CreateBucketRequest{Name: "mybucket"}); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
-	objects := []*storage.Metadatas{
-		{Key: "obj1", ChunkHashes: []string{"h1", "h2"}},
-		{Key: "obj2", ChunkHashes: []string{"h2", "h3"}},
-	}
-	for _, m := range objects {
-		if err := storage.StoreMetadataInBucket("mybucket", m); err != nil {
-			t.Fatalf("StoreMetadataInBucket: %v", err)
-		}
-		if err := storage.IncrementChunkRefs(m.ChunkHashes); err != nil {
-			t.Fatalf("IncrementChunkRefs: %v", err)
-		}
-	}
+	current := testChunkHash("current")
+	archived := testChunkHash("archived")
+	part := testChunkHash("part")
 
-	for _, hash := range []string{"h1", "h2", "h3"} {
-		ref, err := storage.IsChunkReferenced(hash)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", hash, err)
-		}
-		if !ref {
-			t.Fatalf("hash %s: not referenced before delete", hash)
-		}
+	if err := storage.StoreMetadataInBucket("mybucket", &storage.Metadatas{Key: "obj", ChunkHashes: []string{current}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
+	}
+	if err := storage.StoreObjectVersion("mybucket", &storage.Metadatas{Key: "obj", VersionID: "v1", ChunkHashes: []string{archived}}); err != nil {
+		t.Fatalf("StoreObjectVersion: %v", err)
+	}
+	if err := storage.StoreMultipartHeader(&storage.MultipartHeader{UploadID: "u1", Bucket: "mybucket", Key: "mpu"}); err != nil {
+		t.Fatalf("StoreMultipartHeader: %v", err)
+	}
+	if err := storage.StoreMultipartPart("mybucket", "mpu", "u1", &storage.MultipartPart{PartNumber: 1, ChunkHashes: []string{part}}); err != nil {
+		t.Fatalf("StoreMultipartPart: %v", err)
 	}
 
 	if err := DeleteBucket(&DeleteBucketRequest{Name: "mybucket", Force: true}); err != nil {
 		t.Fatalf("DeleteBucket force=true: %v", err)
 	}
 
-	for _, hash := range []string{"h1", "h2", "h3"} {
-		ref, err := storage.IsChunkReferenced(hash)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", hash, err)
-		}
-		if ref {
-			t.Errorf("hash %s: still referenced after force-delete, want gone", hash)
+	live := liveChunkSet(t)
+	for _, h := range []string{current, archived, part} {
+		if live.MayContain(h) {
+			t.Errorf("chunk %s still live after force-delete", h)
 		}
 	}
 }
@@ -61,25 +69,19 @@ func TestDeleteBucketEmptyDoesNotTouchOtherBucket(t *testing.T) {
 		}
 	}
 
-	betaMeta := &storage.Metadatas{Key: "obj", ChunkHashes: []string{"keep1", "keep2"}}
-	if err := storage.StoreMetadataInBucket("beta", betaMeta); err != nil {
+	keep := []string{testChunkHash("keep1"), testChunkHash("keep2")}
+	if err := storage.StoreMetadataInBucket("beta", &storage.Metadatas{Key: "obj", ChunkHashes: keep}); err != nil {
 		t.Fatalf("StoreMetadataInBucket: %v", err)
-	}
-	if err := storage.IncrementChunkRefs(betaMeta.ChunkHashes); err != nil {
-		t.Fatalf("IncrementChunkRefs: %v", err)
 	}
 
 	if err := DeleteBucket(&DeleteBucketRequest{Name: "alpha"}); err != nil {
 		t.Fatalf("DeleteBucket(alpha): %v", err)
 	}
 
-	for _, h := range []string{"keep1", "keep2"} {
-		ref, err := storage.IsChunkReferenced(h)
-		if err != nil {
-			t.Fatalf("IsChunkReferenced(%s): %v", h, err)
-		}
-		if !ref {
-			t.Errorf("hash %s: refcount dropped while deleting unrelated bucket", h)
+	live := liveChunkSet(t)
+	for _, h := range keep {
+		if !live.MayContain(h) {
+			t.Errorf("chunk %s dropped while deleting unrelated bucket", h)
 		}
 	}
 }
@@ -90,22 +92,16 @@ func TestDeleteBucketNonEmptyWithoutForceRefuses(t *testing.T) {
 	if _, err := CreateBucket(&CreateBucketRequest{Name: "mybucket"}); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
-	if err := storage.StoreMetadataInBucket("mybucket", &storage.Metadatas{Key: "obj", ChunkHashes: []string{"h1"}}); err != nil {
+	h := testChunkHash("h1")
+	if err := storage.StoreMetadataInBucket("mybucket", &storage.Metadatas{Key: "obj", ChunkHashes: []string{h}}); err != nil {
 		t.Fatalf("StoreMetadataInBucket: %v", err)
-	}
-	if err := storage.IncrementChunkRefs([]string{"h1"}); err != nil {
-		t.Fatalf("IncrementChunkRefs: %v", err)
 	}
 
 	if err := DeleteBucket(&DeleteBucketRequest{Name: "mybucket", Force: false}); err == nil {
 		t.Fatal("DeleteBucket without force succeeded on non-empty bucket, want error")
 	}
 
-	ref, err := storage.IsChunkReferenced("h1")
-	if err != nil {
-		t.Fatalf("IsChunkReferenced: %v", err)
-	}
-	if !ref {
-		t.Error("chunkref dropped despite refused delete")
+	if !liveChunkSet(t).MayContain(h) {
+		t.Error("chunk dropped despite refused delete")
 	}
 }

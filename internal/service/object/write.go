@@ -1,0 +1,186 @@
+package object
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/storage"
+)
+
+const (
+	NullVersionID = "null"
+
+	objectKeyLockStripes = 256
+)
+
+var ErrPreconditionFailed = errors.New("precondition failed")
+
+var objectKeyLocks [objectKeyLockStripes]sync.Mutex
+
+func lockObjectKey(bucketName, key string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(bucketName))
+	h.Write([]byte{0})
+	h.Write([]byte(key))
+	mu := &objectKeyLocks[h.Sum32()%objectKeyLockStripes]
+	mu.Lock()
+	return mu.Unlock
+}
+
+type WriteConditions struct {
+	IfMatch     string
+	IfNoneMatch string
+}
+
+func (w WriteConditions) check(current *storage.Metadatas) error {
+	exists := current != nil && !current.IsDeleteMarker
+
+	if w.IfMatch != "" && (!exists || !etagAnyMatch(w.IfMatch, stripETagQuotes(current.ETag))) {
+		return ErrPreconditionFailed
+	}
+	if w.IfNoneMatch != "" && exists && etagAnyMatch(w.IfNoneMatch, stripETagQuotes(current.ETag)) {
+		return ErrPreconditionFailed
+	}
+	return nil
+}
+
+type objectWrite struct {
+	bucket          string
+	info            *bucket.BucketInfo
+	object          *storage.Metadatas
+	inline          *storage.InlinePayload
+	conditions      WriteConditions
+	completedUpload string
+}
+
+func commitObjectWrite(w objectWrite) error {
+	unlock := lockObjectKey(w.bucket, w.object.Key)
+	defer unlock()
+
+	current, err := currentObject(w.bucket, w.object.Key)
+	if err != nil {
+		return err
+	}
+
+	if err := w.conditions.check(current); err != nil {
+		return err
+	}
+
+	commit := storage.ObjectCommit{Bucket: w.bucket, Current: w.object, CompletedUpload: w.completedUpload, Inline: w.inline}
+
+	var replaced *storage.Metadatas
+	switch w.info.Versioning() {
+	case bucket.VersioningActive:
+		w.object.VersionID = newVersionID()
+		if legacy := legacyNullVersion(current); legacy != nil {
+			commit.ArchiveVersions = []*storage.Metadatas{legacy}
+		}
+	case bucket.VersioningSuspended:
+		w.object.VersionID = NullVersionID
+		if replaced, err = nullVersion(w.bucket, w.object.Key, current); err != nil {
+			return err
+		}
+	default:
+		w.object.VersionID = ""
+		replaced = current
+	}
+
+	if w.info != nil && w.info.ObjectLockEnabled {
+		if blocked := RetentionBlocks(replaced, false, time.Now().UnixMilli()); blocked != nil {
+			return blocked
+		}
+		if err := applyDefaultRetention(w.bucket, w.object); err != nil {
+			return err
+		}
+	}
+
+	if err := storage.CommitObject(commit); err != nil {
+		return fmt.Errorf("commit %s/%s: %w", w.bucket, w.object.Key, err)
+	}
+	return nil
+}
+
+func applyDefaultRetention(bucketName string, m *storage.Metadatas) error {
+	if m.ObjectLockMode != "" {
+		return nil
+	}
+
+	applied, err := ApplyDefaultRetentionIfMissing(bucketName, nil)
+	if err != nil {
+		return fmt.Errorf("default retention for %s/%s: %w", bucketName, m.Key, err)
+	}
+	if applied == nil {
+		return nil
+	}
+
+	m.ObjectLockMode = applied.Mode
+	m.ObjectLockRetainUntilMilli = applied.RetainUntilMilli
+	return nil
+}
+
+func currentObject(bucketName, key string) (*storage.Metadatas, error) {
+	m, err := storage.GetMetadataFromBucket(bucketName, key)
+	if errors.Is(err, storage.ErrMetadataNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load current %s/%s: %w", bucketName, key, err)
+	}
+	return m, nil
+}
+
+func legacyNullVersion(current *storage.Metadatas) *storage.Metadatas {
+	if current == nil || current.VersionID != "" || current.IsDeleteMarker {
+		return nil
+	}
+	archived := *current
+	archived.VersionID = NullVersionID
+	return &archived
+}
+
+func nullVersion(bucketName, key string, current *storage.Metadatas) (*storage.Metadatas, error) {
+	if current != nil && current.VersionID == "" {
+		return current, nil
+	}
+
+	v, err := storage.GetObjectVersion(bucketName, key, NullVersionID)
+	if errors.Is(err, storage.ErrVersionNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load null version %s/%s: %w", bucketName, key, err)
+	}
+	return v, nil
+}
+
+func lookupVersion(bucketName, key, versionID string, current *storage.Metadatas) (*storage.Metadatas, error) {
+	if versionID == NullVersionID && current != nil && current.VersionID == "" {
+		return current, nil
+	}
+	return storage.GetObjectVersion(bucketName, key, versionID)
+}
+
+func newestVersion(versions []*storage.Metadatas, excludedID string) *storage.Metadatas {
+	remaining := make([]*storage.Metadatas, 0, len(versions))
+	for _, v := range versions {
+		if v.VersionID != excludedID {
+			remaining = append(remaining, v)
+		}
+	}
+	if len(remaining) == 0 {
+		return nil
+	}
+
+	sort.SliceStable(remaining, func(i, j int) bool {
+		if remaining[i].CreatedAt != remaining[j].CreatedAt {
+			return remaining[i].CreatedAt > remaining[j].CreatedAt
+		}
+		return remaining[i].VersionID > remaining[j].VersionID
+	})
+	return remaining[0]
+}

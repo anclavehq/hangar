@@ -32,11 +32,11 @@ func GetUsage(name string) (int64, int64, error) {
 		if !bytes.HasPrefix(k, prefix) {
 			break
 		}
-		var m storage.Metadatas
-		if err := json.Unmarshal(iter.Value(), &m); err != nil {
+		entry, err := storage.DecodeListEntry(iter.Value())
+		if err != nil {
 			continue
 		}
-		bytesUsed += m.Size
+		bytesUsed += entry.Size
 		objects++
 	}
 	return bytesUsed, objects, nil

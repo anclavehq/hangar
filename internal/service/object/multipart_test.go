@@ -118,10 +118,10 @@ func TestMultipartAbortFreesChunks(t *testing.T) {
 		t.Error("mpu header should be gone after Abort")
 	}
 
+	collectGarbage(t)
 	for _, h := range chunks {
-		ref, _ := storage.IsChunkReferenced(h)
-		if ref {
-			t.Errorf("chunk %s still referenced after Abort", h)
+		if chunkFileExists(t, h) {
+			t.Errorf("chunk %s kept after Abort and GC", h)
 		}
 	}
 }

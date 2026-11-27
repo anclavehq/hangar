@@ -1,7 +1,6 @@
 package object
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -32,11 +31,11 @@ type UploadPartCopyRequest struct {
 }
 
 type UploadPartCopyResponse struct {
-	PartNumber     int
-	ETag           string
-	Size           int64
-	LastModified   int64
-	SrcVersionID   string
+	PartNumber   int
+	ETag         string
+	Size         int64
+	LastModified int64
+	SrcVersionID string
 }
 
 func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error) {
@@ -44,15 +43,8 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 		return nil, ErrInvalidPartNumber
 	}
 
-	if err := diskspace.Check(0); err != nil {
-		return nil, ErrInsufficientStorage
-	}
-
-	header, err := storage.GetMultipartHeader(req.DstBucket, req.DstKey, req.UploadID)
+	header, err := multipartHeaderFor(req.DstBucket, req.DstKey, req.UploadID)
 	if err != nil {
-		if errors.Is(err, storage.ErrMultipartNotFound) {
-			return nil, ErrMultipartNotFound
-		}
 		return nil, err
 	}
 
@@ -74,17 +66,19 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 		return nil, rangeErr
 	}
 
-	chunkSize := int64(config.ChunkSize())
-	startChunk := int(start / chunkSize)
-	skip := start % chunkSize
+	if err := diskspace.Check(length); err != nil {
+		return nil, ErrInsufficientStorage
+	}
 
-	srcReader, err := newReaderFor(src, req.SrcSSE, startChunk)
+	pos := LocateChunk(src, start, int64(config.ChunkSize()))
+
+	srcReader, err := newReaderFor(src, req.SrcSSE, pos.Index)
 	if err != nil {
 		return nil, err
 	}
 
-	if skip > 0 {
-		if err := srcReader.SkipBytes(skip); err != nil {
+	if pos.Offset > 0 {
+		if err := srcReader.SkipBytes(pos.Offset); err != nil {
 			_ = srcReader.Close()
 			return nil, fmt.Errorf("seek copy source: %w", err)
 		}
@@ -92,7 +86,7 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 
 	var reader io.Reader = io.LimitReader(srcReader, length)
 
-	encParams, encErr := uploadPartEncryptParams(header, &UploadPartRequest{
+	encParams, keySalt, encErr := uploadPartEncryptParams(header, &UploadPartRequest{
 		PartNumber: req.PartNumber,
 		SSE:        req.DstSSE,
 	})
@@ -101,28 +95,17 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 		return nil, encErr
 	}
 
-	teeReader, etagFn := newMD5ETagReader(reader)
+	teeReader, etagFn := newMD5ETagReader(reader, nil)
 
-	chunks, _, size, chErr := storage.ChunkAndHashOpts(teeReader, config.ChunksPath(), encParams)
+	chunks, size, chErr := storage.ChunkObject(teeReader, encParams)
 	_ = srcReader.Close()
 	if chErr != nil {
 		return nil, fmt.Errorf("chunk part copy: %w", chErr)
 	}
 
-	if err := storage.IncrementChunkRefs(chunks); err != nil {
-		storage.UnmarkChunksPending(chunks)
-		return nil, fmt.Errorf("failed to increment chunk refs: %w", err)
-	}
-
-	storage.UnmarkChunksPending(chunks)
+	defer storage.UnpinChunks(chunks)
 
 	etag := etagFn()
-
-	if existing, gErr := storage.GetMultipartPart(req.DstBucket, req.DstKey, req.UploadID, req.PartNumber); gErr == nil {
-		if dErr := storage.DecrementChunkRefs(existing.ChunkHashes); dErr != nil {
-			return nil, fmt.Errorf("failed to decrement chunk refs of replaced part: %w", dErr)
-		}
-	}
 
 	part := &storage.MultipartPart{
 		PartNumber:  req.PartNumber,
@@ -130,12 +113,13 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 		ETag:        etag,
 		ChunkHashes: chunks,
 		UploadedAt:  time.Now().UnixMilli(),
+		ChunkSize:   int64(config.ChunkSize()),
 	}
-
-	if err := storage.StoreMultipartPart(req.DstBucket, req.DstKey, req.UploadID, part); err != nil {
-		if rbErr := storage.DecrementChunkRefs(chunks); rbErr != nil {
-			return nil, fmt.Errorf("failed to store part (%v) and rollback chunkrefs: %w", err, rbErr)
-		}
+	if encParams != nil {
+		part.SSENoncePrefix = encParams.NoncePrefix
+		part.SSEKeySalt = keySalt
+	}
+	if err := storeUploadedPart(req.DstBucket, req.DstKey, req.UploadID, part); err != nil {
 		return nil, err
 	}
 

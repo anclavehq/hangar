@@ -2,7 +2,6 @@ package storage
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -38,11 +37,7 @@ func StoreObjectVersion(bucket string, m *Metadatas) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	data, err := json.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("failed to marshal version: %w", err)
-	}
-	if err := db.Put(versionKey(bucket, m.Key, m.VersionID), data); err != nil {
+	if err := db.Put(versionKey(bucket, m.Key, m.VersionID), encodeMetadata(m)); err != nil {
 		return fmt.Errorf("failed to store version: %w", err)
 	}
 	return nil
@@ -60,11 +55,11 @@ func GetObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to read version: %w", err)
 	}
-	var m Metadatas
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal version: %w", err)
+	m, err := DecodeMetadata(data)
+	if err != nil {
+		return nil, fmt.Errorf("version %s/%s@%s: %w", bucket, key, versionID, err)
 	}
-	return &m, nil
+	return m, nil
 }
 
 func ListObjectVersions(bucket, key string) ([]*Metadatas, error) {
@@ -84,12 +79,11 @@ func ListObjectVersions(bucket, key string) ([]*Metadatas, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		var m Metadatas
-		if err := json.Unmarshal(iter.Value(), &m); err != nil {
+		m, err := DecodeMetadata(iter.Value())
+		if err != nil {
 			continue
 		}
-		mc := m
-		out = append(out, &mc)
+		out = append(out, m)
 	}
 	return out, nil
 }
@@ -107,14 +101,14 @@ func DeleteObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to read version: %w", err)
 	}
-	var m Metadatas
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal version: %w", err)
+	m, err := DecodeMetadata(data)
+	if err != nil {
+		return nil, fmt.Errorf("version %s/%s@%s: %w", bucket, key, versionID, err)
 	}
 	if err := db.Delete(k); err != nil {
 		return nil, fmt.Errorf("failed to delete version: %w", err)
 	}
-	return &m, nil
+	return m, nil
 }
 
 func ScanBucketVersions(bucket string) ([]*Metadatas, [][]byte, error) {
@@ -135,12 +129,11 @@ func ScanBucketVersions(bucket string) ([]*Metadatas, [][]byte, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		var m Metadatas
-		if err := json.Unmarshal(iter.Value(), &m); err != nil {
+		m, err := DecodeMetadata(iter.Value())
+		if err != nil {
 			continue
 		}
-		mc := m
-		metas = append(metas, &mc)
+		metas = append(metas, m)
 		keyCopy := make([]byte, len(iter.Key()))
 		copy(keyCopy, iter.Key())
 		keys = append(keys, keyCopy)

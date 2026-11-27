@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/config"
 )
@@ -107,6 +109,7 @@ func TestCheckNodeMaxBytes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config.SetDiskSafeguardForTest(0, 0, tc.nodeMax)
 			InvalidateUsageCache()
+			refreshUsage(dir)
 
 			err := Check(tc.extra)
 			gotBlock := errors.Is(err, ErrInsufficientStorage)
@@ -115,6 +118,75 @@ func TestCheckNodeMaxBytes(t *testing.T) {
 				t.Fatalf("Check(extra=%d) node_max=%d: block=%v want=%v err=%v", tc.extra, tc.nodeMax, gotBlock, tc.wantBlock, err)
 			}
 		})
+	}
+}
+
+func TestCheckDoesNotWalkOnRequestPath(t *testing.T) {
+	setDataDir(t)
+
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	prevMeasure := measureUsage
+	measureUsage = func(string) int64 {
+		started <- struct{}{}
+		<-release
+		return 1 << 40
+	}
+	t.Cleanup(func() { measureUsage = prevMeasure })
+
+	cases := []struct {
+		name    string
+		nodeMax int64
+	}{
+		{name: "first check with no measurement yet", nodeMax: 1024},
+		{name: "check while a measurement is running", nodeMax: 1024},
+	}
+
+	config.SetDiskSafeguardForTest(0, 0, 1024)
+	InvalidateUsageCache()
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			config.SetDiskSafeguardForTest(0, 0, tc.nodeMax)
+
+			done := make(chan error, 1)
+			go func() { done <- Check(0) }()
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("Check with unknown usage: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Check blocked on the data directory walk")
+			}
+		})
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background usage measurement never started")
+	}
+	close(release)
+
+	waitForMeasurement()
+
+	if err := Check(0); !errors.Is(err, ErrInsufficientStorage) {
+		t.Fatalf("Check after background measurement: %v, want ErrInsufficientStorage", err)
+	}
+}
+
+func waitForMeasurement() {
+	for {
+		usageMu.Lock()
+		measuring := usageMeasuring
+		usageMu.Unlock()
+
+		if !measuring {
+			return
+		}
+		runtime.Gosched()
 	}
 }
 

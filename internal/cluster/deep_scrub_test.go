@@ -3,7 +3,10 @@ package cluster
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
+	"hash/crc32"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +29,42 @@ func TestRunDeepScrubNoEC(t *testing.T) {
 	}
 }
 
+func v3ChunkPayload(plain []byte) (string, []byte) {
+	id := fmt.Sprintf("%08x%08x%016x.v3",
+		crc32.Checksum(plain, crc32.MakeTable(crc32.Castagnoli)),
+		crc32.ChecksumIEEE(plain),
+		len(plain))
+	return id, append([]byte{'H', 'G', 'C', 3, 0}, plain...)
+}
+
 func TestRunDeepScrubRepairsCorruptShard(t *testing.T) {
+	legacyPayload := []byte("hello deep scrub world payload")
+	legacySum := blake3.Sum256(legacyPayload)
+	v3ID, v3Payload := v3ChunkPayload([]byte("hello deep scrub v3 chunk payload"))
+
+	tests := []struct {
+		name    string
+		hash    string
+		payload []byte
+	}{
+		{name: "legacy", hash: hex.EncodeToString(legacySum[:]), payload: legacyPayload},
+		{name: "v3", hash: v3ID, payload: v3Payload},
+		{name: "v3 collision probe", hash: strings.TrimSuffix(v3ID, ".v3") + "-1.v3", payload: v3Payload},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if !storage.IsValidChunkID(tc.hash) || !storage.VerifyStoredChunk(tc.hash, tc.payload) {
+				t.Fatalf("fixture %s is not a verifiable chunk", tc.hash)
+			}
+			assertDeepScrubRepairsCorruptShard(t, tc.hash, tc.payload)
+		})
+	}
+}
+
+func assertDeepScrubRepairsCorruptShard(t *testing.T, hash string, payload []byte) {
+	t.Helper()
+
 	rt := setupSingleECRuntime(t, 2, 1)
 	injectECLayoutAndPeers(t, rt, []NodeID{"self", "peer-a", "peer-b"})
 
@@ -34,9 +72,6 @@ func TestRunDeepScrubRepairsCorruptShard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encoder: %v", err)
 	}
-	payload := []byte("hello deep scrub world payload")
-	sum := blake3.Sum256(payload)
-	hash := hex.EncodeToString(sum[:])
 	shards, err := enc.Encode(payload)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
@@ -68,10 +103,6 @@ func TestRunDeepScrubRepairsCorruptShard(t *testing.T) {
 	}
 	if err := local.PutRaw(shardKey(hash, selfIdx), corrupt); err != nil {
 		t.Fatalf("corrupt: %v", err)
-	}
-
-	if err := storage.IncrementChunkRefs([]string{hash}); err != nil {
-		t.Fatalf("inc: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

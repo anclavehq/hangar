@@ -2,7 +2,7 @@ package scrub
 
 import (
 	"context"
-	"encoding/binary"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,20 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"encoding/hex"
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
 	dbutils "github.com/sowahq/hangar/pkg/database"
-	"github.com/phuslu/log"
-	"github.com/zeebo/blake3"
 )
 
-const (
-	quarantineDirName = ".corrupted"
-	chunkRefPrefix    = "chunkref:"
-)
+const quarantineDirName = ".corrupted"
 
 type Stats struct {
 	TotalChunks   int
@@ -83,8 +77,6 @@ func Run(opts Opts) (*Stats, error) {
 		Str("chunks_path", chunksPath).
 		Msg("Starting integrity scrub")
 
-	existing := make(map[string]struct{}, 1024)
-
 	walkErr := filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -112,11 +104,11 @@ func Run(opts Opts) (*Stats, error) {
 		}
 
 		chunkHash := dbutils.GetChunkHashFromPath(path, chunksPath)
-		if chunkHash == "" || len(chunkHash) != 64 {
+		if !storage.IsValidChunkID(chunkHash) {
 			return nil
 		}
 
-		if storage.IsChunkPending(chunkHash) {
+		if storage.IsChunkPinned(chunkHash) {
 			return nil
 		}
 
@@ -128,17 +120,15 @@ func Run(opts Opts) (*Stats, error) {
 			return nil
 		}
 
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			log.Warn().Err(readErr).Str("path", path).Msg("Read failed during scrub")
+		valid, verifyErr := verifyChunkFile(chunkHash, path)
+		if verifyErr != nil {
+			log.Warn().Err(verifyErr).Str("path", path).Msg("Read failed during scrub")
 			return nil
 		}
 
 		stats.BytesScanned += info.Size()
 
-		if verifyChunk(data, chunkHash) {
-			existing[chunkHash] = struct{}{}
-		} else {
+		if !valid {
 			stats.Corrupted++
 			log.Warn().Str("chunk", chunkHash).Str("path", path).Msg("Corrupted chunk detected")
 			if !opts.DryRun {
@@ -150,8 +140,7 @@ func Run(opts Opts) (*Stats, error) {
 			}
 		}
 
-		throttle(info.Size(), opts.RateBytesPerSec)
-		return nil
+		return throttle(ctx, info.Size(), opts.RateBytesPerSec)
 	})
 
 	if walkErr != nil {
@@ -159,9 +148,9 @@ func Run(opts Opts) (*Stats, error) {
 		return stats, fmt.Errorf("walk chunks: %w", walkErr)
 	}
 
-	if refErr := checkChunkRefs(existing, stats); refErr != nil {
+	if refErr := checkLiveChunkRefs(stats); refErr != nil {
 		stats.Duration = time.Since(stats.StartedAt)
-		return stats, fmt.Errorf("check chunkrefs: %w", refErr)
+		return stats, fmt.Errorf("check live chunk refs: %w", refErr)
 	}
 
 	stats.Duration = time.Since(stats.StartedAt)
@@ -182,28 +171,6 @@ func Run(opts Opts) (*Stats, error) {
 	return stats, nil
 }
 
-func verifyChunk(data []byte, expectedHash string) bool {
-	rawSum := blake3.Sum256(data)
-	rawHash := hex.EncodeToString(rawSum[:])
-	if rawHash == expectedHash {
-		return true
-	}
-
-	if !config.CompressionEnabled() {
-		return false
-	}
-
-	decoder := storage.GetZstdDecoder()
-	plain, err := decoder.DecodeAll(data, nil)
-	storage.PutZstdDecoder(decoder)
-	if err != nil {
-		return false
-	}
-
-	plainSum := blake3.Sum256(plain)
-	return hex.EncodeToString(plainSum[:]) == expectedHash
-}
-
 func quarantine(srcPath, hash, quarantineDir string) error {
 	if err := os.MkdirAll(quarantineDir, 0755); err != nil {
 		return fmt.Errorf("mkdir quarantine: %w", err)
@@ -217,48 +184,57 @@ func quarantine(srcPath, hash, quarantineDir string) error {
 	return nil
 }
 
-func checkChunkRefs(existing map[string]struct{}, stats *Stats) error {
-	db := database.LocalStore()
-	if db == nil {
-		return fmt.Errorf("database not initialized")
-	}
-
-	iter, err := db.NewIteratorWithPrefix([]byte(chunkRefPrefix))
+func verifyChunkFile(chunkHash, path string) (bool, error) {
+	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("chunkref iterator: %w", err)
+		return false, err
 	}
-	defer iter.Close()
+	defer file.Close()
 
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := string(iter.Key())
-		if !strings.HasPrefix(key, chunkRefPrefix) {
-			continue
+	valid, err := storage.VerifyStoredChunkStream(chunkHash, file)
+	if !errors.Is(err, storage.ErrChunkNotStreamable) {
+		return valid, err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return storage.VerifyStoredChunk(chunkHash, data), nil
+}
+
+func checkLiveChunkRefs(stats *Stats) error {
+	reported := make(map[string]struct{})
+
+	return storage.ForEachLiveChunkRef(func(hash string) {
+		if _, done := reported[hash]; done {
+			return
 		}
 
-		hash := key[len(chunkRefPrefix):]
-		if len(hash) != 64 {
-			continue
-		}
-
-		val := iter.Value()
-		if len(val) != 8 || binary.BigEndian.Uint64(val) == 0 {
+		if !storage.IsValidChunkID(hash) {
+			reported[hash] = struct{}{}
 			stats.DanglingRefs++
-			continue
+			log.Warn().Str("chunk", hash).Msg("Object metadata references a malformed chunk hash")
+			return
 		}
 
-		if _, ok := existing[hash]; ok {
-			continue
+		if storage.IsChunkPinned(hash) {
+			return
 		}
 
-		if storage.IsChunkPending(hash) {
-			continue
+		exists, err := (storage.LocalChunkStore{}).Exists(hash)
+		if err != nil {
+			log.Warn().Err(err).Str("chunk", hash).Msg("Stat failed while checking chunk references")
+			return
+		}
+		if exists {
+			return
 		}
 
+		reported[hash] = struct{}{}
 		stats.MissingFiles++
-		log.Warn().Str("chunk", hash).Msg("Chunkref points to missing chunk file")
-	}
-
-	return nil
+		log.Warn().Str("chunk", hash).Msg("Object metadata references a missing chunk file")
+	})
 }
 
 func isShardFile(name string) bool {
@@ -278,13 +254,24 @@ func isShardFile(name string) bool {
 	return true
 }
 
-func throttle(bytes, rate int64) {
+func throttle(ctx context.Context, bytes, rate int64) error {
 	if rate <= 0 || bytes <= 0 {
-		return
+		return nil
 	}
+
 	d := time.Duration(float64(bytes) / float64(rate) * float64(time.Second))
-	if d > 0 {
-		time.Sleep(d)
+	if d <= 0 {
+		return nil
+	}
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 

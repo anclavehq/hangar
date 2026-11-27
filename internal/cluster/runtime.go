@@ -78,7 +78,6 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 	srv := rpc.NewServer(cl)
 	srv.Metadata = localMetadataAdapter{}
 	srv.Chunks = localChunkAdapter{}
-	srv.Refs = localRefcountAdapter{}
 	srv.Layout = localLayoutAdapter{}
 	srv.KV = localKVHandler{}
 	srv.Catchup = localCatchupHandler{}

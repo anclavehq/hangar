@@ -127,8 +127,8 @@ func TestVersioningDeleteSpecificVersion(t *testing.T) {
 	testutil.SetupServer(t)
 	enableVersioning(t, "vbucket")
 
-	resp1, _ := PutObject(&PutObjectRequest{Bucket: "vbucket", Key: "k", Body: bytes.NewReader([]byte("v1-data"))})
-	resp2, _ := PutObject(&PutObjectRequest{Bucket: "vbucket", Key: "k", Body: bytes.NewReader([]byte("v2-data"))})
+	resp1, _ := PutObject(&PutObjectRequest{Bucket: "vbucket", Key: "k", Body: bytes.NewReader(chunkedBody("v1-data"))})
+	resp2, _ := PutObject(&PutObjectRequest{Bucket: "vbucket", Key: "k", Body: bytes.NewReader(chunkedBody("v2-data"))})
 
 	v1Meta, _ := storage.GetObjectVersion("vbucket", "k", resp1.VersionID)
 	if v1Meta == nil || len(v1Meta.ChunkHashes) == 0 {
@@ -151,6 +151,7 @@ func TestVersioningDeleteSpecificVersion(t *testing.T) {
 		t.Errorf("current vid changed: got=%q want=%q", cur.VersionID, resp2.VersionID)
 	}
 
+	collectGarbage(t)
 	for _, h := range v1Meta.ChunkHashes {
 		shared := false
 		for _, h2 := range cur.ChunkHashes {
@@ -159,9 +160,8 @@ func TestVersioningDeleteSpecificVersion(t *testing.T) {
 				break
 			}
 		}
-		ref, _ := storage.IsChunkReferenced(h)
-		if !shared && ref {
-			t.Errorf("v1 chunk %s still referenced after v1 deletion", h)
+		if !shared && chunkFileExists(t, h) {
+			t.Errorf("v1 chunk %s kept after v1 deletion and GC", h)
 		}
 	}
 }

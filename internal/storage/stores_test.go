@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,9 +95,6 @@ func TestActiveStoresDefaultLocal(t *testing.T) {
 	if _, ok := ActiveChunkStore().(LocalChunkStore); !ok {
 		t.Fatalf("default chunk not local")
 	}
-	if _, ok := ActiveRefcountStore().(LocalRefcountStore); !ok {
-		t.Fatalf("default refcount not local")
-	}
 }
 
 type fakeMetadataStore struct{ LocalMetadataStore }
@@ -147,5 +145,82 @@ func TestLocalChunkStoreRoundtrip(t *testing.T) {
 	ok, _ = c.Exists(hash)
 	if ok {
 		t.Fatalf("still exists")
+	}
+}
+
+func TestForEachLocalChunkHashDedupsShardsAndSkipsHiddenFiles(t *testing.T) {
+	setupStoresTest(t)
+
+	c := LocalChunkStore{}
+	plain := "1000000000000000000000000000000000000000000000000000000000000001"
+	sharded := "2000000000000000000000000000000000000000000000000000000000000002"
+	for _, key := range []string{plain, sharded + "_s0", sharded + "_s3"} {
+		if err := c.PutRaw(key, []byte("payload")); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	hiddenDir := filepath.Join(config.ChunksPath(), ".corrupted")
+	if err := os.MkdirAll(hiddenDir, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(hiddenDir, "3000000000000000000000000000000000000000000000000000000000000003"), []byte("x"), 0644); err != nil {
+		t.Fatalf("write quarantined: %v", err)
+	}
+
+	got := map[string]int{}
+	if err := ForEachLocalChunkHash(func(h string) { got[h]++ }); err != nil {
+		t.Fatalf("ForEachLocalChunkHash: %v", err)
+	}
+
+	want := map[string]int{plain: 1, sharded: 1}
+	if len(got) != len(want) {
+		t.Fatalf("hashes=%v want=%v", got, want)
+	}
+	for h, n := range want {
+		if got[h] != n {
+			t.Errorf("hash %s seen %d times, want %d", h, got[h], n)
+		}
+	}
+}
+
+func TestLocalChunkStoreRejectsInvalidChunkKeys(t *testing.T) {
+	setupStoresTest(t)
+
+	outside := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatalf("seed victim: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		key  string
+	}{
+		{name: "relative traversal", key: "../../../../../../../../" + outside},
+		{name: "short key", key: "ab"},
+		{name: "non hex digest", key: "zz" + outside},
+		{name: "shard key with traversal", key: "abababababababababababababababababababababababababababababababab_s1/../x"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := LocalChunkStore{}
+
+			if err := s.PutRaw(tc.key, []byte("x")); !errors.Is(err, ErrInvalidChunkID) {
+				t.Errorf("PutRaw err=%v want ErrInvalidChunkID", err)
+			}
+			if _, err := s.OpenRaw(tc.key); !errors.Is(err, ErrInvalidChunkID) {
+				t.Errorf("OpenRaw err=%v want ErrInvalidChunkID", err)
+			}
+			if _, err := s.Exists(tc.key); !errors.Is(err, ErrInvalidChunkID) {
+				t.Errorf("Exists err=%v want ErrInvalidChunkID", err)
+			}
+			if err := s.Delete(tc.key); !errors.Is(err, ErrInvalidChunkID) {
+				t.Errorf("Delete err=%v want ErrInvalidChunkID", err)
+			}
+		})
+	}
+
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("file outside the chunk directory was touched: %v", err)
 	}
 }

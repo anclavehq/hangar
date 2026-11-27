@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 
@@ -41,7 +43,12 @@ func PutLogging(bucket string, cfg *LoggingConfig) error {
 	if err != nil {
 		return fmt.Errorf("marshal logging: %w", err)
 	}
-	return db.Put(loggingKey(bucket), data)
+	if err := db.Put(loggingKey(bucket), data); err != nil {
+		return fmt.Errorf("store logging for bucket %s: %w", bucket, err)
+	}
+
+	invalidateLoggingCache(bucket)
+	return nil
 }
 
 func GetLogging(bucket string) (*LoggingConfig, error) {
@@ -68,5 +75,64 @@ func DeleteLogging(bucket string) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	return db.Delete(loggingKey(bucket))
+	if err := db.Delete(loggingKey(bucket)); err != nil {
+		return fmt.Errorf("delete logging for bucket %s: %w", bucket, err)
+	}
+
+	invalidateLoggingCache(bucket)
+	return nil
+}
+
+const (
+	loggingCacheTTL        = 10 * time.Second
+	loggingFailureCacheTTL = time.Second
+)
+
+type loggingCacheEntry struct {
+	cfg      *LoggingConfig
+	err      error
+	loadedAt time.Time
+}
+
+func (e loggingCacheEntry) isFresh() bool {
+	ttl := loggingCacheTTL
+	if e.err != nil {
+		ttl = loggingFailureCacheTTL
+	}
+	return time.Since(e.loadedAt) < ttl
+}
+
+var (
+	loggingCacheMu sync.RWMutex
+	loggingCache   = map[string]loggingCacheEntry{}
+)
+
+func CachedLogging(bucket string) (*LoggingConfig, error) {
+	loggingCacheMu.RLock()
+	entry, ok := loggingCache[bucket]
+	loggingCacheMu.RUnlock()
+
+	if ok && entry.isFresh() {
+		return entry.cfg, entry.err
+	}
+
+	cfg, err := GetLogging(bucket)
+	if errors.Is(err, ErrLoggingNotFound) {
+		cfg, err = nil, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("load logging for bucket %s: %w", bucket, err)
+	}
+
+	loggingCacheMu.Lock()
+	loggingCache[bucket] = loggingCacheEntry{cfg: cfg, err: err, loadedAt: time.Now()}
+	loggingCacheMu.Unlock()
+
+	return cfg, err
+}
+
+func invalidateLoggingCache(bucket string) {
+	loggingCacheMu.Lock()
+	delete(loggingCache, bucket)
+	loggingCacheMu.Unlock()
 }

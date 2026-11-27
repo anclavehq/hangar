@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/phuslu/log"
 )
 
 const (
@@ -45,12 +48,18 @@ type Options struct {
 	RetentionDays int
 }
 
+const tailBlockSize = 64 * 1024
+
 var (
-	mu      sync.Mutex
-	f       *os.File
-	opts    Options
-	curSize int64
-	nowFn   = func() time.Time { return time.Now() }
+	mu       sync.Mutex
+	f        *os.File
+	opts     Options
+	curSize  int64
+	writeSeq uint64
+	nowFn    = func() time.Time { return time.Now() }
+
+	syncMu    sync.Mutex
+	syncedSeq uint64
 )
 
 var ErrDisabled = errors.New("audit log disabled")
@@ -81,19 +90,9 @@ func Init(o Options) error {
 		return fmt.Errorf("audit mkdir: %w", err)
 	}
 
-	file, err := os.OpenFile(o.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("audit open: %w", err)
+	if err := openLocked(); err != nil {
+		return err
 	}
-
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return fmt.Errorf("audit stat: %w", err)
-	}
-
-	f = file
-	curSize = info.Size()
 
 	pruneBackups()
 	pruneRetention()
@@ -105,27 +104,45 @@ func Close() error {
 	mu.Lock()
 	defer mu.Unlock()
 
+	opts.Enabled = false
 	if f == nil {
 		return nil
 	}
-	err := f.Close()
+
+	syncErr := f.Sync()
+	closeErr := f.Close()
 	f = nil
 	curSize = 0
-	return err
+	return errors.Join(syncErr, closeErr)
 }
 
 func Enabled() bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return opts.Enabled && f != nil
+	return opts.Enabled
 }
 
 func Record(ev Event) {
+	file, seq, err := appendEvent(ev)
+	if err != nil {
+		log.Error().Err(err).Str("action", ev.Action).Msg("audit: event not recorded")
+		return
+	}
+	if file == nil {
+		return
+	}
+
+	if err := syncThrough(file, seq); err != nil {
+		log.Error().Err(err).Str("action", ev.Action).Msg("audit: event written but not synced")
+	}
+}
+
+func appendEvent(ev Event) (*os.File, uint64, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if !opts.Enabled || f == nil {
-		return
+	if !opts.Enabled {
+		return nil, 0, nil
 	}
 
 	if ev.TS == 0 {
@@ -137,55 +154,95 @@ func Record(ev Event) {
 
 	line, err := json.Marshal(ev)
 	if err != nil {
-		return
+		return nil, 0, fmt.Errorf("audit encode event: %w", err)
 	}
 	line = append(line, '\n')
 
-	if curSize+int64(len(line)) > opts.MaxSizeBytes {
+	if f != nil && curSize+int64(len(line)) > opts.MaxSizeBytes {
 		if err := rotateLocked(); err != nil {
-			return
+			log.Error().Err(err).Str("path", opts.Path).Msg("audit: rotation failed")
+		}
+	}
+
+	if f == nil {
+		if err := openLocked(); err != nil {
+			return nil, 0, err
 		}
 	}
 
 	n, err := f.Write(line)
-	if err != nil {
-		return
-	}
 	curSize += int64(n)
+	if err != nil {
+		_ = f.Close()
+		f = nil
+		return nil, 0, fmt.Errorf("audit write %s: %w", opts.Path, err)
+	}
 
-	_ = f.Sync()
+	writeSeq++
+	return f, writeSeq, nil
 }
 
-func rotateLocked() error {
-	if f == nil {
+func syncThrough(file *os.File, seq uint64) error {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+
+	if syncedSeq >= seq {
 		return nil
 	}
 
-	if err := f.Close(); err != nil {
-		return err
-	}
-	f = nil
+	mu.Lock()
+	target := writeSeq
+	rotated := f != file
+	mu.Unlock()
 
-	ts := nowFn().UnixNano()
-	rotated := fmt.Sprintf("%s.%d", opts.Path, ts)
-
-	if err := os.Rename(opts.Path, rotated); err != nil {
-		reopened, oerr := os.OpenFile(opts.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if oerr == nil {
-			f = reopened
-			if info, serr := reopened.Stat(); serr == nil {
-				curSize = info.Size()
-			}
-		}
-		return err
+	if rotated {
+		syncedSeq = max(syncedSeq, seq)
+		return nil
 	}
 
+	if err := file.Sync(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return fmt.Errorf("audit fsync %s: %w", file.Name(), err)
+	}
+
+	syncedSeq = target
+	return nil
+}
+
+func openLocked() error {
 	file, err := os.OpenFile(opts.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
+		return fmt.Errorf("audit open %s: %w", opts.Path, err)
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("audit stat %s: %w", opts.Path, err)
+	}
+
+	f = file
+	curSize = info.Size()
+	return nil
+}
+
+func rotateLocked() error {
+	old := f
+	f = nil
+
+	syncErr := old.Sync()
+	closeErr := old.Close()
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		return fmt.Errorf("audit close %s before rotation: %w", opts.Path, err)
+	}
+
+	rotated := fmt.Sprintf("%s.%d", opts.Path, nowFn().UnixNano())
+	if err := os.Rename(opts.Path, rotated); err != nil {
+		return fmt.Errorf("audit rotate %s: %w", opts.Path, err)
+	}
+
+	if err := openLocked(); err != nil {
 		return err
 	}
-	f = file
-	curSize = 0
 
 	pruneBackups()
 	pruneRetention()
@@ -272,36 +329,66 @@ func Tail(limit int) ([]Event, error) {
 		limit = 100
 	}
 
-	data, err := os.ReadFile(path)
+	lines, err := readLastLines(path, limit)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return []Event{}, nil
 		}
 		return nil, err
 	}
 
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		return []Event{}, nil
-	}
-
-	start := 0
-	if len(lines) > limit {
-		start = len(lines) - limit
-	}
-
-	out := make([]Event, 0, len(lines)-start)
-	for _, ln := range lines[start:] {
-		if ln == "" {
+	out := make([]Event, 0, len(lines))
+	for _, ln := range lines {
+		if len(ln) == 0 {
 			continue
 		}
 		var ev Event
-		if err := json.Unmarshal([]byte(ln), &ev); err != nil {
+		if err := json.Unmarshal(ln, &ev); err != nil {
 			continue
 		}
 		out = append(out, ev)
 	}
 	return out, nil
+}
+
+func readLastLines(path string, limit int) ([][]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("audit stat %s: %w", path, err)
+	}
+
+	offset := info.Size()
+	var tail []byte
+	newlines := 0
+
+	for offset > 0 && newlines <= limit {
+		n := min(int64(tailBlockSize), offset)
+		offset -= n
+
+		block := make([]byte, n, n+int64(len(tail)))
+		if _, err := file.ReadAt(block, offset); err != nil {
+			return nil, fmt.Errorf("audit read %s at %d: %w", path, offset, err)
+		}
+
+		newlines += bytes.Count(block, []byte{'\n'})
+		tail = append(block, tail...)
+	}
+
+	lines := bytes.Split(bytes.TrimRight(tail, "\n"), []byte{'\n'})
+	if offset > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	if len(lines) > limit {
+		lines = lines[len(lines)-limit:]
+	}
+
+	return lines, nil
 }
 
 func SetClockForTest(fn func() time.Time) {

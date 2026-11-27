@@ -65,13 +65,27 @@ func injectECLayoutAndPeers(t *testing.T, rt *Runtime, ids []NodeID) {
 }
 
 func TestRunAntiEntropyECModeSelectsShardKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		hash string
+	}{
+		{name: "legacy", hash: "11112222333344445555666677778888999900001111222233334444aaaaffff"},
+		{name: "v3", hash: "1111222233334444000000000000ffff.v3"},
+		{name: "v3 collision probe", hash: "1111222233334444000000000000ffff-4.v3"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assertAntiEntropyKeepsOrphanShards(t, tc.hash)
+		})
+	}
+}
+
+func assertAntiEntropyKeepsOrphanShards(t *testing.T, hash string) {
+	t.Helper()
+
 	rt := setupSingleECRuntime(t, 4, 2)
 	injectECLayoutAndPeers(t, rt, []NodeID{"self", "a", "b", "c", "d", "e"})
-
-	hash := "11112222333344445555666677778888999900001111222233334444aaaaffff"
-	if err := storage.IncrementChunkRefs([]string{hash}); err != nil {
-		t.Fatalf("inc: %v", err)
-	}
 
 	var local storage.LocalChunkStore
 	owners := rt.Cluster.ChunkOwnersStable(hash, 6)
@@ -115,7 +129,7 @@ func TestRunAntiEntropyECModeReconstructsLocalShard(t *testing.T) {
 	ids := []NodeID{"self", "peer-a", "peer-b"}
 	injectECLayoutAndPeers(t, rt, ids)
 
-	hash := "abcdef1111222233334444555566667777888899990000aaaabbbbccccddddeeee"
+	hash := "abcdef1111222233334444555566667777888899990000aaaabbbbccccddddee"
 
 	enc, err := NewECEncoder(2, 1)
 	if err != nil {
@@ -147,10 +161,6 @@ func TestRunAntiEntropyECModeReconstructsLocalShard(t *testing.T) {
 		if err := local.PutRaw(shardKey(hash, i), shards[i]); err != nil {
 			t.Fatalf("seed remote shard %d locally: %v", i, err)
 		}
-	}
-
-	if err := storage.IncrementChunkRefs([]string{hash}); err != nil {
-		t.Fatalf("inc: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

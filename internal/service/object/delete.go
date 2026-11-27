@@ -16,6 +16,7 @@ type DeleteObjectRequest struct {
 	Key              string
 	VersionID        string
 	BypassGovernance bool
+	OnlyIf           func(current *storage.Metadatas) bool
 }
 
 type DeleteObjectResponse struct {
@@ -27,77 +28,99 @@ var ErrObjectNotFound = errors.New("object not found")
 
 func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 	info, _ := bucket.GetBucket(req.Bucket)
-	versioning := info != nil && info.VersioningEnabled
+
+	unlock := lockObjectKey(req.Bucket, req.Key)
+	defer unlock()
+
+	current, err := currentObject(req.Bucket, req.Key)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.OnlyIf != nil && !req.OnlyIf(current) {
+		return nil, ErrPreconditionFailed
+	}
 
 	if req.VersionID != "" {
-		existing, getErr := storage.GetObjectVersion(req.Bucket, req.Key, req.VersionID)
-		if getErr == nil {
-			if blocked := RetentionBlocks(existing, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
-				return nil, blocked
-			}
-		}
+		return deleteVersion(req, current)
+	}
 
-		v, err := storage.DeleteObjectVersion(req.Bucket, req.Key, req.VersionID)
+	switch info.Versioning() {
+	case bucket.VersioningActive:
+		return writeDeleteMarker(req, current, newVersionID(), legacyNullVersion(current))
+	case bucket.VersioningSuspended:
+		replaced, err := nullVersion(req.Bucket, req.Key, current)
 		if err != nil {
-			if errors.Is(err, storage.ErrVersionNotFound) {
-				return nil, ErrObjectNotFound
-			}
-			return nil, fmt.Errorf("failed to delete version: %w", err)
+			return nil, err
 		}
-		if len(v.ChunkHashes) > 0 {
-			if err := storage.DecrementChunkRefs(v.ChunkHashes); err != nil {
-				return nil, fmt.Errorf("failed to decrement chunk refs: %w", err)
-			}
-		}
-		cur, curErr := storage.GetMetadataFromBucket(req.Bucket, req.Key)
-		if curErr == nil && cur.VersionID == req.VersionID {
-			if _, err := storage.DeleteMetadataFromBucket(req.Bucket, req.Key); err != nil {
-				return nil, fmt.Errorf("failed to delete current pointer: %w", err)
-			}
-		}
-		return &DeleteObjectResponse{VersionID: v.VersionID, IsDeleteMarker: v.IsDeleteMarker}, nil
-	}
-
-	if versioning {
-		marker := &storage.Metadatas{
-			Key:            req.Key,
-			VersionID:      newVersionID(),
-			IsDeleteMarker: true,
-			CreatedAt:      nowMillis(),
-		}
-		if err := storage.StoreObjectVersion(req.Bucket, marker); err != nil {
-			return nil, fmt.Errorf("failed to store delete marker: %w", err)
-		}
-		cur, curErr := storage.GetMetadataFromBucket(req.Bucket, req.Key)
-		if curErr == nil && !cur.IsDeleteMarker && cur.VersionID == "" && len(cur.ChunkHashes) > 0 {
-			legacy := *cur
-			legacy.VersionID = newVersionID()
-			if storeErr := storage.StoreObjectVersion(req.Bucket, &legacy); storeErr != nil {
-				return nil, fmt.Errorf("failed to archive legacy current as version: %w", storeErr)
-			}
-		}
-		if err := storage.StoreMetadataInBucket(req.Bucket, marker); err != nil {
-			return nil, fmt.Errorf("failed to update current pointer: %w", err)
-		}
-		return &DeleteObjectResponse{VersionID: marker.VersionID, IsDeleteMarker: true}, nil
-	}
-
-	if existing, getErr := storage.GetMetadataFromBucket(req.Bucket, req.Key); getErr == nil {
-		if blocked := RetentionBlocks(existing, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
+		if blocked := RetentionBlocks(replaced, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
 			return nil, blocked
 		}
+		return writeDeleteMarker(req, current, NullVersionID, nil)
 	}
 
-	meta, err := storage.DeleteMetadataFromBucket(req.Bucket, req.Key)
-	if err != nil {
+	if current == nil {
+		return nil, ErrObjectNotFound
+	}
+	if blocked := RetentionBlocks(current, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
+		return nil, blocked
+	}
+
+	if _, err := storage.DeleteMetadataFromBucket(req.Bucket, req.Key); err != nil {
 		if errors.Is(err, pebble.ErrNotFound) {
 			return nil, ErrObjectNotFound
 		}
 		return nil, fmt.Errorf("failed to delete object: %w", err)
 	}
-
-	if err := storage.DecrementChunkRefs(meta.ChunkHashes); err != nil {
-		return nil, fmt.Errorf("failed to decrement chunk refs: %w", err)
-	}
 	return &DeleteObjectResponse{}, nil
+}
+
+func writeDeleteMarker(req *DeleteObjectRequest, current *storage.Metadatas, versionID string, archive *storage.Metadatas) (*DeleteObjectResponse, error) {
+	marker := &storage.Metadatas{
+		Key:            req.Key,
+		VersionID:      versionID,
+		IsDeleteMarker: true,
+		CreatedAt:      nowMillis(),
+	}
+
+	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
+	if archive != nil {
+		commit.ArchiveVersions = []*storage.Metadatas{archive}
+	}
+
+	if err := storage.CommitObject(commit); err != nil {
+		return nil, fmt.Errorf("failed to store delete marker: %w", err)
+	}
+	return &DeleteObjectResponse{VersionID: marker.VersionID, IsDeleteMarker: true}, nil
+}
+
+func deleteVersion(req *DeleteObjectRequest, current *storage.Metadatas) (*DeleteObjectResponse, error) {
+	target, err := lookupVersion(req.Bucket, req.Key, req.VersionID, current)
+	if errors.Is(err, storage.ErrVersionNotFound) {
+		return nil, ErrObjectNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load version %s of %s/%s: %w", req.VersionID, req.Bucket, req.Key, err)
+	}
+
+	if blocked := RetentionBlocks(target, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
+		return nil, blocked
+	}
+
+	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID}
+
+	if current != nil && current.VersionID == target.VersionID {
+		versions, err := storage.ListObjectVersions(req.Bucket, req.Key)
+		if err != nil {
+			return nil, fmt.Errorf("list versions of %s/%s: %w", req.Bucket, req.Key, err)
+		}
+		removal.Promote = newestVersion(versions, target.VersionID)
+		removal.DropCurrent = removal.Promote == nil
+	}
+
+	if err := storage.RemoveObjectVersion(removal); err != nil {
+		return nil, err
+	}
+
+	return &DeleteObjectResponse{VersionID: req.VersionID, IsDeleteMarker: target.IsDeleteMarker}, nil
 }
