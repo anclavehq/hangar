@@ -44,6 +44,8 @@ import (
 const shutdownTimeout = 30 * time.Second
 
 func applyMemoryLimit() {
+	memlimit.ApplyGCPercent()
+
 	result, err := memlimit.Apply(memlimit.CgroupRoot)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to detect the container memory limit; Go soft memory limit left unset.")

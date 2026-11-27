@@ -18,6 +18,9 @@ const (
 	goMemLimitEnv = "GOMEMLIMIT"
 	softLimitPct  = 75
 
+	goGCEnv          = "GOGC"
+	defaultGCPercent = 50
+
 	cgroupV2File      = "memory.max"
 	cgroupV1File      = "memory/memory.limit_in_bytes"
 	cgroupUnlimited   = "max"
@@ -54,6 +57,13 @@ func Apply(root string) (Result, error) {
 	limit := SoftLimit(cgroupLimit)
 	debug.SetMemoryLimit(limit)
 	return Result{Source: SourceCgroup, Limit: limit, CgroupLimit: cgroupLimit}, nil
+}
+
+func ApplyGCPercent() {
+	if _, set := os.LookupEnv(goGCEnv); set {
+		return
+	}
+	debug.SetGCPercent(defaultGCPercent)
 }
 
 func SoftLimit(hardLimit int64) int64 {

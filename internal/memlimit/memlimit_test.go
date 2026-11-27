@@ -120,3 +120,35 @@ func TestSoftLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyGCPercent(t *testing.T) {
+	tests := []struct {
+		name   string
+		env    string
+		setEnv bool
+		want   int
+	}{
+		{name: "unset env uses the server default", want: defaultGCPercent},
+		{name: "env always wins", env: "200", setEnv: true, want: 100},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := debug.SetGCPercent(100)
+			t.Cleanup(func() { debug.SetGCPercent(previous) })
+
+			t.Setenv(goGCEnv, tc.env)
+			if !tc.setEnv {
+				if err := os.Unsetenv(goGCEnv); err != nil {
+					t.Fatalf("unset %s: %v", goGCEnv, err)
+				}
+			}
+
+			ApplyGCPercent()
+
+			if got := debug.SetGCPercent(previous); got != tc.want {
+				t.Fatalf("gc percent %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
