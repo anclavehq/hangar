@@ -22,7 +22,7 @@ func TestIngestSlotCount(t *testing.T) {
 		want        int
 	}{
 		{name: "no memory limit", memoryLimit: math.MaxInt64, chunkSize: chunkSize, want: unlimitedIngestBudget / chunkSize},
-		{name: "2 GiB container soft limit", memoryLimit: 1536 << 20, chunkSize: chunkSize, want: 15},
+		{name: "2 GiB container soft limit", memoryLimit: 1536 << 20, chunkSize: chunkSize, want: 11},
 		{name: "tiny limit keeps pipelining", memoryLimit: 64 << 20, chunkSize: chunkSize, want: minIngestSlots},
 		{name: "huge limit caps slots", memoryLimit: 1 << 40, chunkSize: chunkSize, want: maxIngestSlots},
 		{name: "small chunks cap slots", memoryLimit: math.MaxInt64, chunkSize: 1024, want: maxIngestSlots},

@@ -129,7 +129,9 @@ Every `PutObject` (native + S3) checks the data filesystem before accepting the 
 
 When the server runs in a container with a memory limit (cgroup v2 `memory.max` or cgroup v1 `memory.limit_in_bytes`) and the `GOMEMLIMIT` environment variable is not set, Hangar sets the Go soft memory limit to 75% of the container limit at startup and logs both values. `GOMEMLIMIT` always wins when it is set, and nothing changes when no limit is found (`max`, or no cgroup files).
 
-The effective soft limit also sizes two internal pools: the Pebble block cache gets 1% of it (between 8 MiB and 64 MiB, 64 MiB without a limit) and the in-flight chunk buffers of PUT and UploadPart requests get 4% of it, counted in `chunk_size` slots (between 2 and 64 slots, 256 MiB worth without a limit). A request waits for a free slot instead of allocating past that budget. Idle buffers and free heap are returned to the OS one second after the server goes idle.
+The effective soft limit also sizes two internal pools: the Pebble block cache gets 1% of it (between 8 MiB and 64 MiB, 64 MiB without a limit) and the in-flight chunk buffers of PUT and UploadPart requests get 3% of it, counted in `chunk_size` slots (between 2 and 64 slots, 256 MiB worth without a limit). A request waits for a free slot instead of allocating past that budget. Idle buffers and free heap are returned to the OS one second after the server goes idle.
+
+Hangar also sets the Go garbage collector target (`GOGC`) to 50 at startup, because the Pebble block cache and memtables live on the Go heap and would otherwise double their footprint before each collection. A `GOGC` environment variable always wins.
 
 ## Admin API authentication
 

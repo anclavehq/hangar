@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	ingestBudgetPct       = 4
+	ingestBudgetPct       = 3
 	unlimitedIngestBudget = 256 << 20
 	minIngestSlots        = 2
 	maxIngestSlots        = 64
