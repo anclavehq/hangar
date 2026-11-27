@@ -2,7 +2,9 @@ package config
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"strings"
@@ -266,6 +268,15 @@ func SetAuditForTest(enabled bool, path string, maxSizeMB, maxBackups, retention
 	c.Audit.RetentionDays = retentionDays
 }
 
+func PprofEnabled() bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	if c == nil {
+		c = DefaultServerConfig()
+	}
+	return c.Pprof
+}
+
 func MetricsEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -372,17 +383,23 @@ func LoadServerConfig(path string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if _, err := toml.DecodeFile(path, &c); err != nil {
-		c = DefaultServerConfig()
-		f, createErr := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if createErr != nil {
-			return createErr
+	loaded := DefaultServerConfig()
+	if c != nil {
+		current := *c
+		loaded = &current
+	}
+
+	if _, err := toml.DecodeFile(path, loaded); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("load config %q: %w", path, err)
 		}
-		defer f.Close()
-		if encodeErr := toml.NewEncoder(f).Encode(c); encodeErr != nil {
-			return encodeErr
+
+		if writeErr := writeDefaultConfig(path, loaded); writeErr != nil {
+			return writeErr
 		}
 	}
+
+	c = loaded
 
 	validate := validator.New()
 	if err := validate.Struct(c); err != nil {
@@ -457,8 +474,25 @@ func LoadServerConfig(path string) error {
 		return err
 	}
 
-	loadMasterKey()
+	if err := loadMasterKey(); err != nil {
+		return err
+	}
+
 	loadAdminToken()
+
+	return nil
+}
+
+func writeDefaultConfig(path string, defaults *serverConfig) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create default config %q: %w", path, err)
+	}
+	defer f.Close()
+
+	if err := toml.NewEncoder(f).Encode(defaults); err != nil {
+		return fmt.Errorf("write default config %q: %w", path, err)
+	}
 
 	return nil
 }
@@ -537,7 +571,7 @@ func TLSKeyFile() string {
 	return c.TLS.KeyFile
 }
 
-func loadMasterKey() {
+func loadMasterKey() error {
 	raw := c.Security.MasterKeyB64
 	if env := os.Getenv("HANGAR_MASTER_KEY"); env != "" {
 		raw = env
@@ -546,24 +580,24 @@ func loadMasterKey() {
 	if raw == "" {
 		masterKey = nil
 		log.Printf("SSE-S3 disabled: no master key configured ([security] master_key_b64 or HANGAR_MASTER_KEY)")
-		return
+		return nil
 	}
 
 	decoded, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
 		masterKey = nil
-		log.Printf("SSE-S3 disabled: master key not valid base64: %v", err)
-		return
+		return fmt.Errorf("security: master key is not valid base64: %w", err)
 	}
 
 	if len(decoded) != 32 {
 		masterKey = nil
-		log.Printf("SSE-S3 disabled: master key must decode to 32 bytes (got %d)", len(decoded))
-		return
+		return fmt.Errorf("security: master key must decode to 32 bytes (got %d)", len(decoded))
 	}
 
 	masterKey = decoded
 	log.Printf("SSE-S3 enabled: master key loaded")
+
+	return nil
 }
 
 func MasterKey() []byte {
@@ -677,6 +711,17 @@ func CompressionEnabled() bool {
 	}
 
 	return c.Storage.EnableCompression
+}
+
+func SetCompressionForTest(enabled bool) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	if c == nil {
+		c = DefaultServerConfig()
+	}
+
+	c.Storage.EnableCompression = enabled
 }
 
 func GCInterval() int {
