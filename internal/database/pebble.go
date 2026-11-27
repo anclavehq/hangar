@@ -23,6 +23,7 @@ type WriteHook interface {
 type PebbleDB struct {
 	db        *pebble.DB
 	writeOpts *pebble.WriteOptions
+	stalls    *writeStallMonitor
 
 	hook atomic.Pointer[WriteHook]
 }
@@ -74,10 +75,14 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	cache := pebble.NewCache(blockCacheSize(memlimit.Effective()))
 	defer cache.Unref()
 
+	stalls := newWriteStallMonitor()
+	listener := stalls.eventListener()
+
 	db, err := pebble.Open(path, &pebble.Options{
-		Logger: nopLogger{},
-		Cache:  cache,
-		Levels: pebbleLevelOptions(),
+		Logger:        nopLogger{},
+		Cache:         cache,
+		Levels:        pebbleLevelOptions(),
+		EventListener: &listener,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)
@@ -86,7 +91,11 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	if !syncWrites {
 		opts = pebble.NoSync
 	}
-	return &PebbleDB{db: db, writeOpts: opts}, nil
+	return &PebbleDB{db: db, writeOpts: opts, stalls: stalls}, nil
+}
+
+func (p *PebbleDB) WriteStallStats() WriteStallStats {
+	return p.stalls.snapshot()
 }
 
 func (p *PebbleDB) Get(key []byte) ([]byte, error) {
