@@ -198,7 +198,7 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		return fmt.Errorf("failed to create iterator: %w", err)
 	}
 
-	var metaKeys [][]byte
+	var objectKeys []string
 	for iter.SeekGE(metaPrefix); iter.Valid(); iter.Next() {
 		k := iter.Key()
 		if !bytes.HasPrefix(k, metaPrefix) {
@@ -208,9 +208,7 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 			iter.Close()
 			return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketNotEmpty, req.Name)
 		}
-		keyCopy := make([]byte, len(k))
-		copy(keyCopy, k)
-		metaKeys = append(metaKeys, keyCopy)
+		objectKeys = append(objectKeys, string(k[len(metaPrefix):]))
 	}
 	iter.Close()
 
@@ -253,10 +251,8 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		}
 	}
 
-	if len(metaKeys) > 0 {
-		if err := db.DeleteBatch(metaKeys); err != nil {
-			return fmt.Errorf("failed to delete bucket metadata: %w", err)
-		}
+	if err := storage.DeleteBucketPointers(req.Name, objectKeys); err != nil {
+		return fmt.Errorf("failed to delete bucket metadata: %w", err)
 	}
 
 	if err := db.ApplyBatch(bucketRecordDeletions(req.Name)); err != nil {

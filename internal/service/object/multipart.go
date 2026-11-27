@@ -37,7 +37,7 @@ func lockUpload(uploadID string) func() {
 }
 
 func multipartHeaderFor(bucket, key, uploadID string) (*storage.MultipartHeader, error) {
-	header, err := storage.GetMultipartHeader(bucket, key, uploadID)
+	header, err := storage.FindMultipartHeader(bucket, key, uploadID)
 	if err != nil {
 		if errors.Is(err, storage.ErrMultipartNotFound) {
 			return nil, ErrMultipartNotFound
@@ -51,10 +51,11 @@ func storeUploadedPart(bucket, key, uploadID string, part *storage.MultipartPart
 	unlock := lockUpload(uploadID)
 	defer unlock()
 
-	if _, err := multipartHeaderFor(bucket, key, uploadID); err != nil {
+	header, err := multipartHeaderFor(bucket, key, uploadID)
+	if err != nil {
 		return err
 	}
-	if err := storage.StoreMultipartPart(bucket, key, uploadID, part); err != nil {
+	if err := storage.StoreMultipartPart(bucket, header.Key, uploadID, part); err != nil {
 		return fmt.Errorf("failed to store part %d of upload %s: %w", part.PartNumber, uploadID, err)
 	}
 	return nil
@@ -241,7 +242,7 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		return nil, err
 	}
 
-	available, err := storage.ListMultipartParts(req.Bucket, req.Key, req.UploadID)
+	available, err := storage.ListMultipartParts(req.Bucket, header.Key, req.UploadID)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +372,7 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		}
 	}
 
-	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: req.UploadID}
+	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: &storage.UploadRef{Key: header.Key, UploadID: req.UploadID}}
 	if err := commitObjectWrite(write); err != nil {
 		return nil, fmt.Errorf("complete multipart upload %s: %w", req.UploadID, err)
 	}
@@ -426,10 +427,11 @@ func AbortMultipart(req *AbortMultipartRequest) error {
 	unlock := lockUpload(req.UploadID)
 	defer unlock()
 
-	if _, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID); err != nil {
+	header, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID)
+	if err != nil {
 		return err
 	}
-	if _, err := storage.DeleteMultipart(req.Bucket, req.Key, req.UploadID); err != nil {
+	if _, err := storage.DeleteMultipart(req.Bucket, header.Key, req.UploadID); err != nil {
 		return err
 	}
 
@@ -447,13 +449,11 @@ type ListMultipartPartsResponse struct {
 }
 
 func ListPartsService(bucket, key, uploadID string) (*ListMultipartPartsResponse, error) {
-	if _, err := storage.GetMultipartHeader(bucket, key, uploadID); err != nil {
-		if errors.Is(err, storage.ErrMultipartNotFound) {
-			return nil, ErrMultipartNotFound
-		}
+	header, err := multipartHeaderFor(bucket, key, uploadID)
+	if err != nil {
 		return nil, err
 	}
-	parts, err := storage.ListMultipartParts(bucket, key, uploadID)
+	parts, err := storage.ListMultipartParts(bucket, header.Key, uploadID)
 	if err != nil {
 		return nil, err
 	}

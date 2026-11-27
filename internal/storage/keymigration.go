@@ -22,10 +22,12 @@ type keyFamily struct {
 	rewrite   func(raw []byte, key string) ([]byte, error)
 }
 
+var multipartHeaderFamily = keyFamily{prefix: mpuPrefix, hasSuffix: true, rewrite: rewriteMultipartHeaderKey}
+
 var objectKeyFamilies = []keyFamily{
 	{prefix: metadataPrefix, rewrite: rewriteMetadataKey},
 	{prefix: versionPrefix, hasSuffix: true, rewrite: rewriteMetadataKey},
-	{prefix: mpuPrefix, hasSuffix: true, rewrite: rewriteMultipartHeaderKey},
+	multipartHeaderFamily,
 	{prefix: mpuPartPrefix, hasSuffix: true, rewrite: reencodeMultipartPart},
 }
 

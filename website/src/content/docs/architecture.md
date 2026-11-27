@@ -137,7 +137,10 @@ Pebble keys `ssekr:keys:<id>` (raw 32-byte key + creation time) and `ssekr:activ
 | SSE active key pointer     | `ssekr:active`      |
 | Per-bucket CORS config     | `cors:<bucket>`     |
 | Per-bucket lifecycle config| `lifecycle:<bucket>`|
+| Per-bucket usage counters  | `usage:<bucket>/…`  |
 
 Records under `metadata:`, `version:`, `mpu:` and `mpupart:` use a compact binary encoding: a leading `0x01` version byte followed by protobuf wire-format fields (field numbers shared across the four record kinds, unknown fields skipped, so new fields can be added without a format bump). SHA-256 chunk hashes are stored as packed 32-byte digests. Records written by older releases are JSON (first byte `{`); readers accept both forever and nothing is rewritten in bulk. Listing, quota, the GC live-set scan and the inline-reference scan decode only the fields they need.
+
+Quota checks read per-bucket usage counters instead of scanning the bucket. A bucket's usage is the number of current object records under `metadata:<bucket>/` and the sum of their sizes: noncurrent versions are not counted, and a delete marker that is the current version counts as one object of 0 bytes. The counters are split into 256 shards per bucket and every write of a current record (put, overwrite, copy, multipart completion, delete, delete marker, version removal or promotion, lifecycle expiry, forced bucket deletion) updates its shard in the same Pebble batch, so a crash cannot leave them out of step with the records. On the first start of a single-node server after an upgrade, a one-time backfill scans the existing records and writes the counters together with a completion marker in one batch; until the marker exists, quota falls back to the scan. Cluster mode keeps scanning the local records and clears the marker at startup, so returning to single-node rebuilds the counters.
 
 Chunks of objects larger than 128 KiB are on the filesystem at `data/chunks/<aa>/<bb>/<id>`. Quarantined chunks live under `data/chunks/.corrupted/`. The audit log is `data/audit.log` by default (configurable).

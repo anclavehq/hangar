@@ -160,6 +160,11 @@ func Execute() {
 						return err
 					}
 
+					if err := prepareUsageCounters(); err != nil {
+						log.Error().Err(err).Msg("Failed to prepare bucket usage counters.")
+						return err
+					}
+
 					if err := sse.Bootstrap(config.MasterKey()); err != nil {
 						log.Error().Err(err).Msg("Failed to bootstrap sse keyring.")
 						return err
@@ -431,4 +436,11 @@ func migrateEscapedObjectKeys() error {
 	}
 
 	return nil
+}
+
+func prepareUsageCounters() error {
+	if config.ClusterEnabled() {
+		return storage.InvalidateUsageCounters()
+	}
+	return storage.BackfillUsageCounters()
 }

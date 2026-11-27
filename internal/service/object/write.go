@@ -55,7 +55,7 @@ type objectWrite struct {
 	object          *storage.Metadatas
 	inline          *storage.InlinePayload
 	conditions      WriteConditions
-	completedUpload string
+	completedUpload *storage.UploadRef
 }
 
 func commitObjectWrite(w objectWrite) error {

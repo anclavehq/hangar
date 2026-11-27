@@ -3,8 +3,6 @@ package storage
 import (
 	"sync"
 
-	"github.com/cockroachdb/pebble"
-
 	"github.com/sowahq/hangar/internal/database"
 )
 
@@ -44,7 +42,7 @@ func (s LocalMetadataStore) PutRaw(bucket, key string, raw []byte) error {
 	if db == nil {
 		return ErrDatabaseClosed
 	}
-	return db.Put(s.key(bucket, key), raw)
+	return applyPointerChanges(db, bucket, []pointerChange{{key: key, value: raw}}, nil)
 }
 
 func (s LocalMetadataStore) DeleteRaw(bucket, key string) ([]byte, error) {
@@ -52,18 +50,7 @@ func (s LocalMetadataStore) DeleteRaw(bucket, key string) ([]byte, error) {
 	if db == nil {
 		return nil, ErrDatabaseClosed
 	}
-	k := s.key(bucket, key)
-	prev, err := db.Get(k)
-	if err != nil {
-		if err == pebble.ErrNotFound {
-			return nil, pebble.ErrNotFound
-		}
-		return nil, err
-	}
-	if err := db.Delete(k); err != nil {
-		return nil, err
-	}
-	return prev, nil
+	return deletePointer(db, bucket, key)
 }
 
 func (s LocalMetadataStore) ListRaw(prefix string, fn func(key, val []byte) bool) error {

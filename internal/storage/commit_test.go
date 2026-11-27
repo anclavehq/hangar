@@ -80,7 +80,7 @@ func TestCommitObjectCompletesMultipartAtomically(t *testing.T) {
 	}
 
 	m := &Metadatas{Key: "k", ChunkHashes: []string{"h1"}}
-	if err := CommitObject(ObjectCommit{Bucket: "b", Current: m, CompletedUpload: "u1"}); err != nil {
+	if err := CommitObject(ObjectCommit{Bucket: "b", Current: m, CompletedUpload: &UploadRef{Key: m.Key, UploadID: "u1"}}); err != nil {
 		t.Fatalf("CommitObject: %v", err)
 	}
 

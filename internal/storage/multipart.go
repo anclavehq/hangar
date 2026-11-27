@@ -99,6 +99,45 @@ func GetMultipartHeader(bucket, key, uploadID string) (*MultipartHeader, error) 
 	return decodeMultipartHeader(data)
 }
 
+func FindMultipartHeader(bucket, key, uploadID string) (*MultipartHeader, error) {
+	h, err := GetMultipartHeader(bucket, key, uploadID)
+	if !errors.Is(err, ErrMultipartNotFound) {
+		return h, err
+	}
+	return findEscapedMultipartHeader(bucket, key, uploadID)
+}
+
+func findEscapedMultipartHeader(bucket, key, uploadID string) (*MultipartHeader, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	iter, err := db.NewIteratorWithPrefix(mpuBucketPrefix(bucket))
+	if err != nil {
+		return nil, fmt.Errorf("failed to iterate mpu headers: %w", err)
+	}
+	defer iter.Close()
+
+	suffix := []byte(mpuSep + uploadID)
+	for iter.First(); iter.Valid(); iter.Next() {
+		if !bytes.HasSuffix(iter.Key(), suffix) {
+			continue
+		}
+
+		rec, ok := parseEscapedRecord(multipartHeaderFamily, iter.Key())
+		if !ok || rec.key != key {
+			continue
+		}
+		return decodeMultipartHeader(iter.Value())
+	}
+
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("failed to iterate mpu headers: %w", err)
+	}
+	return nil, ErrMultipartNotFound
+}
+
 func StoreMultipartPart(bucket, key, uploadID string, p *MultipartPart) error {
 	db := database.LocalStore()
 	if db == nil {

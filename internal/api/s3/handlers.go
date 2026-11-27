@@ -510,7 +510,15 @@ func firstUndersizedPart(bucketName, key, uploadID string, parts []int) (int, er
 		return 0, nil
 	}
 
-	available, err := storage.ListMultipartParts(bucketName, key, uploadID)
+	header, err := storage.FindMultipartHeader(bucketName, key, uploadID)
+	if errors.Is(err, storage.ErrMultipartNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find upload: %w", err)
+	}
+
+	available, err := storage.ListMultipartParts(bucketName, header.Key, uploadID)
 	if err != nil {
 		return 0, fmt.Errorf("list parts: %w", err)
 	}

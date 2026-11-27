@@ -13,8 +13,13 @@ type ObjectCommit struct {
 	Bucket          string
 	Current         *Metadatas
 	ArchiveVersions []*Metadatas
-	CompletedUpload string
+	CompletedUpload *UploadRef
 	Inline          *InlinePayload
+}
+
+type UploadRef struct {
+	Key      string
+	UploadID string
 }
 
 var ErrInlineMismatch = errors.New("inline payload does not match the committed object")
@@ -52,10 +57,8 @@ func commitObjectLocal(c ObjectCommit) error {
 		ops = append(ops, database.BatchOp{Key: versionKey(c.Bucket, v.Key, v.VersionID), Value: encodeMetadata(v)})
 	}
 
-	ops = append(ops, database.BatchOp{Key: LocalMetadataStore{}.key(c.Bucket, c.Current.Key), Value: encodeMetadata(c.Current)})
-
-	if c.CompletedUpload != "" {
-		uploadKeys, err := multipartRecordKeys(db, c.Bucket, c.Current.Key, c.CompletedUpload)
+	if c.CompletedUpload != nil {
+		uploadKeys, err := multipartRecordKeys(db, c.Bucket, c.CompletedUpload.Key, c.CompletedUpload.UploadID)
 		if err != nil {
 			return err
 		}
@@ -64,7 +67,8 @@ func commitObjectLocal(c ObjectCommit) error {
 		}
 	}
 
-	if err := db.ApplyBatch(ops); err != nil {
+	current := []pointerChange{{key: c.Current.Key, value: encodeMetadata(c.Current)}}
+	if err := applyPointerChanges(db, c.Bucket, current, ops); err != nil {
 		return fmt.Errorf("commit object %s/%s: %w", c.Bucket, c.Current.Key, err)
 	}
 	return nil
@@ -87,9 +91,9 @@ func commitObjectRemote(c ObjectCommit) error {
 		return rollbackVersions(c.Bucket, stored, err)
 	}
 
-	if c.CompletedUpload != "" {
-		if _, err := DeleteMultipart(c.Bucket, c.Current.Key, c.CompletedUpload); err != nil {
-			return fmt.Errorf("cleanup multipart %s: %w", c.CompletedUpload, err)
+	if c.CompletedUpload != nil {
+		if _, err := DeleteMultipart(c.Bucket, c.CompletedUpload.Key, c.CompletedUpload.UploadID); err != nil {
+			return fmt.Errorf("cleanup multipart %s: %w", c.CompletedUpload.UploadID, err)
 		}
 	}
 	return nil
@@ -130,15 +134,15 @@ func removeObjectVersionLocal(r VersionRemoval) error {
 		ops = append(ops, database.BatchOp{Key: versionKey(r.Bucket, r.Key, r.VersionID), Delete: true})
 	}
 
-	pointer := LocalMetadataStore{}.key(r.Bucket, r.Key)
+	var current []pointerChange
 	switch {
 	case r.Promote != nil:
-		ops = append(ops, database.BatchOp{Key: pointer, Value: encodeMetadata(r.Promote)})
+		current = append(current, pointerChange{key: r.Key, value: encodeMetadata(r.Promote)})
 	case r.DropCurrent:
-		ops = append(ops, database.BatchOp{Key: pointer, Delete: true})
+		current = append(current, pointerChange{key: r.Key, remove: true})
 	}
 
-	if err := db.ApplyBatch(ops); err != nil {
+	if err := applyPointerChanges(db, r.Bucket, current, ops); err != nil {
 		return fmt.Errorf("remove version %s/%s@%s: %w", r.Bucket, r.Key, r.VersionID, err)
 	}
 	return nil
