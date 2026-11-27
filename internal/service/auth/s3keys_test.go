@@ -212,3 +212,94 @@ func TestUpdateS3Key(t *testing.T) {
 		t.Fatalf("update unknown key err=%v want ErrS3KeyNotFound", err)
 	}
 }
+
+func TestGetS3KeyReflectsLatestStoredState(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, id string)
+		check  func(t *testing.T, got *S3Key, err error)
+	}{
+		{
+			name: "revoked key is rejected on the next lookup",
+			change: func(t *testing.T, id string) {
+				if err := RevokeS3Key(id); err != nil {
+					t.Fatalf("RevokeS3Key: %v", err)
+				}
+			},
+			check: func(t *testing.T, _ *S3Key, err error) {
+				if !errors.Is(err, ErrS3KeyNotFound) {
+					t.Fatalf("err = %v, want ErrS3KeyNotFound", err)
+				}
+			},
+		},
+		{
+			name: "updated permissions are visible on the next lookup",
+			change: func(t *testing.T, id string) {
+				if _, err := UpdateS3Key(id, []string{PermWrite}, []string{"b1"}); err != nil {
+					t.Fatalf("UpdateS3Key: %v", err)
+				}
+			},
+			check: func(t *testing.T, got *S3Key, err error) {
+				if err != nil || !got.HasPermission(PermWrite) || got.HasPermission(PermRead) || !got.AllowsBucket("b1") {
+					t.Fatalf("got %+v, %v; want write-only key scoped to b1", got, err)
+				}
+			},
+		},
+		{
+			name: "mutating a returned key does not leak into later lookups",
+			change: func(t *testing.T, id string) {
+				got, err := GetS3Key(id)
+				if err != nil {
+					t.Fatalf("GetS3Key: %v", err)
+				}
+				got.Permissions[0] = PermAdmin
+				got.SecretKey = "tampered"
+			},
+			check: func(t *testing.T, got *S3Key, err error) {
+				if err != nil || got.HasPermission(PermAdmin) || got.SecretKey == "tampered" {
+					t.Fatalf("got %+v, %v; want the stored key", got, err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+			config.SetMasterKeyForTest(nil)
+
+			k, err := CreateS3Key([]string{PermRead}, nil)
+			if err != nil {
+				t.Fatalf("CreateS3Key: %v", err)
+			}
+			if _, err := GetS3Key(k.AccessKeyID); err != nil {
+				t.Fatalf("warm lookup: %v", err)
+			}
+
+			tc.change(t, k.AccessKeyID)
+
+			got, err := GetS3Key(k.AccessKeyID)
+			tc.check(t, got, err)
+		})
+	}
+}
+
+func TestGetS3KeyFollowsMasterKeyChange(t *testing.T) {
+	testutil.SetupDB(t)
+	config.SetMasterKeyForTest(bytes.Repeat([]byte{5}, 32))
+	t.Cleanup(func() { config.SetMasterKeyForTest(nil) })
+
+	k, err := CreateS3Key([]string{PermRead}, nil)
+	if err != nil {
+		t.Fatalf("CreateS3Key: %v", err)
+	}
+	if _, err := GetS3Key(k.AccessKeyID); err != nil {
+		t.Fatalf("warm lookup: %v", err)
+	}
+
+	config.SetMasterKeyForTest(nil)
+
+	if _, err := GetS3Key(k.AccessKeyID); !errors.Is(err, ErrS3KeyMasterMissing) {
+		t.Fatalf("err = %v, want ErrS3KeyMasterMissing", err)
+	}
+}

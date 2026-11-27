@@ -1,13 +1,16 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/cockroachdb/pebble"
 )
@@ -154,26 +157,54 @@ func GetS3Key(id string) (*S3Key, error) {
 	if db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
+
+	decoded, err := cachedS3Keys.Get(db, s3KeyKey(id), decodeS3Key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil, ErrS3KeyNotFound
+	}
+	if err == nil && !bytes.Equal(decoded.master, config.MasterKey()) {
+		decoded, err = loadS3Key(db, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load s3 key %s: %w", id, err)
+	}
+
+	k := decoded.key
+	k.Permissions = slices.Clone(k.Permissions)
+	k.Buckets = slices.Clone(k.Buckets)
+	return &k, nil
+}
+
+type decodedS3Key struct {
+	key    S3Key
+	master []byte
+}
+
+var cachedS3Keys = database.NewRecordCache[decodedS3Key]()
+
+func loadS3Key(db *database.PebbleDB, id string) (decodedS3Key, error) {
 	data, err := db.Get(s3KeyKey(id))
 	if err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, ErrS3KeyNotFound
-		}
-		return nil, err
+		return decodedS3Key{}, err
 	}
-	var k S3Key
-	if err := json.Unmarshal(data, &k); err != nil {
-		return nil, fmt.Errorf("unmarshal: %w", err)
+	return decodeS3Key(data)
+}
+
+func decodeS3Key(data []byte) (decodedS3Key, error) {
+	decoded := decodedS3Key{master: config.MasterKey()}
+	if err := json.Unmarshal(data, &decoded.key); err != nil {
+		return decoded, fmt.Errorf("unmarshal: %w", err)
 	}
-	if k.SecretWrapped {
-		plain, err := unwrapSecret(k.SecretKey)
+
+	if decoded.key.SecretWrapped {
+		plain, err := unwrapSecret(decoded.key.SecretKey)
 		if err != nil {
-			return nil, err
+			return decoded, err
 		}
-		k.SecretKey = plain
-		k.SecretWrapped = false
+		decoded.key.SecretKey = plain
+		decoded.key.SecretWrapped = false
 	}
-	return &k, nil
+	return decoded, nil
 }
 
 func RevokeS3Key(id string) error {

@@ -126,22 +126,30 @@ func GetBucket(name string) (*BucketInfo, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	key := []byte(fmt.Sprintf("bucket:%s", name))
-
-	data, err := db.Get(key)
-	if err != nil {
-		if err == pebble.ErrNotFound {
-			return nil, fmt.Errorf("bucket not found: %s", name)
-		}
+	bucket, err := cachedBuckets.Get(db, []byte("bucket:"+name), decodeBucketInfo)
+	switch {
+	case err == nil:
+		return &bucket, nil
+	case err == pebble.ErrNotFound:
+		return nil, fmt.Errorf("bucket not found: %s", name)
+	case errors.Is(err, errBucketRecordCorrupt):
+		return nil, err
+	default:
 		return nil, fmt.Errorf("bucket not found: %w", err)
 	}
+}
 
+var (
+	cachedBuckets          = database.NewRecordCache[BucketInfo]()
+	errBucketRecordCorrupt = errors.New("failed to unmarshal bucket")
+)
+
+func decodeBucketInfo(data []byte) (BucketInfo, error) {
 	var bucket BucketInfo
 	if err := json.Unmarshal(data, &bucket); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal bucket: %w", err)
+		return bucket, fmt.Errorf("%w: %w", errBucketRecordCorrupt, err)
 	}
-
-	return &bucket, nil
+	return bucket, nil
 }
 
 func DeleteBucket(req *DeleteBucketRequest) error {

@@ -24,6 +24,7 @@ type PebbleDB struct {
 	db        *pebble.DB
 	writeOpts *pebble.WriteOptions
 	stalls    *writeStallMonitor
+	writes    atomic.Uint64
 
 	hook atomic.Pointer[WriteHook]
 }
@@ -110,7 +111,13 @@ func (p *PebbleDB) Get(key []byte) ([]byte, error) {
 	return result, nil
 }
 
+func (p *PebbleDB) WriteGeneration() uint64 {
+	return p.writes.Load()
+}
+
 func (p *PebbleDB) Put(key, value []byte) error {
+	defer p.writes.Add(1)
+
 	if err := p.db.Set(key, value, p.writeOpts); err != nil {
 		return err
 	}
@@ -121,10 +128,14 @@ func (p *PebbleDB) Put(key, value []byte) error {
 }
 
 func (p *PebbleDB) PutSilent(key, value []byte) error {
+	defer p.writes.Add(1)
+
 	return p.db.Set(key, value, p.writeOpts)
 }
 
 func (p *PebbleDB) Delete(key []byte) error {
+	defer p.writes.Add(1)
+
 	if err := p.db.Delete(key, p.writeOpts); err != nil {
 		return err
 	}
@@ -135,6 +146,8 @@ func (p *PebbleDB) Delete(key []byte) error {
 }
 
 func (p *PebbleDB) DeleteSilent(key []byte) error {
+	defer p.writes.Add(1)
+
 	return p.db.Delete(key, p.writeOpts)
 }
 
@@ -155,6 +168,7 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	if len(keys) == 0 {
 		return nil
 	}
+	defer p.writes.Add(1)
 
 	batch := p.db.NewBatch()
 	defer batch.Close()
@@ -177,6 +191,7 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 	if len(ops) == 0 {
 		return nil
 	}
+	defer p.writes.Add(1)
 
 	batch := p.db.NewBatch()
 	defer batch.Close()
