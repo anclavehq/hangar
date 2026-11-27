@@ -3,6 +3,7 @@ package scrub
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -232,5 +233,114 @@ func TestRunContextCancellation(t *testing.T) {
 	_, err := Run(Opts{Context: ctx})
 	if err == nil {
 		t.Errorf("expected cancellation error, got nil")
+	}
+}
+
+func TestCheckLiveChunkRefsStatsEachChunkOnce(t *testing.T) {
+	tests := []struct {
+		name      string
+		objects   int
+		distinct  int
+		wantStats int
+	}{
+		{name: "one chunk shared by many objects", objects: 50, distinct: 1, wantStats: 1},
+		{name: "a few chunks repeated", objects: 60, distinct: 3, wantStats: 3},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupServer(t)
+
+			hashes := make([]string, tc.distinct)
+			for i := range hashes {
+				payload := []byte(fmt.Sprintf("shared chunk %d", i))
+				hashes[i] = hashOf(payload)
+				writeChunk(t, hashes[i], payload)
+			}
+			for i := 0; i < tc.objects; i++ {
+				m := &storage.Metadatas{Key: fmt.Sprintf("k%03d", i), ChunkHashes: []string{hashes[i%tc.distinct]}}
+				if err := storage.StoreMetadataInBucket("b", m); err != nil {
+					t.Fatalf("StoreMetadataInBucket: %v", err)
+				}
+			}
+
+			stats := 0
+			prev := chunkFileExists
+			chunkFileExists = func(hash string) (bool, error) {
+				stats++
+				return prev(hash)
+			}
+			t.Cleanup(func() { chunkFileExists = prev })
+
+			if err := checkLiveChunkRefs(context.Background(), &Stats{}); err != nil {
+				t.Fatalf("checkLiveChunkRefs: %v", err)
+			}
+			if stats != tc.wantStats {
+				t.Fatalf("chunk stats=%d want %d", stats, tc.wantStats)
+			}
+		})
+	}
+}
+
+type gatedReader struct {
+	release chan struct{}
+	sent    bool
+}
+
+func (r *gatedReader) Read(p []byte) (int, error) {
+	if !r.sent {
+		r.sent = true
+		return copy(p, "first bytes"), nil
+	}
+	<-r.release
+	return 0, io.EOF
+}
+
+func TestRunPausesWhileForegroundWritesAreActive(t *testing.T) {
+	testutil.SetupServer(t)
+
+	payload := []byte("chunk scrubbed after the upload")
+	writeChunk(t, hashOf(payload), payload)
+
+	body := &gatedReader{release: make(chan struct{})}
+	uploadDone := make(chan error, 1)
+	go func() {
+		ids, _, err := storage.ChunkObject(body, nil)
+		storage.UnpinChunks(ids)
+		uploadDone <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !storage.WritesActive() {
+		if time.Now().After(deadline) {
+			t.Fatal("upload never became active")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	scrubDone := make(chan error, 1)
+	go func() {
+		_, err := Run(Opts{})
+		scrubDone <- err
+	}()
+
+	select {
+	case err := <-scrubDone:
+		t.Fatalf("scrub finished during an active upload: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(body.release)
+	if err := <-uploadDone; err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+
+	select {
+	case err := <-scrubDone:
+		if err != nil {
+			t.Fatalf("scrub: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("scrub never resumed after the upload finished")
 	}
 }

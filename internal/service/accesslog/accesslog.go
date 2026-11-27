@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/phuslu/log"
@@ -73,7 +74,15 @@ var (
 	startMu        sync.Mutex
 	running        bool
 	configWarnings = &warningLimiter{interval: configWarningInterval}
+	flushWarnings  = &warningLimiter{interval: configWarningInterval}
+	dropWarnings   = &warningLimiter{interval: configWarningInterval}
+
+	droppedRecords atomic.Int64
 )
+
+func DroppedRecords() int64 {
+	return droppedRecords.Load()
+}
 
 func newWriter() *writer {
 	return &writer{
@@ -119,8 +128,9 @@ func Enqueue(r Record) {
 	}
 
 	w.mu.Lock()
-	w.buf[r.SourceBucket] = append(w.buf[r.SourceBucket], r)
-	full := len(w.buf[r.SourceBucket]) >= maxBatchRecords
+	pending := capPending(r.SourceBucket, append(w.buf[r.SourceBucket], r))
+	w.buf[r.SourceBucket] = pending
+	full := len(pending) >= maxBatchRecords
 	w.mu.Unlock()
 
 	if !full {
@@ -163,7 +173,9 @@ func (w *writer) flush() {
 	for src, recs := range pending {
 		cfg, err := bucket.CachedLogging(src)
 		if err != nil {
-			log.Warn().Err(err).Str("bucket", src).Int("records", len(recs)).Msg("accesslog: failed to load logging configuration, retrying later")
+			if suppressed, ok := flushWarnings.allow(time.Now()); ok {
+				log.Warn().Err(err).Str("bucket", src).Int("records", len(recs)).Int("suppressed_warnings", suppressed).Msg("accesslog: failed to load logging configuration, retrying later")
+			}
 			w.requeue(src, recs)
 			continue
 		}
@@ -171,14 +183,39 @@ func (w *writer) flush() {
 			continue
 		}
 
+		exists, err := object.BucketExists(cfg.TargetBucket)
+		if err == nil && !exists {
+			dropRecords(src, len(recs), "target bucket no longer exists")
+			continue
+		}
+
 		for start := 0; start < len(recs); start += maxBatchRecords {
 			batch := recs[start:min(start+maxBatchRecords, len(recs))]
 			if err := writeBatch(cfg.TargetBucket, cfg.TargetPrefix, batch); err != nil {
-				log.Warn().Err(err).Str("source_bucket", src).Str("target_bucket", cfg.TargetBucket).Int("records", len(recs)-start).Msg("accesslog: failed to write batch, retrying later")
+				if suppressed, ok := flushWarnings.allow(time.Now()); ok {
+					log.Warn().Err(err).Str("source_bucket", src).Str("target_bucket", cfg.TargetBucket).Int("records", len(recs)-start).Int("suppressed_warnings", suppressed).Msg("accesslog: failed to write batch, retrying later")
+				}
 				w.requeue(src, recs[start:])
 				break
 			}
 		}
+	}
+}
+
+func capPending(src string, recs []Record) []Record {
+	overflow := len(recs) - maxPendingRecords
+	if overflow <= 0 {
+		return recs
+	}
+
+	dropRecords(src, overflow, "pending buffer full, dropping oldest records")
+	return recs[overflow:]
+}
+
+func dropRecords(src string, count int, reason string) {
+	total := droppedRecords.Add(int64(count))
+	if suppressed, ok := dropWarnings.allow(time.Now()); ok {
+		log.Error().Str("source_bucket", src).Int("dropped_records", count).Int64("dropped_total", total).Int("suppressed_warnings", suppressed).Msg("accesslog: " + reason)
 	}
 }
 
@@ -187,11 +224,7 @@ func (w *writer) requeue(src string, recs []Record) {
 	defer w.mu.Unlock()
 
 	merged := append(append([]Record(nil), recs...), w.buf[src]...)
-	if overflow := len(merged) - maxPendingRecords; overflow > 0 {
-		log.Error().Str("source_bucket", src).Int("dropped_records", overflow).Msg("accesslog: pending buffer full, dropping oldest records")
-		merged = merged[overflow:]
-	}
-	w.buf[src] = merged
+	w.buf[src] = capPending(src, merged)
 }
 
 func writeBatch(target, prefix string, recs []Record) error {

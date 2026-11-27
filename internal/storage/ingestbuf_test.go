@@ -2,6 +2,8 @@ package storage
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -21,8 +23,8 @@ func TestIngestSlotCount(t *testing.T) {
 		chunkSize   int
 		want        int
 	}{
-		{name: "no memory limit", memoryLimit: math.MaxInt64, chunkSize: chunkSize, want: unlimitedIngestBudget / chunkSize},
-		{name: "2 GiB container soft limit", memoryLimit: 1536 << 20, chunkSize: chunkSize, want: 11},
+		{name: "no memory limit", memoryLimit: math.MaxInt64, chunkSize: chunkSize, want: 31},
+		{name: "2 GiB container soft limit", memoryLimit: 1536 << 20, chunkSize: chunkSize, want: 5},
 		{name: "tiny limit keeps pipelining", memoryLimit: 64 << 20, chunkSize: chunkSize, want: minIngestSlots},
 		{name: "huge limit caps slots", memoryLimit: 1 << 40, chunkSize: chunkSize, want: maxIngestSlots},
 		{name: "small chunks cap slots", memoryLimit: math.MaxInt64, chunkSize: 1024, want: maxIngestSlots},
@@ -33,6 +35,79 @@ func TestIngestSlotCount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ingestSlotCount(tc.memoryLimit, tc.chunkSize); got != tc.want {
 				t.Fatalf("ingestSlotCount(%d, %d) = %d, want %d", tc.memoryLimit, tc.chunkSize, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIngestSlotsFitMemoryBudget(t *testing.T) {
+	tests := []struct {
+		name        string
+		memoryLimit int64
+		chunkSize   int
+	}{
+		{name: "2 GiB container", memoryLimit: 1536 << 20, chunkSize: 4 << 20},
+		{name: "8 GiB container", memoryLimit: 6 << 30, chunkSize: 4 << 20},
+		{name: "16 MiB chunks", memoryLimit: 6 << 30, chunkSize: 16 << 20},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := tc.memoryLimit / 100 * ingestBudgetPct
+			slots := int64(ingestSlotCount(tc.memoryLimit, tc.chunkSize))
+
+			footprint := int64(chunkHeaderLen+tc.chunkSize) + int64(chunkHeaderLen+zstdEncoder.MaxEncodedSize(tc.chunkSize))
+			if slots > minIngestSlots && slots*footprint > budget {
+				t.Fatalf("%d slots of %d bytes = %d, budget %d", slots, footprint, slots*footprint, budget)
+			}
+		})
+	}
+}
+
+func TestIngestBufferAcquireHonoursContextAndTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		cancel  bool
+		wantErr error
+	}{
+		{name: "request canceled while waiting", timeout: time.Minute, cancel: true, wantErr: context.Canceled},
+		{name: "bounded wait expires", timeout: 20 * time.Millisecond, wantErr: ErrIngestBusy},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := ingestAcquireTimeout
+			ingestAcquireTimeout = tc.timeout
+			t.Cleanup(func() { ingestAcquireTimeout = prev })
+
+			pool := newIngestBufferPool(1)
+			held := mustAcquire(t, pool)
+			defer pool.release(held)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				time.AfterFunc(20*time.Millisecond, cancel)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := pool.acquire(ctx)
+				done <- err
+			}()
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("acquire err=%v want %v", err, tc.wantErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("acquire blocked past its context and timeout")
+			}
+
+			if len(pool.tokens) != 1 {
+				t.Fatalf("failed acquire leaked a token: held=%d", len(pool.tokens))
 			}
 		})
 	}
@@ -65,7 +140,7 @@ func TestIngestBufferPoolNeverExceedsBudget(t *testing.T) {
 					for i := 0; i < 200; i++ {
 						var b *ingestBuffers
 						if (worker+i)%2 == 0 {
-							b = pool.acquire()
+							b = mustAcquire(t, pool)
 						} else {
 							var ok bool
 							if b, ok = pool.tryAcquire(); !ok {
@@ -108,10 +183,10 @@ func TestIngestBufferPoolNeverExceedsBudget(t *testing.T) {
 func TestIngestBufferPoolReuseAndDrain(t *testing.T) {
 	pool := newIngestBufferPool(2)
 
-	first := pool.acquire()
+	first := mustAcquire(t, pool)
 	pool.release(first)
 
-	again := pool.acquire()
+	again := mustAcquire(t, pool)
 	if again != first {
 		t.Fatal("released buffers were not reused")
 	}
@@ -138,7 +213,7 @@ func TestIngestBufferPoolDrainReleasesPages(t *testing.T) {
 
 	pool := newIngestBufferPool(1)
 
-	b := pool.acquire()
+	b := mustAcquire(t, pool)
 	frames := newFrameBuffer(&b.frame, config.ChunkSize())
 	copy(frames.payload(), bytes.Repeat([]byte{0xAB}, len(frames.payload())))
 	pool.release(b)
@@ -150,7 +225,7 @@ func TestIngestBufferPoolDrainReleasesPages(t *testing.T) {
 		t.Fatalf("drain changed the budget: idle=%d held=%d", len(pool.idle), len(pool.tokens))
 	}
 
-	reused := pool.acquire()
+	reused := mustAcquire(t, pool)
 	defer pool.release(reused)
 	if bytes.IndexByte(reused.frame, 0xAB) >= 0 {
 		t.Fatal("drained buffer still holds ingested bytes")
@@ -224,6 +299,57 @@ func TestChunkObjectCompletesWhenBudgetExhausted(t *testing.T) {
 			}
 			if len(pool.tokens) != 0 {
 				t.Fatalf("%d ingest slots leaked", len(pool.tokens))
+			}
+		})
+	}
+}
+
+func mustAcquire(t testing.TB, pool *ingestBufferPool) *ingestBuffers {
+	b, err := pool.acquire(context.Background())
+	if err != nil {
+		t.Errorf("acquire: %v", err)
+	}
+	return b
+}
+
+func TestChunkObjectGivesUpWhenNoBufferFrees(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		ctx     func() context.Context
+		wantErr error
+	}{
+		{name: "client went away", timeout: time.Minute, ctx: func() context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}, wantErr: context.Canceled},
+		{name: "every buffer held by slow uploads", timeout: 20 * time.Millisecond, ctx: context.Background, wantErr: ErrIngestBusy},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+			setupChunker(t, false)
+
+			prev := ingestAcquireTimeout
+			ingestAcquireTimeout = tc.timeout
+			t.Cleanup(func() { ingestAcquireTimeout = prev })
+
+			pool := newIngestBufferPool(1)
+			original := activeIngestBuffers
+			activeIngestBuffers = func() *ingestBufferPool { return pool }
+			t.Cleanup(func() { activeIngestBuffers = original })
+
+			held := mustAcquire(t, pool)
+			defer pool.release(held)
+
+			_, _, _, err := chunkObject(bytes.NewReader(distinctChunkBody(3)), nil, nil, IngestGuard{Ctx: tc.ctx()})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("chunkObject err=%v want %v", err, tc.wantErr)
+			}
+			if len(pool.tokens) != 1 {
+				t.Fatalf("tokens held=%d want only the slow upload's", len(pool.tokens))
 			}
 		})
 	}

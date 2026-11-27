@@ -18,7 +18,12 @@ type activityTracker struct {
 	lastFinishNanos atomic.Int64
 }
 
-var serverActivity = &activityTracker{}
+var (
+	serverActivity = &activityTracker{}
+	writeActivity  = &activityTracker{}
+)
+
+const writeIdlePoll = 50 * time.Millisecond
 
 func BeginActivity() func() {
 	return serverActivity.begin()
@@ -31,6 +36,31 @@ func (t *activityTracker) begin() func() {
 		t.busy.Store(true)
 		t.active.Add(-1)
 	}
+}
+
+func WritesActive() bool {
+	return writeActivity.active.Load() > 0
+}
+
+func WaitForWriteIdle(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !WritesActive() {
+		return nil
+	}
+
+	ticker := time.NewTicker(writeIdlePoll)
+	defer ticker.Stop()
+
+	for WritesActive() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	return nil
 }
 
 func (t *activityTracker) shouldRelease(now time.Time) bool {

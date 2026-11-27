@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/service/diskspace"
 )
 
 type dirSyncSet map[string]struct{}
@@ -160,14 +161,8 @@ func (s *localChunkSink) put(id string, payload []byte, release func()) error {
 	}
 	dir := filepath.Dir(path)
 
-	created := dirSyncSet{}
-	if err := ensureChunkDir(dir, created); err != nil {
-		return err
-	}
-	s.addDirs(keysOf(created)...)
-
 	s.syncing <- struct{}{}
-	tmp, err := writeChunkTemp(dir, payload)
+	tmp, err := s.writeTemp(id, dir, payload)
 	if err != nil {
 		<-s.syncing
 		return err
@@ -180,12 +175,44 @@ func (s *localChunkSink) put(id string, payload []byte, release func()) error {
 		defer release()
 		defer func() { <-s.syncing }()
 
-		if err := commitChunkTemp(tmp, path); err != nil {
+		if err := commitChunkTemp(tmp, path, len(payload)); err != nil {
 			s.fail(err)
 			return
 		}
 		s.addDirs(dir)
 	}()
+	return nil
+}
+
+func (s *localChunkSink) writeTemp(id, dir string, payload []byte) (*os.File, error) {
+	if err := s.ensureDir(id, dir); err != nil {
+		return nil, err
+	}
+
+	tmp, err := writeChunkTemp(dir, payload)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return tmp, err
+	}
+
+	knownChunkDirs.forget(id)
+	if err := s.ensureDir(id, dir); err != nil {
+		return nil, err
+	}
+	return writeChunkTemp(dir, payload)
+}
+
+func (s *localChunkSink) ensureDir(id, dir string) error {
+	if knownChunkDirs.contains(id) {
+		return nil
+	}
+
+	created := dirSyncSet{}
+	if err := ensureChunkDir(dir, created); err != nil {
+		return err
+	}
+	s.addDirs(keysOf(created)...)
+
+	knownChunkDirs.remember(id)
 	return nil
 }
 
@@ -278,7 +305,7 @@ func writeChunkRaw(chunkPath string, data []byte, dirs dirSyncSet) error {
 	if err != nil {
 		return err
 	}
-	if err := commitChunkTemp(tmp, chunkPath); err != nil {
+	if err := commitChunkTemp(tmp, chunkPath, len(data)); err != nil {
 		return err
 	}
 
@@ -300,14 +327,16 @@ func writeChunkTemp(dir string, data []byte) (*os.File, error) {
 	return tmp, nil
 }
 
-func commitChunkTemp(tmp *os.File, chunkPath string) error {
+func commitChunkTemp(tmp *os.File, chunkPath string, size int) error {
 	tmpName := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpName) }
 
-	if err := syncChunkFile(tmp); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return fmt.Errorf("sync temp chunk %s: %w", tmpName, err)
+	if config.SyncWrites() {
+		if err := syncChunkFile(tmp); err != nil {
+			_ = tmp.Close()
+			cleanup()
+			return fmt.Errorf("sync temp chunk %s: %w", tmpName, err)
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
@@ -317,5 +346,7 @@ func commitChunkTemp(tmp *os.File, chunkPath string) error {
 		cleanup()
 		return fmt.Errorf("rename chunk into %s: %w", chunkPath, err)
 	}
+
+	diskspace.AddUsage(int64(size))
 	return nil
 }

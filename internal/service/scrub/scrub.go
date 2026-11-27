@@ -18,7 +18,12 @@ import (
 	dbutils "github.com/sowahq/hangar/pkg/database"
 )
 
-const quarantineDirName = ".corrupted"
+const (
+	quarantineDirName     = ".corrupted"
+	checkedRefsGeneration = 1 << 15
+)
+
+var chunkFileExists = storage.LocalChunkStore{}.Exists
 
 type Stats struct {
 	TotalChunks   int
@@ -99,8 +104,8 @@ func Run(opts Opts) (*Stats, error) {
 			return nil
 		}
 
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := storage.WaitForWriteIdle(ctx); err != nil {
+			return err
 		}
 
 		chunkHash := dbutils.GetChunkHashFromPath(path, chunksPath)
@@ -148,7 +153,7 @@ func Run(opts Opts) (*Stats, error) {
 		return stats, fmt.Errorf("walk chunks: %w", walkErr)
 	}
 
-	if refErr := checkLiveChunkRefs(stats); refErr != nil {
+	if refErr := checkLiveChunkRefs(ctx, stats); refErr != nil {
 		stats.Duration = time.Since(stats.StartedAt)
 		return stats, fmt.Errorf("check live chunk refs: %w", refErr)
 	}
@@ -203,11 +208,43 @@ func verifyChunkFile(chunkHash, path string) (bool, error) {
 	return storage.VerifyStoredChunk(chunkHash, data), nil
 }
 
-func checkLiveChunkRefs(stats *Stats) error {
-	reported := make(map[string]struct{})
+type recentRefs struct {
+	current  map[string]struct{}
+	previous map[string]struct{}
+}
 
-	return storage.ForEachLiveChunkRef(func(hash string) {
+func newRecentRefs() *recentRefs {
+	return &recentRefs{current: make(map[string]struct{}), previous: make(map[string]struct{})}
+}
+
+func (r *recentRefs) contains(hash string) bool {
+	if _, ok := r.current[hash]; ok {
+		return true
+	}
+	_, ok := r.previous[hash]
+	return ok
+}
+
+func (r *recentRefs) add(hash string) {
+	if len(r.current) >= checkedRefsGeneration {
+		r.previous, r.current = r.current, make(map[string]struct{}, checkedRefsGeneration)
+	}
+	r.current[hash] = struct{}{}
+}
+
+func checkLiveChunkRefs(ctx context.Context, stats *Stats) error {
+	reported := make(map[string]struct{})
+	checked := newRecentRefs()
+	var waitErr error
+
+	err := storage.ForEachLiveChunkRef(func(hash string) {
+		if waitErr != nil {
+			return
+		}
 		if _, done := reported[hash]; done {
+			return
+		}
+		if checked.contains(hash) {
 			return
 		}
 
@@ -222,12 +259,17 @@ func checkLiveChunkRefs(stats *Stats) error {
 			return
 		}
 
-		exists, err := (storage.LocalChunkStore{}).Exists(hash)
+		if waitErr = storage.WaitForWriteIdle(ctx); waitErr != nil {
+			return
+		}
+
+		exists, err := chunkFileExists(hash)
 		if err != nil {
 			log.Warn().Err(err).Str("chunk", hash).Msg("Stat failed while checking chunk references")
 			return
 		}
 		if exists {
+			checked.add(hash)
 			return
 		}
 
@@ -235,6 +277,10 @@ func checkLiveChunkRefs(stats *Stats) error {
 		stats.MissingFiles++
 		log.Warn().Str("chunk", hash).Msg("Object metadata references a missing chunk file")
 	})
+	if err != nil {
+		return err
+	}
+	return waitErr
 }
 
 func isShardFile(name string) bool {

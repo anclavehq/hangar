@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -63,7 +64,7 @@ func offlineGC(configPath string, dryRun bool) (*gc.GCStats, error) {
 	}
 	defer func() { _ = database.Close() }()
 
-	stats, err := gc.RunGarbageCollection(dryRun)
+	stats, err := gc.RunGarbageCollection(context.Background(), dryRun)
 	if err != nil {
 		return nil, fmt.Errorf("garbage collection: %w", err)
 	}

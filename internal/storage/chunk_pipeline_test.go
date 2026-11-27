@@ -185,3 +185,74 @@ func TestChunkPipelineSyncFailureFailsWrite(t *testing.T) {
 		t.Fatalf("temp files left behind: %v", temps)
 	}
 }
+
+func TestChunkFileSyncFollowsSyncWrites(t *testing.T) {
+	tests := []struct {
+		name          string
+		syncWrites    bool
+		wantFileSyncs int
+	}{
+		{name: "sync_writes on fsyncs every new chunk", syncWrites: true, wantFileSyncs: 4},
+		{name: "sync_writes off skips chunk fsyncs", syncWrites: false, wantFileSyncs: 0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+			setupChunker(t, false)
+
+			cfg := config.ServerConfig()
+			prev := cfg.Storage.SyncWrites
+			syncWrites := tc.syncWrites
+			cfg.Storage.SyncWrites = &syncWrites
+			t.Cleanup(func() { cfg.Storage.SyncWrites = prev })
+
+			rec := recordChunkSyncs(t)
+
+			ids, _, _, err := ChunkAndHashOpts(bytes.NewReader(distinctChunkBody(4)), config.ChunksPath(), nil)
+			if err != nil {
+				t.Fatalf("ChunkAndHashOpts: %v", err)
+			}
+			UnpinChunks(ids)
+
+			if rec.fileSyncs != tc.wantFileSyncs {
+				t.Fatalf("file syncs=%d want %d", rec.fileSyncs, tc.wantFileSyncs)
+			}
+			for _, id := range ids {
+				if _, err := os.Stat(config.ChunkHashToPath(id)); err != nil {
+					t.Fatalf("chunk %s not published: %v", id, err)
+				}
+			}
+		})
+	}
+}
+
+func TestChunkSinkRecreatesVanishedCachedShardDir(t *testing.T) {
+	testutil.SetupDB(t)
+	setupChunker(t, false)
+
+	body := distinctChunkBody(1)
+	first, _, _, err := ChunkAndHashOpts(bytes.NewReader(body), config.ChunksPath(), nil)
+	if err != nil {
+		t.Fatalf("first upload: %v", err)
+	}
+	UnpinChunks(first)
+
+	shard := filepath.Dir(config.ChunkHashToPath(first[0]))
+	if err := os.RemoveAll(filepath.Dir(shard)); err != nil {
+		t.Fatalf("remove shard dir: %v", err)
+	}
+
+	again, _, _, err := ChunkAndHashOpts(bytes.NewReader(body), config.ChunksPath(), nil)
+	if err != nil {
+		t.Fatalf("upload after its cached shard dir vanished: %v", err)
+	}
+	UnpinChunks(again)
+
+	if _, err := os.Stat(config.ChunkHashToPath(again[0])); err != nil {
+		t.Fatalf("chunk not rewritten into a recreated shard dir: %v", err)
+	}
+	if !knownChunkDirs.contains(again[0]) {
+		t.Fatal("shard dir not remembered after the write")
+	}
+}

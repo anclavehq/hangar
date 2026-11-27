@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/cipher"
 	"encoding/hex"
 	"fmt"
@@ -13,6 +14,29 @@ import (
 )
 
 const chunkPipelineSlots = 2
+
+type SpaceReservation interface {
+	Consume(n int64) error
+}
+
+type IngestGuard struct {
+	Ctx   context.Context
+	Space SpaceReservation
+}
+
+func (g IngestGuard) context() context.Context {
+	if g.Ctx == nil {
+		return context.Background()
+	}
+	return g.Ctx
+}
+
+func (g IngestGuard) consume(n int64) error {
+	if g.Space == nil {
+		return nil
+	}
+	return g.Space.Consume(n)
+}
 
 type chunkSlot struct {
 	buffers *ingestBuffers
@@ -32,6 +56,7 @@ type chunkPipeline struct {
 	enc       *EncryptParams
 	aead      cipher.AEAD
 	chunkSize int
+	guard     IngestGuard
 	buffers   *ingestBufferPool
 	sink      chunkSink
 	jobs      chan chunkJob
@@ -43,7 +68,7 @@ type chunkPipeline struct {
 	ids       []string
 }
 
-func startChunkPipeline(enc *EncryptParams, sink chunkSink, hasher *blake3.Hasher) (*chunkPipeline, error) {
+func startChunkPipeline(enc *EncryptParams, sink chunkSink, hasher *blake3.Hasher, guard IngestGuard) (*chunkPipeline, error) {
 	aead, err := newChunkAEAD(enc)
 	if err != nil {
 		return nil, err
@@ -53,6 +78,7 @@ func startChunkPipeline(enc *EncryptParams, sink chunkSink, hasher *blake3.Hashe
 		enc:       enc,
 		aead:      aead,
 		chunkSize: config.ChunkSize(),
+		guard:     guard,
 		buffers:   activeIngestBuffers(),
 		sink:      sink,
 		jobs:      make(chan chunkJob),
@@ -85,23 +111,27 @@ func (p *chunkPipeline) write() {
 	p.done <- err
 }
 
-func (p *chunkPipeline) acquire() *chunkSlot {
+func (p *chunkPipeline) acquire() (*chunkSlot, error) {
 	select {
 	case slot := <-p.free:
-		return slot
+		return slot, nil
 	default:
 	}
 
 	if p.slots == 0 {
-		return p.newSlot(p.buffers.acquire())
+		buffers, err := p.buffers.acquire(p.guard.context())
+		if err != nil {
+			return nil, err
+		}
+		return p.newSlot(buffers), nil
 	}
 
 	if p.slots < chunkPipelineSlots {
 		if buffers, ok := p.buffers.tryAcquire(); ok {
-			return p.newSlot(buffers)
+			return p.newSlot(buffers), nil
 		}
 	}
-	return <-p.free
+	return <-p.free, nil
 }
 
 func (p *chunkPipeline) newSlot(buffers *ingestBuffers) *chunkSlot {
@@ -139,18 +169,19 @@ func (p *chunkPipeline) finish() ([]string, string, error) {
 }
 
 func ChunkAndHashOpts(r io.Reader, chunkDir string, enc *EncryptParams) ([]string, string, int64, error) {
-	return chunkObject(r, enc, blake3.New())
+	return chunkObject(r, enc, blake3.New(), IngestGuard{})
 }
 
 func ChunkObject(r io.Reader, enc *EncryptParams) ([]string, int64, error) {
-	ids, _, size, err := chunkObject(r, enc, nil)
+	ids, _, size, err := chunkObject(r, enc, nil, IngestGuard{})
 	return ids, size, err
 }
 
-func chunkObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) ([]string, string, int64, error) {
+func chunkObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher, guard IngestGuard) ([]string, string, int64, error) {
 	defer serverActivity.begin()()
+	defer writeActivity.begin()()
 
-	pipe, err := startChunkPipeline(enc, newChunkSink(ActiveChunkStore()), hasher)
+	pipe, err := startChunkPipeline(enc, newChunkSink(ActiveChunkStore()), hasher, guard)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -171,7 +202,10 @@ func chunkObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) ([]stri
 func feedChunkPipeline(pipe *chunkPipeline, r io.Reader) (int64, error) {
 	var totalSize int64
 	for localIdx := uint64(0); !pipe.failed.Load(); localIdx++ {
-		slot := pipe.acquire()
+		slot, err := pipe.acquire()
+		if err != nil {
+			return 0, err
+		}
 
 		n, readErr := slot.frames.fill(r)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
@@ -184,6 +218,11 @@ func feedChunkPipeline(pipe *chunkPipeline, r io.Reader) (int64, error) {
 		}
 
 		totalSize += int64(n)
+
+		if err := pipe.guard.consume(int64(n)); err != nil {
+			pipe.giveBack(slot)
+			return 0, err
+		}
 
 		id, payload, encErr := slot.encoder.encode(slot.frames.frame()[:chunkHeaderLen+n], localIdx)
 		if encErr != nil {

@@ -1,7 +1,10 @@
 package gc
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,7 +88,7 @@ func TestRunGarbageCollectionRemovesOrphanPastGrace(t *testing.T) {
 	const hash = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
 	path := writeChunkFile(t, hash, 2*time.Hour)
 
-	stats, err := RunGarbageCollection(false)
+	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -109,7 +112,7 @@ func TestRunGarbageCollectionKeepsReferencedChunk(t *testing.T) {
 		t.Fatalf("StoreMetadataInBucket: %v", err)
 	}
 
-	stats, err := RunGarbageCollection(false)
+	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -127,7 +130,7 @@ func TestRunGarbageCollectionKeepsYoungOrphan(t *testing.T) {
 	const hash = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
 	path := writeChunkFile(t, hash, 30*time.Minute)
 
-	stats, err := RunGarbageCollection(false)
+	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -145,7 +148,7 @@ func TestRunGarbageCollectionDryRunDeletesNothing(t *testing.T) {
 	const hash = "0011223344556677889900aabbccddeeff0011223344556677889900aabbccdd"
 	path := writeChunkFile(t, hash, 2*time.Hour)
 
-	stats, err := RunGarbageCollection(true)
+	stats, err := RunGarbageCollection(context.Background(), true)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection dryRun: %v", err)
 	}
@@ -169,7 +172,7 @@ func TestRunGarbageCollectionSkipsPendingChunk(t *testing.T) {
 	storage.PinChunk(hash)
 	defer storage.UnpinChunks([]string{hash})
 
-	stats, err := RunGarbageCollection(false)
+	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -189,7 +192,7 @@ func TestRunGarbageCollectionReclaimsStaleTmpFile(t *testing.T) {
 	tmpPath := writeTmpFile(t, ".chunk-stale.tmp", 2*time.Hour)
 	youngPath := writeTmpFile(t, ".chunk-fresh.tmp", 5*time.Minute)
 
-	if _, err := RunGarbageCollection(false); err != nil {
+	if _, err := RunGarbageCollection(context.Background(), false); err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
 	if fileExists(t, tmpPath) {
@@ -231,7 +234,7 @@ func TestRunGarbageCollectionLiveSources(t *testing.T) {
 			path := writeChunkFile(t, hash, 2*time.Hour)
 			tt.store(t)
 
-			if _, err := RunGarbageCollection(false); err != nil {
+			if _, err := RunGarbageCollection(context.Background(), false); err != nil {
 				t.Fatalf("RunGarbageCollection: %v", err)
 			}
 			if !fileExists(t, path) {
@@ -252,7 +255,7 @@ func TestRunGarbageCollectionHandlesShardFiles(t *testing.T) {
 		t.Fatalf("StoreMetadataInBucket: %v", err)
 	}
 
-	if _, err := RunGarbageCollection(false); err != nil {
+	if _, err := RunGarbageCollection(context.Background(), false); err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
 	if !fileExists(t, livePath) {
@@ -295,7 +298,7 @@ func TestRunGarbageCollectionHandlesV3ChunkIDs(t *testing.T) {
 		t.Fatalf("StoreMetadataInBucket: %v", err)
 	}
 
-	if _, err := RunGarbageCollection(false); err != nil {
+	if _, err := RunGarbageCollection(context.Background(), false); err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
 
@@ -317,7 +320,7 @@ func TestRunGarbageCollectionFailsClosedOnCorruptRecord(t *testing.T) {
 		t.Fatalf("Put: %v", err)
 	}
 
-	if _, err := RunGarbageCollection(false); err == nil {
+	if _, err := RunGarbageCollection(context.Background(), false); err == nil {
 		t.Fatal("RunGarbageCollection succeeded with an undecodable record, want error")
 	}
 	if !fileExists(t, path) {
@@ -325,7 +328,9 @@ func TestRunGarbageCollectionFailsClosedOnCorruptRecord(t *testing.T) {
 	}
 }
 
-func TestRunGarbageCollectionDisabledInClusterMode(t *testing.T) {
+func enableClusterMode(t *testing.T) {
+	t.Helper()
+
 	tmp := t.TempDir()
 	cfg := filepath.Join(tmp, "config.toml")
 	contents := []byte(`data_directory = "` + tmp + `"
@@ -357,11 +362,15 @@ shared_secret_b64 = "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `
 			_ = db.Close()
 		}
 	})
+}
+
+func TestRunGarbageCollectionDisabledInClusterMode(t *testing.T) {
+	enableClusterMode(t)
 
 	const hash = "dddd000000000000000000000000000000000000000000000000000000000004"
 	path := writeChunkFile(t, hash, 2*time.Hour)
 
-	stats, err := RunGarbageCollection(false)
+	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -370,5 +379,70 @@ shared_secret_b64 = "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `
 	}
 	if !fileExists(t, path) {
 		t.Error("cluster-mode GC removed a chunk")
+	}
+}
+
+func TestStartScheduledGCSweepsTempsAndSurvivesBadInterval(t *testing.T) {
+	tests := []struct {
+		name     string
+		cluster  bool
+		interval int
+	}{
+		{name: "standalone with zero interval", interval: 0},
+		{name: "cluster mode with negative interval", cluster: true, interval: -3},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.cluster {
+				enableClusterMode(t)
+			} else {
+				testutil.SetupServer(t)
+			}
+
+			cfg := config.ServerConfig()
+			prev := cfg.GarbageCollection.Interval
+			cfg.GarbageCollection.Interval = tc.interval
+			t.Cleanup(func() { cfg.GarbageCollection.Interval = prev })
+
+			stale := writeTmpFile(t, ".chunk-crash.tmp", 2*time.Hour)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			done := make(chan struct{})
+			go StartScheduledGC(ctx, done)
+
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("StartScheduledGC kept running with a non-positive interval")
+			}
+
+			if fileExists(t, stale) {
+				t.Error("startup sweep left a stale chunk temp behind")
+			}
+		})
+	}
+}
+
+func TestRunGarbageCollectionStopsOnCanceledContext(t *testing.T) {
+	testutil.SetupServer(t)
+
+	for i := 0; i < 2000; i++ {
+		if err := storage.StoreMetadataInBucket("b", &storage.Metadatas{Key: fmt.Sprintf("k%05d", i), ChunkHashes: []string{fmt.Sprintf("%064x", i)}}); err != nil {
+			t.Fatalf("StoreMetadataInBucket: %v", err)
+		}
+	}
+	orphan := writeChunkFile(t, "eeee000000000000000000000000000000000000000000000000000000000001", 2*time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := RunGarbageCollection(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunGarbageCollection err=%v want context.Canceled", err)
+	}
+	if !fileExists(t, orphan) {
+		t.Error("canceled collection still deleted chunks")
 	}
 }

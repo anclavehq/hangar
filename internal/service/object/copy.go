@@ -67,10 +67,14 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 	srcEncrypted := src.SSEAlgorithm != SSEAlgoNone
 	dstWantsEncryption := req.DstSSE != nil && req.DstSSE.Algorithm != SSEAlgoNone
 
+	var reservation *diskspace.Reservation
 	if srcEncrypted || dstWantsEncryption {
-		if dsErr := diskspace.Check(src.Size); dsErr != nil {
+		reserved, dsErr := diskspace.Reserve(src.Size)
+		if dsErr != nil {
 			return nil, ErrInsufficientStorage
 		}
+		defer reserved.Release()
+		reservation = reserved
 	}
 
 	if err := checkCopyQuota(info, req.DstBucket, src.Size); err != nil {
@@ -83,7 +87,7 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 		return fastCopy(req, info, src, dst)
 	}
 
-	return reencryptCopy(req, info, src, dst)
+	return reencryptCopy(req, info, src, dst, reservation)
 }
 
 func copyDestinationMetadata(req *CopyObjectRequest, src *storage.Metadatas) *storage.Metadatas {
@@ -160,7 +164,7 @@ func fastCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage
 	return copyResponse(dst, nil), nil
 }
 
-func reencryptCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage.Metadatas) (*PutObjectResponse, error) {
+func reencryptCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage.Metadatas, reservation *diskspace.Reservation) (*PutObjectResponse, error) {
 	reader, err := newReaderFor(src, req.SrcSSE, 0)
 	if err != nil {
 		return nil, err
@@ -173,7 +177,10 @@ func reencryptCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *st
 
 	teeReader, etagFn := newMD5ETagReader(reader, nil)
 
-	ingested, err := storage.IngestObject(teeReader, sse.encParams)
+	ingested, err := storage.IngestObject(teeReader, sse.encParams, storage.IngestGuard{Space: reservation})
+	if errors.Is(err, diskspace.ErrInsufficientStorage) {
+		return nil, ErrInsufficientStorage
+	}
 	if err != nil {
 		return nil, fmt.Errorf("copy chunk: %w", err)
 	}

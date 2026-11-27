@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"io/fs"
 	"os"
@@ -58,7 +59,7 @@ func ageInlineOrphanMarks(t *testing.T) {
 func collectGarbage(t *testing.T) *gc.GCStats {
 	t.Helper()
 	ageAllChunks(t)
-	stats, err := gc.RunGarbageCollection(false)
+	stats, err := gc.RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
@@ -68,7 +69,7 @@ func collectGarbage(t *testing.T) *gc.GCStats {
 	}
 
 	ageInlineOrphanMarks(t)
-	again, err := gc.RunGarbageCollection(false)
+	again, err := gc.RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection after grace: %v", err)
 	}

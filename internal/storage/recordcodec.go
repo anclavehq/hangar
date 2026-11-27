@@ -113,6 +113,9 @@ func decodeBinaryMetadata(raw []byte, m *Metadatas) error {
 		case fieldChunkDigests:
 			digests := r.chunkDigests()
 			m.ChunkHashes = appendHexDigests(slices.Grow(m.ChunkHashes, len(digests)/chunkDigestSize), digests)
+		case fieldChunkDigestsV3:
+			digests := r.chunkDigestsV3()
+			m.ChunkHashes = appendV3ChunkIDs(slices.Grow(m.ChunkHashes, len(digests)/chunkChecksumLen), digests)
 		case fieldVersionID:
 			m.VersionID = r.string()
 		case fieldIsDeleteMarker:
@@ -267,6 +270,9 @@ func decodeBinaryMultipartPart(raw []byte, p *MultipartPart) error {
 		case fieldChunkDigests:
 			digests := r.chunkDigests()
 			p.ChunkHashes = appendHexDigests(slices.Grow(p.ChunkHashes, len(digests)/chunkDigestSize), digests)
+		case fieldChunkDigestsV3:
+			digests := r.chunkDigestsV3()
+			p.ChunkHashes = appendV3ChunkIDs(slices.Grow(p.ChunkHashes, len(digests)/chunkChecksumLen), digests)
 		case fieldChunkSize:
 			p.ChunkSize = r.int64()
 		case fieldPartNumber:
@@ -386,31 +392,45 @@ func (m *Metadatas) ListEntry() ListEntry {
 
 type chunkRef struct {
 	digest []byte
+	v3     bool
 	name   string
 }
 
 func (c chunkRef) String() string {
-	if c.digest != nil {
+	switch {
+	case c.v3:
+		return hex.EncodeToString(c.digest) + chunkIDSuffixV3
+	case c.digest != nil:
 		return hex.EncodeToString(c.digest)
 	}
 	return c.name
 }
 
-func (c chunkRef) bloomKey() [32]byte {
-	if c.digest != nil {
-		return [32]byte(c.digest)
+func (c chunkRef) bloomKey() bloomHash {
+	switch {
+	case c.v3:
+		return shortDigestBloomHash(c.digest)
+	case c.digest != nil:
+		return legacyDigestBloomHash(c.digest)
 	}
 	return bloomKey(c.name)
 }
 
 func visitChunkRefs(raw []byte, fn func(chunkRef)) error {
+	return visitRecordRefs(raw, fn, nil)
+}
+
+func visitRecordRefs(raw []byte, chunkFn func(chunkRef), inlineFn func(id string)) error {
 	if !isBinaryRecord(raw) {
 		var rec chunkRefRecord
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return err
 		}
 		for _, h := range rec.ChunkHashes {
-			fn(chunkRef{name: h})
+			chunkFn(chunkRef{name: h})
+		}
+		if inlineFn != nil && rec.InlineID != "" {
+			inlineFn(rec.InlineID)
 		}
 		return nil
 	}
@@ -422,31 +442,25 @@ func visitChunkRefs(raw []byte, fn func(chunkRef)) error {
 			if !r.expect(protowire.BytesType) {
 				return r.err
 			}
-			fn(chunkRef{name: string(r.value)})
+			chunkFn(chunkRef{name: string(r.value)})
 		case fieldChunkDigests:
 			digests := r.chunkDigests()
 			for off := 0; off < len(digests); off += chunkDigestSize {
-				fn(chunkRef{digest: digests[off : off+chunkDigestSize]})
+				chunkFn(chunkRef{digest: digests[off : off+chunkDigestSize]})
+			}
+		case fieldChunkDigestsV3:
+			digests := r.chunkDigestsV3()
+			for off := 0; off < len(digests); off += chunkChecksumLen {
+				chunkFn(chunkRef{digest: digests[off : off+chunkChecksumLen], v3: true})
+			}
+		case fieldInlineID:
+			if inlineFn == nil {
+				continue
+			}
+			if id := r.string(); id != "" {
+				inlineFn(id)
 			}
 		}
 	}
 	return r.err
-}
-
-func decodeInlineRef(raw []byte) (string, error) {
-	if !isBinaryRecord(raw) {
-		var rec inlineRefRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			return "", err
-		}
-		return rec.InlineID, nil
-	}
-
-	r := newRecordReader(raw)
-	for r.next() {
-		if r.num == fieldInlineID {
-			return r.string(), r.err
-		}
-	}
-	return "", r.err
 }

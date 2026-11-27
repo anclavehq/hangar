@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,5 +260,188 @@ func TestCheckKeepsMetadataReserveWithoutConfig(t *testing.T) {
 				t.Fatalf("Check(%d) with reserve %d: block=%v want=%v err=%v", tc.extra, reserve, gotBlock, tc.wantBlock, err)
 			}
 		})
+	}
+}
+
+func stubUsage(t *testing.T, measured int64) *atomic.Int64 {
+	t.Helper()
+
+	walks := &atomic.Int64{}
+	prev := measureUsage
+	measureUsage = func(string) int64 {
+		walks.Add(1)
+		return measured
+	}
+	t.Cleanup(func() { measureUsage = prev })
+	return walks
+}
+
+func TestNodeUsageMeasuredOnlyWhenCapped(t *testing.T) {
+	cases := []struct {
+		name      string
+		nodeMax   int64
+		wantWalks int64
+	}{
+		{name: "no node cap never walks", nodeMax: 0, wantWalks: 0},
+		{name: "node cap reconciles once", nodeMax: 1 << 40, wantWalks: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setDataDir(t)
+			walks := stubUsage(t, 4096)
+			config.SetDiskSafeguardForTest(0, 0, tc.nodeMax)
+			InvalidateUsageCache()
+
+			for i := 0; i < 5; i++ {
+				_ = Snapshot()
+				_ = Check(0)
+				waitForMeasurement()
+			}
+
+			if got := walks.Load(); got != tc.wantWalks {
+				t.Fatalf("data directory walks=%d want %d", got, tc.wantWalks)
+			}
+		})
+	}
+}
+
+func TestUsageCounterIsAuthoritativeAfterReconcile(t *testing.T) {
+	cases := []struct {
+		name      string
+		delta     int64
+		wantBlock bool
+	}{
+		{name: "chunk writes push usage over the cap", delta: 600, wantBlock: true},
+		{name: "deletes free room under the cap", delta: -600, wantBlock: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setDataDir(t)
+			walks := stubUsage(t, 900)
+			config.SetDiskSafeguardForTest(0, 0, 1000)
+			InvalidateUsageCache()
+			refreshUsage(dir)
+
+			AddUsage(tc.delta)
+
+			err := Check(50)
+			if gotBlock := errors.Is(err, ErrInsufficientStorage); gotBlock != tc.wantBlock {
+				t.Fatalf("Check after AddUsage(%d): block=%v want=%v err=%v", tc.delta, gotBlock, tc.wantBlock, err)
+			}
+			if got := walks.Load(); got != 1 {
+				t.Fatalf("walks=%d want only the initial reconcile", got)
+			}
+		})
+	}
+}
+
+func TestReservationsShareTheRemainingRoom(t *testing.T) {
+	cases := []struct {
+		name       string
+		first      int64
+		second     int64
+		wantSecond bool
+	}{
+		{name: "second upload sees the first one's reservation", first: 600, second: 600, wantSecond: false},
+		{name: "room left for a smaller upload", first: 600, second: 300, wantSecond: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setDataDir(t)
+			stubUsage(t, 0)
+			config.SetDiskSafeguardForTest(0, 0, 1000)
+			InvalidateUsageCache()
+			refreshUsage(dir)
+
+			first, err := Reserve(tc.first)
+			if err != nil {
+				t.Fatalf("first Reserve: %v", err)
+			}
+			defer first.Release()
+
+			second, err := Reserve(tc.second)
+			if got := err == nil; got != tc.wantSecond {
+				t.Fatalf("second Reserve ok=%v want %v err=%v", got, tc.wantSecond, err)
+			}
+			if second != nil {
+				second.Release()
+			}
+		})
+	}
+}
+
+func TestReservationRechecksWhileStreaming(t *testing.T) {
+	cases := []struct {
+		name       string
+		reserved   int64
+		chunk      int64
+		chunks     int
+		wantFailAt int
+	}{
+		{name: "unknown length body fails once the cap is crossed", reserved: 0, chunk: 100, chunks: 20, wantFailAt: 10},
+		{name: "declared length within the cap streams fully", reserved: 800, chunk: 100, chunks: 8, wantFailAt: -1},
+		{name: "body longer than declared fails past the cap", reserved: 300, chunk: 100, chunks: 20, wantFailAt: 10},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setDataDir(t)
+			stubUsage(t, 0)
+			config.SetDiskSafeguardForTest(0, 0, 1000)
+			InvalidateUsageCache()
+			refreshUsage(dir)
+
+			r, err := Reserve(tc.reserved)
+			if err != nil {
+				t.Fatalf("Reserve: %v", err)
+			}
+			defer r.Release()
+
+			failedAt := -1
+			for i := 0; i < tc.chunks; i++ {
+				if err := r.Consume(tc.chunk); err != nil {
+					if !errors.Is(err, ErrInsufficientStorage) {
+						t.Fatalf("Consume: %v", err)
+					}
+					failedAt = i
+					break
+				}
+				AddUsage(tc.chunk)
+			}
+
+			if failedAt != tc.wantFailAt {
+				t.Fatalf("failed at chunk %d want %d", failedAt, tc.wantFailAt)
+			}
+		})
+	}
+}
+
+func TestConcurrentReservationsBalance(t *testing.T) {
+	setDataDir(t)
+	config.SetDiskSafeguardForTest(0, 0, 0)
+
+	var wg sync.WaitGroup
+	for w := 0; w < 16; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				r, err := Reserve(int64(w * 10))
+				if err != nil {
+					t.Errorf("Reserve: %v", err)
+					return
+				}
+				_ = r.Consume(int64(i % 7))
+				r.Release()
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	if got := inflight.Load(); got != 0 {
+		t.Fatalf("inflight=%d after every reservation was released", got)
 	}
 }

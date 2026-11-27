@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/storage"
@@ -234,7 +237,7 @@ func TestBackfillObjectHash(t *testing.T) {
 				}
 			}
 
-			if err := backfillObjectHash(context.Background(), target); err != nil {
+			if err := hashBackfill.backfill(context.Background(), target); err != nil {
 				t.Fatalf("backfillObjectHash: %v", err)
 			}
 
@@ -386,13 +389,16 @@ func TestBackfillScanHashesDroppedObjects(t *testing.T) {
 
 func TestEnqueueFlagsScanWhenDropped(t *testing.T) {
 	tests := []struct {
-		name     string
-		running  bool
-		capacity int
-		wantScan bool
+		name         string
+		running      bool
+		capacity     int
+		overflowFull bool
+		wantScan     bool
+		wantOverflow int
 	}{
 		{name: "worker stopped", running: false, capacity: 1, wantScan: true},
-		{name: "queue full", running: true, capacity: 0, wantScan: true},
+		{name: "queue full parks the target", running: true, capacity: 0, wantScan: false, wantOverflow: 1},
+		{name: "queue and overflow full", running: true, capacity: 0, overflowFull: true, wantScan: true, wantOverflow: objectHashOverflowCap},
 		{name: "queued", running: true, capacity: 1, wantScan: false},
 	}
 
@@ -400,12 +406,124 @@ func TestEnqueueFlagsScanWhenDropped(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backfill := &objectHashBackfill{queue: make(chan objectHashTarget, tc.capacity)}
 			backfill.running.Store(tc.running)
+			if tc.overflowFull {
+				for i := 0; i < objectHashOverflowCap; i++ {
+					backfill.addOverflow(objectHashTarget{bucket: "hashes", key: fmt.Sprint(i)})
+				}
+			}
 
 			backfill.enqueue("hashes", &storage.Metadatas{Key: "obj"})
 
 			if got := backfill.needsScan.Load(); got != tc.wantScan {
 				t.Fatalf("needsScan=%v want %v", got, tc.wantScan)
 			}
+			if got := len(backfill.overflow); got != tc.wantOverflow {
+				t.Fatalf("overflow=%d want %d", got, tc.wantOverflow)
+			}
 		})
+	}
+}
+
+func TestOverflowedTargetsAreHashedWithoutFullScan(t *testing.T) {
+	testutil.SetupServer(t)
+	setupMpuBucket(t, "hashes")
+
+	body := hashTestBody(500)
+	if _, err := PutObject(&PutObjectRequest{Bucket: "hashes", Key: "parked", Body: bytes.NewReader(body), DeferObjectHash: true}); err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+
+	backfill := &objectHashBackfill{queue: make(chan objectHashTarget)}
+	backfill.running.Store(true)
+	backfill.enqueue("hashes", metadataOf(t, "hashes", "parked"))
+	backfill.catchUp(context.Background(), time.Now())
+
+	if got := metadataOf(t, "hashes", "parked").ObjectHash; got != blake3Hex(body) {
+		t.Fatalf("object_hash=%q want %s", got, blake3Hex(body))
+	}
+	if backfill.needsScan.Load() {
+		t.Fatal("parked target fell back to a full scan")
+	}
+}
+
+func TestFailedBackfillIsRetriedBounded(t *testing.T) {
+	testutil.SetupServer(t)
+	setupMpuBucket(t, "hashes")
+
+	body := hashTestBody(storage.InlineMaxBytes + 4096)
+	if _, err := PutObject(&PutObjectRequest{Bucket: "hashes", Key: "broken", Body: bytes.NewReader(body), DeferObjectHash: true}); err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+	m := metadataOf(t, "hashes", "broken")
+	if err := os.Remove(config.ChunkHashToPath(m.ChunkHashes[0])); err != nil {
+		t.Fatalf("remove chunk: %v", err)
+	}
+
+	backfill := &objectHashBackfill{queue: make(chan objectHashTarget, 1)}
+	target := objectHashTarget{bucket: "hashes", key: "broken"}
+	now := time.Now()
+
+	backfill.process(context.Background(), target)
+	if got := backfill.retries[target].attempts; got != 1 {
+		t.Fatalf("attempts after first failure=%d want 1", got)
+	}
+	if due := backfill.dueRetries(now); len(due) != 0 {
+		t.Fatalf("retry due immediately: %v", due)
+	}
+
+	for attempt := 2; attempt <= objectHashMaxAttempts; attempt++ {
+		now = now.Add(time.Hour)
+		due := backfill.dueRetries(now)
+		if len(due) != 1 {
+			t.Fatalf("attempt %d: due=%v want the broken target", attempt, due)
+		}
+		backfill.process(context.Background(), due[0])
+	}
+
+	if len(backfill.retries) != 0 {
+		t.Fatalf("target retried past %d attempts: %+v", objectHashMaxAttempts, backfill.retries)
+	}
+
+	for i := 0; i < objectHashRetryCap+10; i++ {
+		backfill.scheduleRetry(objectHashTarget{bucket: "hashes", key: fmt.Sprint(i)}, now)
+	}
+	if len(backfill.retries) != objectHashRetryCap {
+		t.Fatalf("retry set size=%d want cap %d", len(backfill.retries), objectHashRetryCap)
+	}
+}
+
+func TestIdlePacedWriterYieldsToForegroundWrites(t *testing.T) {
+	backfill := &objectHashBackfill{}
+	var sink bytes.Buffer
+	w := &idlePacedWriter{ctx: context.Background(), backfill: backfill, dst: &sink, every: 4}
+
+	if _, err := w.Write([]byte("abcd")); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+
+	end := backfill.beginWrite()
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := w.Write([]byte("efgh"))
+		wrote <- err
+	}()
+
+	select {
+	case err := <-wrote:
+		t.Fatalf("hash kept going during a foreground write: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	end()
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Fatalf("paced write: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hash never resumed after the foreground write")
+	}
+	if sink.String() != "abcdefgh" {
+		t.Fatalf("hashed bytes=%q", sink.String())
 	}
 }

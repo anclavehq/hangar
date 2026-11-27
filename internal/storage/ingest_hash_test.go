@@ -70,7 +70,7 @@ func TestIngestObjectWithoutHashKeepsContent(t *testing.T) {
 			testutil.SetupServer(t)
 			body := ingestTestBody(tc.size)
 
-			ingested, err := IngestObjectWithoutHash(bytes.NewReader(body), nil)
+			ingested, err := IngestObjectWithoutHash(bytes.NewReader(body), nil, IngestGuard{})
 			if err != nil {
 				t.Fatalf("IngestObjectWithoutHash: %v", err)
 			}
@@ -86,7 +86,7 @@ func TestIngestObjectWithoutHashKeepsContent(t *testing.T) {
 				t.Fatalf("inline=%v want %v", ingested.Inline != nil, tc.wantInline)
 			}
 
-			hashed, err := IngestObject(bytes.NewReader(body), nil)
+			hashed, err := IngestObject(bytes.NewReader(body), nil, IngestGuard{})
 			if err != nil {
 				t.Fatalf("IngestObject: %v", err)
 			}

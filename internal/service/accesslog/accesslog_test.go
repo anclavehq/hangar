@@ -1,6 +1,7 @@
 package accesslog
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -163,5 +164,84 @@ func TestWarningLimiterSuppressesRepeats(t *testing.T) {
 				t.Fatalf("logged=%v suppressed=%d want logged=%v suppressed=%d", logged, suppressed, step.wantLogged, step.wantSuppressed)
 			}
 		})
+	}
+}
+
+func TestEnqueueCapsPendingRecords(t *testing.T) {
+	tests := []struct {
+		name        string
+		records     int
+		wantPending int
+		wantDropped int64
+	}{
+		{name: "under the cap keeps everything", records: 10, wantPending: 10, wantDropped: 0},
+		{name: "past the cap drops the oldest", records: maxPendingRecords + 7, wantPending: maxPendingRecords, wantDropped: 7},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setupLogging(t, "csrc", "ctgt")
+			before := DroppedRecords()
+
+			for i := 0; i < tc.records; i++ {
+				Enqueue(Record{When: time.Now(), SourceBucket: "csrc", Method: "GET", Key: fmt.Sprint(i), Status: 200})
+			}
+
+			pending := w.buf["csrc"]
+			if len(pending) != tc.wantPending {
+				t.Fatalf("pending=%d want %d", len(pending), tc.wantPending)
+			}
+			if got := DroppedRecords() - before; got != tc.wantDropped {
+				t.Fatalf("dropped=%d want %d", got, tc.wantDropped)
+			}
+			if want := fmt.Sprint(tc.wantDropped); pending[0].Key != want {
+				t.Fatalf("oldest kept record=%s want %s", pending[0].Key, want)
+			}
+		})
+	}
+}
+
+func TestFlushDropsRecordsForDeletedTarget(t *testing.T) {
+	setupLogging(t, "dsrc", "dtgt")
+
+	for i := 0; i < 10; i++ {
+		Enqueue(Record{When: time.Now(), SourceBucket: "dsrc", Method: "GET", Key: "k", Status: 200})
+	}
+	if err := bucket.DeleteBucket(&bucket.DeleteBucketRequest{Name: "dtgt"}); err != nil {
+		t.Fatalf("delete target: %v", err)
+	}
+
+	before := DroppedRecords()
+	w.flush()
+
+	if len(w.buf) != 0 {
+		t.Fatalf("records for a deleted target still pending: %d sources", len(w.buf))
+	}
+	if got := DroppedRecords() - before; got != 10 {
+		t.Fatalf("dropped=%d want 10", got)
+	}
+	if res, err := object.ListObjectsV2(&object.ListObjectsV2Request{Bucket: "dtgt", Prefix: "logs/", MaxKeys: 10}); err == nil && len(res.Objects) != 0 {
+		t.Fatalf("log objects written into a deleted bucket: %d", len(res.Objects))
+	}
+}
+
+func TestFailedFlushWarningsAreRateLimited(t *testing.T) {
+	setupLogging(t, "wsrc", "wtgt")
+	flushWarnings = &warningLimiter{interval: time.Hour}
+	t.Cleanup(func() { flushWarnings = &warningLimiter{interval: configWarningInterval} })
+
+	config.SetDiskSafeguardForTest(1<<62, 0, 0)
+	t.Cleanup(func() { config.SetDiskSafeguardForTest(0, 0, 0) })
+
+	for round := 0; round < 3; round++ {
+		Enqueue(Record{When: time.Now(), SourceBucket: "wsrc", Method: "GET", Key: "k", Status: 200})
+		w.flush()
+	}
+
+	flushWarnings.mu.Lock()
+	suppressed := flushWarnings.suppressed
+	flushWarnings.mu.Unlock()
+	if suppressed != 2 {
+		t.Fatalf("suppressed flush warnings=%d want 2", suppressed)
 	}
 }

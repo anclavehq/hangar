@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-const binaryRecordV1 byte = 0x01
+const (
+	binaryRecordV1 byte = 0x01
+	binaryRecordV2 byte = 0x02
+)
 
 const chunkDigestSize = 32
 
@@ -33,6 +37,7 @@ const (
 	fieldBucket               protowire.Number = 15
 	fieldPartNumber           protowire.Number = 16
 	fieldUploadedAt           protowire.Number = 17
+	fieldChunkDigestsV3       protowire.Number = 18
 	fieldSSEAlgorithm         protowire.Number = 20
 	fieldSSECustomerKeyMD5    protowire.Number = 21
 	fieldSSESalt              protowire.Number = 22
@@ -65,7 +70,7 @@ const (
 var errMalformedRecord = errors.New("malformed binary record")
 
 func isBinaryRecord(raw []byte) bool {
-	return len(raw) > 0 && raw[0] == binaryRecordV1
+	return len(raw) > 0 && (raw[0] == binaryRecordV1 || raw[0] == binaryRecordV2)
 }
 
 type recordWriter struct {
@@ -156,47 +161,67 @@ func (w *recordWriter) tags(tags []Tag) {
 	}
 }
 
+type chunkIDKind uint8
+
+const (
+	chunkIDNamed chunkIDKind = iota
+	chunkIDLegacyDigest
+	chunkIDV3Digest
+)
+
+func classifyChunkID(id string) chunkIDKind {
+	var legacy [chunkDigestSize]byte
+	if decodeLowerHex(legacy[:], id) {
+		return chunkIDLegacyDigest
+	}
+
+	base, isV3 := strings.CutSuffix(id, chunkIDSuffixV3)
+	var short [chunkChecksumLen]byte
+	if isV3 && decodeLowerHex(short[:], base) {
+		return chunkIDV3Digest
+	}
+	return chunkIDNamed
+}
+
 func (w *recordWriter) chunkHashes(hashes []string) {
-	if len(hashes) == 0 {
-		return
-	}
+	for start := 0; start < len(hashes); {
+		kind := classifyChunkID(hashes[start])
+		end := start + 1
+		for end < len(hashes) && classifyChunkID(hashes[end]) == kind {
+			end++
+		}
 
-	if w.chunkDigests(hashes) {
-		return
-	}
-
-	for _, h := range hashes {
-		w.buf = protowire.AppendTag(w.buf, fieldChunkHashes, protowire.BytesType)
-		w.buf = protowire.AppendString(w.buf, h)
+		w.chunkRun(kind, hashes[start:end])
+		start = end
 	}
 }
 
-func (w *recordWriter) chunkDigests(hashes []string) bool {
-	start := len(w.buf)
-	w.buf = protowire.AppendTag(w.buf, fieldChunkDigests, protowire.BytesType)
-	w.buf = protowire.AppendVarint(w.buf, uint64(len(hashes)*chunkDigestSize))
+func (w *recordWriter) chunkRun(kind chunkIDKind, hashes []string) {
+	switch kind {
+	case chunkIDLegacyDigest:
+		w.packedDigests(fieldChunkDigests, chunkDigestSize, hashes, func(h string) string { return h })
+	case chunkIDV3Digest:
+		w.buf[0] = binaryRecordV2
+		w.packedDigests(fieldChunkDigestsV3, chunkChecksumLen, hashes, func(h string) string {
+			return h[:len(h)-len(chunkIDSuffixV3)]
+		})
+	default:
+		for _, h := range hashes {
+			w.buf = protowire.AppendTag(w.buf, fieldChunkHashes, protowire.BytesType)
+			w.buf = protowire.AppendString(w.buf, h)
+		}
+	}
+}
+
+func (w *recordWriter) packedDigests(num protowire.Number, size int, hashes []string, hexOf func(string) string) {
+	w.buf = protowire.AppendTag(w.buf, num, protowire.BytesType)
+	w.buf = protowire.AppendVarint(w.buf, uint64(len(hashes)*size))
 
 	for _, h := range hashes {
-		if len(h) != hex.EncodedLen(chunkDigestSize) {
-			w.buf = w.buf[:start]
-			return false
-		}
-
-		var digest [chunkDigestSize]byte
-		var invalid byte
-		for i := range digest {
-			hi, lo := lowerHexValues[h[2*i]], lowerHexValues[h[2*i+1]]
-			invalid |= hi | lo
-			digest[i] = hi<<4 | lo&0x0f
-		}
-		if invalid > 0x0f {
-			w.buf = w.buf[:start]
-			return false
-		}
-
-		w.buf = append(w.buf, digest[:]...)
+		start := len(w.buf)
+		w.buf = append(w.buf, make([]byte, size)...)
+		decodeLowerHex(w.buf[start:], hexOf(h))
 	}
-	return true
 }
 
 var lowerHexValues = buildLowerHexValues()
@@ -365,6 +390,37 @@ func (r *recordReader) chunkDigests() []byte {
 		return nil
 	}
 	return r.value
+}
+
+func (r *recordReader) chunkDigestsV3() []byte {
+	if !r.expect(protowire.BytesType) {
+		return nil
+	}
+
+	if len(r.value)%chunkChecksumLen != 0 {
+		r.err = fmt.Errorf("%w: v3 chunk digests length %d", errMalformedRecord, len(r.value))
+		return nil
+	}
+	return r.value
+}
+
+func appendV3ChunkIDs(dst []string, digests []byte) []string {
+	hexWidth := hex.EncodedLen(chunkChecksumLen)
+	width := hexWidth + len(chunkIDSuffixV3)
+	count := len(digests) / chunkChecksumLen
+
+	buf := make([]byte, count*width)
+	for i := 0; i < count; i++ {
+		out := buf[i*width:]
+		hex.Encode(out, digests[i*chunkChecksumLen:(i+1)*chunkChecksumLen])
+		copy(out[hexWidth:], chunkIDSuffixV3)
+	}
+
+	encoded := string(buf)
+	for off := 0; off < len(encoded); off += width {
+		dst = append(dst, encoded[off:off+width])
+	}
+	return dst
 }
 
 func appendHexDigests(dst []string, digests []byte) []string {

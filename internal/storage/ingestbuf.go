@@ -1,8 +1,11 @@
 package storage
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"time"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/memlimit"
@@ -14,6 +17,10 @@ const (
 	minIngestSlots        = 2
 	maxIngestSlots        = 64
 )
+
+var ErrIngestBusy = errors.New("ingest buffers busy")
+
+var ingestAcquireTimeout = 15 * time.Second
 
 type ingestBuffers struct {
 	frame  []byte
@@ -49,16 +56,38 @@ func ingestSlotCount(memoryLimit int64, chunkSize int) int {
 	if memlimit.IsLimited(memoryLimit) {
 		budget = memoryLimit / 100 * ingestBudgetPct
 	}
-	return int(min(max(budget/int64(max(chunkSize, 1)), minIngestSlots), maxIngestSlots))
+	return int(min(max(budget/ingestSlotBytes(chunkSize), minIngestSlots), maxIngestSlots))
+}
+
+func ingestSlotBytes(chunkSize int) int64 {
+	chunkSize = max(chunkSize, 1)
+	frameLen := chunkHeaderLen + chunkSize
+	outLen := chunkHeaderLen + zstdEncoder.MaxEncodedSize(chunkSize)
+	return int64(frameLen + outLen)
 }
 
 var activeIngestBuffers = sync.OnceValue(func() *ingestBufferPool {
 	return newIngestBufferPool(ingestSlotCount(memlimit.Effective(), config.ChunkSize()))
 })
 
-func (p *ingestBufferPool) acquire() *ingestBuffers {
-	p.tokens <- struct{}{}
-	return p.take()
+func (p *ingestBufferPool) acquire(ctx context.Context) (*ingestBuffers, error) {
+	select {
+	case p.tokens <- struct{}{}:
+		return p.take(), nil
+	default:
+	}
+
+	timer := time.NewTimer(ingestAcquireTimeout)
+	defer timer.Stop()
+
+	select {
+	case p.tokens <- struct{}{}:
+		return p.take(), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for ingest buffer: %w", ctx.Err())
+	case <-timer.C:
+		return nil, fmt.Errorf("%w: no buffer freed within %s", ErrIngestBusy, ingestAcquireTimeout)
+	}
 }
 
 func (p *ingestBufferPool) tryAcquire() (*ingestBuffers, bool) {
@@ -80,6 +109,8 @@ func (p *ingestBufferPool) take() *ingestBuffers {
 }
 
 func (p *ingestBufferPool) release(b *ingestBuffers) {
+	b.seal = nil
+
 	select {
 	case p.idle <- b:
 	default:

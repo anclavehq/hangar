@@ -7,18 +7,23 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/phuslu/log"
 	"github.com/zeebo/blake3"
 
+	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/ioutils"
 )
 
 const (
 	objectHashQueueSize    = 4096
+	objectHashOverflowCap  = 1 << 16
+	objectHashRetryCap     = 1024
+	objectHashMaxAttempts  = 5
 	objectHashIdlePoll     = 50 * time.Millisecond
 	objectHashScanInterval = 5 * time.Second
 	objectHashScanBatch    = 256
@@ -32,11 +37,20 @@ type objectHashTarget struct {
 	versionID string
 }
 
+type objectHashRetry struct {
+	attempts int
+	due      time.Time
+}
+
 type objectHashBackfill struct {
 	queue         chan objectHashTarget
 	running       atomic.Bool
 	needsScan     atomic.Bool
 	pendingWrites atomic.Int64
+
+	mu       sync.Mutex
+	overflow map[objectHashTarget]struct{}
+	retries  map[objectHashTarget]objectHashRetry
 }
 
 var hashBackfill = &objectHashBackfill{queue: make(chan objectHashTarget, objectHashQueueSize)}
@@ -56,11 +70,82 @@ func (b *objectHashBackfill) enqueue(bucketName string, m *storage.Metadatas) {
 		return
 	}
 
+	target := objectHashTarget{bucket: bucketName, key: m.Key, versionID: m.VersionID}
 	select {
-	case b.queue <- objectHashTarget{bucket: bucketName, key: m.Key, versionID: m.VersionID}:
+	case b.queue <- target:
 	default:
-		b.needsScan.Store(true)
+		b.addOverflow(target)
 	}
+}
+
+func (b *objectHashBackfill) addOverflow(target objectHashTarget) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if len(b.overflow) >= objectHashOverflowCap {
+		b.needsScan.Store(true)
+		return
+	}
+	if b.overflow == nil {
+		b.overflow = make(map[objectHashTarget]struct{})
+	}
+	b.overflow[target] = struct{}{}
+}
+
+func (b *objectHashBackfill) takeOverflow() []objectHashTarget {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	targets := make([]objectHashTarget, 0, len(b.overflow))
+	for t := range b.overflow {
+		targets = append(targets, t)
+	}
+	clear(b.overflow)
+	return targets
+}
+
+func (b *objectHashBackfill) scheduleRetry(target objectHashTarget, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	retry, known := b.retries[target]
+	if !known && len(b.retries) >= objectHashRetryCap {
+		log.Warn().Str("bucket", target.bucket).Str("key", target.key).Msg("Object hash retry set full, dropping target")
+		return
+	}
+
+	retry.attempts++
+	if retry.attempts >= objectHashMaxAttempts {
+		delete(b.retries, target)
+		log.Warn().Str("bucket", target.bucket).Str("key", target.key).Int("attempts", retry.attempts).Msg("Giving up on object hash backfill")
+		return
+	}
+
+	if b.retries == nil {
+		b.retries = make(map[objectHashTarget]objectHashRetry)
+	}
+	retry.due = now.Add(objectHashScanInterval << retry.attempts)
+	b.retries[target] = retry
+}
+
+func (b *objectHashBackfill) clearRetry(target objectHashTarget) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	delete(b.retries, target)
+}
+
+func (b *objectHashBackfill) dueRetries(now time.Time) []objectHashTarget {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	var due []objectHashTarget
+	for t, retry := range b.retries {
+		if !retry.due.After(now) {
+			due = append(due, t)
+		}
+	}
+	return due
 }
 
 func StartObjectHashBackfill(ctx context.Context, done chan<- struct{}) {
@@ -80,10 +165,22 @@ func StartObjectHashBackfill(ctx context.Context, done chan<- struct{}) {
 		case target := <-hashBackfill.queue:
 			hashBackfill.process(ctx, target)
 		case <-scanTicker.C:
-			if len(hashBackfill.queue) == 0 && hashBackfill.needsScan.Swap(false) {
-				hashBackfill.scanPending(ctx)
+			if len(hashBackfill.queue) == 0 {
+				hashBackfill.catchUp(ctx, time.Now())
 			}
 		}
+	}
+}
+
+func (b *objectHashBackfill) catchUp(ctx context.Context, now time.Time) {
+	for _, target := range b.takeOverflow() {
+		b.process(ctx, target)
+	}
+	for _, target := range b.dueRetries(now) {
+		b.process(ctx, target)
+	}
+	if b.needsScan.Swap(false) {
+		b.scanPending(ctx)
 	}
 }
 
@@ -91,9 +188,18 @@ func (b *objectHashBackfill) process(ctx context.Context, target objectHashTarge
 	if !b.waitForIdle(ctx) {
 		return
 	}
-	if err := backfillObjectHash(ctx, target); err != nil && ctx.Err() == nil {
-		log.Warn().Err(err).Str("bucket", target.bucket).Str("key", target.key).Msg("Object hash backfill failed")
+
+	err := b.backfill(ctx, target)
+	if err == nil {
+		b.clearRetry(target)
+		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	log.Warn().Err(err).Str("bucket", target.bucket).Str("key", target.key).Msg("Object hash backfill failed")
+	b.scheduleRetry(target, time.Now())
 }
 
 func (b *objectHashBackfill) scanPending(ctx context.Context) {
@@ -116,15 +222,19 @@ func (b *objectHashBackfill) scanPending(ctx context.Context) {
 	}
 }
 
+func (b *objectHashBackfill) writesActive() bool {
+	return b.pendingWrites.Load() > 0 || storage.WritesActive()
+}
+
 func (b *objectHashBackfill) waitForIdle(ctx context.Context) bool {
-	if b.pendingWrites.Load() == 0 {
+	if !b.writesActive() {
 		return true
 	}
 
 	ticker := time.NewTicker(objectHashIdlePoll)
 	defer ticker.Stop()
 
-	for b.pendingWrites.Load() > 0 {
+	for b.writesActive() {
 		select {
 		case <-ctx.Done():
 			return false
@@ -134,7 +244,7 @@ func (b *objectHashBackfill) waitForIdle(ctx context.Context) bool {
 	return true
 }
 
-func backfillObjectHash(ctx context.Context, t objectHashTarget) error {
+func (b *objectHashBackfill) backfill(ctx context.Context, t objectHashTarget) error {
 	m, err := loadObjectHashTarget(t)
 	if errors.Is(err, storage.ErrMetadataNotFound) || errors.Is(err, storage.ErrVersionNotFound) {
 		return nil
@@ -143,8 +253,31 @@ func backfillObjectHash(ctx context.Context, t objectHashTarget) error {
 		return err
 	}
 
-	_, err = ResolveObjectHash(ctx, t.bucket, m)
+	_, err = resolveObjectHash(ctx, t.bucket, m, func(w io.Writer) io.Writer {
+		return &idlePacedWriter{ctx: ctx, backfill: b, dst: w, every: int64(config.ChunkSize())}
+	})
 	return err
+}
+
+type idlePacedWriter struct {
+	ctx      context.Context
+	backfill *objectHashBackfill
+	dst      io.Writer
+	every    int64
+	written  int64
+}
+
+func (w *idlePacedWriter) Write(p []byte) (int, error) {
+	if w.written >= w.every {
+		if !w.backfill.waitForIdle(w.ctx) {
+			return 0, fmt.Errorf("pause object hash for foreground writes: %w", w.ctx.Err())
+		}
+		w.written = 0
+	}
+
+	n, err := w.dst.Write(p)
+	w.written += int64(n)
+	return n, err
 }
 
 func loadObjectHashTarget(t objectHashTarget) (*storage.Metadatas, error) {
@@ -155,11 +288,15 @@ func loadObjectHashTarget(t objectHashTarget) (*storage.Metadatas, error) {
 }
 
 func ResolveObjectHash(ctx context.Context, bucketName string, m *storage.Metadatas) (string, error) {
+	return resolveObjectHash(ctx, bucketName, m, func(w io.Writer) io.Writer { return w })
+}
+
+func resolveObjectHash(ctx context.Context, bucketName string, m *storage.Metadatas, pace func(io.Writer) io.Writer) (string, error) {
 	if m.ObjectHash != "" || m.IsDeleteMarker {
 		return m.ObjectHash, nil
 	}
 
-	hash, err := computeObjectHash(ctx, m)
+	hash, err := computeObjectHash(ctx, m, pace)
 	if err != nil {
 		return "", err
 	}
@@ -172,13 +309,13 @@ func ResolveObjectHash(ctx context.Context, bucketName string, m *storage.Metada
 	return hash, nil
 }
 
-func computeObjectHash(ctx context.Context, m *storage.Metadatas) (string, error) {
+func computeObjectHash(ctx context.Context, m *storage.Metadatas, pace func(io.Writer) io.Writer) (string, error) {
 	hasher := blake3.New()
 
 	reader := ioutils.NewCancelableReader(ctx, NewChunkReaderAt(m, 0))
 	defer reader.Close()
 
-	n, err := io.Copy(hasher, reader)
+	n, err := io.Copy(pace(hasher), reader)
 	if err != nil {
 		return "", fmt.Errorf("hash object %s: %w", m.Key, err)
 	}

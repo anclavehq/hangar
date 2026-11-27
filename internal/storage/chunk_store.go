@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/service/diskspace"
 	dbutils "github.com/sowahq/hangar/pkg/database"
 )
 
@@ -70,9 +71,18 @@ func (LocalChunkStore) Delete(hash string) error {
 	if err != nil {
 		return err
 	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat chunk %s: %w", hash, err)
+	}
+
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	diskspace.AddUsage(-info.Size())
 	return nil
 }
 

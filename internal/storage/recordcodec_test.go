@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/testutil"
 )
@@ -188,7 +190,7 @@ func TestLegacyJSONFixturesDecode(t *testing.T) {
 		t.Errorf("list entry: got=%+v want=%+v", entry, m.ListEntry())
 	}
 
-	id, err := decodeInlineRef([]byte(legacyMetadata))
+	id, err := inlineRefOf([]byte(legacyMetadata))
 	if err != nil || id != "i1" {
 		t.Errorf("inline ref: got=%q err=%v", id, err)
 	}
@@ -216,7 +218,7 @@ func TestPartialDecodersMatchFullDecode(t *testing.T) {
 				t.Errorf("%s chunk refs: got=%v want=%v", format, refs, m.ChunkHashes)
 			}
 
-			id, err := decodeInlineRef(raw)
+			id, err := inlineRefOf(raw)
 			if err != nil || id != m.InlineID {
 				t.Errorf("%s inline ref: got=%q err=%v", format, id, err)
 			}
@@ -304,7 +306,145 @@ func FuzzDecodeRecord(f *testing.F) {
 		_, _ = DecodeListEntry(raw)
 		_, _ = decodeMultipartHeader(raw)
 		_, _ = decodeMultipartPart(raw)
-		_, _ = decodeInlineRef(raw)
+		_, _ = inlineRefOf(raw)
 		_ = visitChunkRefs(raw, func(r chunkRef) { _ = r.String(); _ = r.bloomKey() })
 	})
+}
+
+func inlineRefOf(raw []byte) (string, error) {
+	var id string
+	err := visitRecordRefs(raw, func(chunkRef) {}, func(ref string) { id = ref })
+	return id, err
+}
+
+func TestChunkRefsEncodeCompactlyAndRoundTrip(t *testing.T) {
+	v3 := "0123456789abcdef0123456789abcdef.v3"
+	v3b := "fedcba9876543210fedcba9876543210.v3"
+	probe := "0123456789abcdef0123456789abcdef-2.v3"
+	legacy := liveTestHash("legacy")
+
+	tests := []struct {
+		name        string
+		hashes      []string
+		wantVersion byte
+		maxIDBytes  int
+	}{
+		{name: "v3 ids pack to 16 bytes", hashes: []string{v3, v3b}, wantVersion: binaryRecordV2, maxIDBytes: 2*chunkChecksumLen + 4},
+		{name: "legacy digests keep the v1 layout", hashes: []string{legacy}, wantVersion: binaryRecordV1, maxIDBytes: chunkDigestSize + 4},
+		{name: "probe ids stay strings between packed runs", hashes: []string{v3, probe, v3b, legacy, "not-hex"}, wantVersion: binaryRecordV2},
+		{name: "uppercase v3 stays a string", hashes: []string{"0123456789ABCDEF0123456789ABCDEF.v3"}, wantVersion: binaryRecordV1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Metadatas{Key: "k", ChunkHashes: tc.hashes}
+			raw := encodeMetadata(m)
+
+			if raw[0] != tc.wantVersion {
+				t.Fatalf("record version=%#x want %#x", raw[0], tc.wantVersion)
+			}
+			if tc.maxIDBytes > 0 {
+				if idBytes := len(raw) - len(encodeMetadata(&Metadatas{Key: "k"})); idBytes > tc.maxIDBytes {
+					t.Fatalf("chunk ids took %d bytes, want at most %d", idBytes, tc.maxIDBytes)
+				}
+			}
+
+			decoded, err := DecodeMetadata(raw)
+			if err != nil {
+				t.Fatalf("DecodeMetadata: %v", err)
+			}
+			if !reflect.DeepEqual(decoded.ChunkHashes, tc.hashes) {
+				t.Fatalf("chunk hashes=%v want %v", decoded.ChunkHashes, tc.hashes)
+			}
+
+			part, err := decodeMultipartPart(encodeMultipartPart(&MultipartPart{PartNumber: 1, ChunkHashes: tc.hashes}))
+			if err != nil || !reflect.DeepEqual(part.ChunkHashes, tc.hashes) {
+				t.Fatalf("part chunk hashes=%v err=%v want %v", part.ChunkHashes, err, tc.hashes)
+			}
+
+			var refs []string
+			if err := visitChunkRefs(raw, func(r chunkRef) {
+				refs = append(refs, r.String())
+				if r.bloomKey() != bloomKey(r.String()) {
+					t.Errorf("bloom key of packed ref %s differs from its name", r.String())
+				}
+			}); err != nil {
+				t.Fatalf("visitChunkRefs: %v", err)
+			}
+			if !reflect.DeepEqual(refs, tc.hashes) {
+				t.Fatalf("visited refs=%v want %v", refs, tc.hashes)
+			}
+		})
+	}
+}
+
+func TestV3IdsWrittenAsStringsStillDecode(t *testing.T) {
+	ids := []string{"0123456789abcdef0123456789abcdef.v3", "fedcba9876543210fedcba9876543210.v3"}
+
+	w := newRecordWriter(64)
+	w.string(fieldKey, "k")
+	for _, id := range ids {
+		w.buf = protowire.AppendTag(w.buf, fieldChunkHashes, protowire.BytesType)
+		w.buf = protowire.AppendString(w.buf, id)
+	}
+
+	m, err := DecodeMetadata(w.buf)
+	if err != nil {
+		t.Fatalf("DecodeMetadata: %v", err)
+	}
+	if !reflect.DeepEqual(m.ChunkHashes, ids) {
+		t.Fatalf("chunk hashes=%v want %v", m.ChunkHashes, ids)
+	}
+
+	live := newLiveChunkSet(0)
+	if err := visitChunkRefs(w.buf, live.addRef); err != nil {
+		t.Fatalf("visitChunkRefs: %v", err)
+	}
+	for _, id := range ids {
+		if !live.MayContain(id) {
+			t.Fatalf("string-encoded ref %s missing from the live set", id)
+		}
+	}
+}
+
+func TestLiveChunkSetGrowsWithoutFalseNegatives(t *testing.T) {
+	tests := []struct {
+		name     string
+		hint     int
+		refs     int
+		minLayer int
+	}{
+		{name: "hint far below the real count", hint: 0, refs: 50000, minLayer: 2},
+		{name: "accurate hint", hint: 50000, refs: 50000, minLayer: 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			live := newLiveChunkSet(tc.hint)
+			ids := make([]string, tc.refs)
+			for i := range ids {
+				ids[i] = fmt.Sprintf("%016x%016x.v3", uint64(i)*0x9e3779b97f4a7c15, uint64(4<<20))
+				live.add(ids[i])
+			}
+
+			for _, id := range ids {
+				if !live.MayContain(id) {
+					t.Fatalf("live ref %s missing", id)
+				}
+			}
+			if len(live.layers) < tc.minLayer {
+				t.Fatalf("layers=%d want at least %d", len(live.layers), tc.minLayer)
+			}
+
+			falsePositives := 0
+			for i := 0; i < 10000; i++ {
+				if live.MayContain(fmt.Sprintf("%016x%016x.v3", uint64(i+tc.refs)*0x9e3779b97f4a7c15, uint64(4<<20))) {
+					falsePositives++
+				}
+			}
+			if falsePositives > 100 {
+				t.Fatalf("false positives=%d of 10000, bloom is degenerate", falsePositives)
+			}
+		})
+	}
 }

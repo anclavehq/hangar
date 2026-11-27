@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
@@ -67,17 +68,19 @@ func inlineOrphanKey(id string) []byte {
 	return []byte(inlineOrphanPrefix + id)
 }
 
-func IngestObject(r io.Reader, enc *EncryptParams) (*IngestedObject, error) {
-	return ingestObject(r, enc, blake3.New())
+func IngestObject(r io.Reader, enc *EncryptParams, guard IngestGuard) (*IngestedObject, error) {
+	return ingestObject(r, enc, blake3.New(), guard)
 }
 
-func IngestObjectWithoutHash(r io.Reader, enc *EncryptParams) (*IngestedObject, error) {
-	return ingestObject(r, enc, nil)
+func IngestObjectWithoutHash(r io.Reader, enc *EncryptParams, guard IngestGuard) (*IngestedObject, error) {
+	return ingestObject(r, enc, nil, guard)
 }
 
-func ingestObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) (*IngestedObject, error) {
+func ingestObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher, guard IngestGuard) (*IngestedObject, error) {
+	defer writeActivity.begin()()
+
 	if !InlineSupported() {
-		return ingestChunked(r, enc, hasher)
+		return ingestChunked(r, enc, hasher, guard)
 	}
 
 	bp := inlineProbePool.Get().(*[]byte)
@@ -90,7 +93,7 @@ func ingestObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) (*Inge
 	}
 
 	if n == 0 || n > InlineMaxBytes {
-		return ingestChunked(io.MultiReader(bytes.NewReader(probe[:n]), r), enc, hasher)
+		return ingestChunked(io.MultiReader(bytes.NewReader(probe[:n]), r), enc, hasher, guard)
 	}
 
 	plain := probe[:n]
@@ -107,8 +110,8 @@ func ingestObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) (*Inge
 	return ingested, nil
 }
 
-func ingestChunked(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher) (*IngestedObject, error) {
-	ids, objectHash, size, err := chunkObject(r, enc, hasher)
+func ingestChunked(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher, guard IngestGuard) (*IngestedObject, error) {
+	ids, objectHash, size, err := chunkObject(r, enc, hasher, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -269,35 +272,60 @@ type InlineSweepStats struct {
 	FreedBytes int64
 }
 
-type inlineRefRecord struct {
-	InlineID string `json:"inline_id"`
+const inlineSweepBatchOps = 256
+
+type inlineSweepBatch struct {
+	db           *database.PebbleDB
+	stats        *InlineSweepStats
+	ops          []database.BatchOp
+	deleted      int
+	deletedBytes int64
 }
 
-func SweepOrphanInlinePayloads(dryRun bool, now time.Time, grace time.Duration) (*InlineSweepStats, error) {
+func (b *inlineSweepBatch) add(ops ...database.BatchOp) error {
+	b.ops = append(b.ops, ops...)
+	if len(b.ops) < inlineSweepBatchOps {
+		return nil
+	}
+	return b.flush()
+}
+
+func (b *inlineSweepBatch) deletePayload(id string, size int64) error {
+	b.deleted++
+	b.deletedBytes += size
+	return b.add(database.BatchOp{Key: inlineKey(id), Delete: true}, database.BatchOp{Key: inlineOrphanKey(id), Delete: true})
+}
+
+func (b *inlineSweepBatch) flush() error {
+	if len(b.ops) == 0 {
+		return nil
+	}
+
+	if err := b.db.ApplyBatch(b.ops); err != nil {
+		return fmt.Errorf("apply %d inline sweep ops: %w", len(b.ops), err)
+	}
+
+	b.stats.Deleted += b.deleted
+	b.stats.FreedBytes += b.deletedBytes
+	b.ops, b.deleted, b.deletedBytes = b.ops[:0], 0, 0
+	return nil
+}
+
+func SweepOrphanInlinePayloads(ctx context.Context, live *LiveSets, dryRun bool, now time.Time, grace time.Duration) (*InlineSweepStats, error) {
 	db := database.LocalStore()
 	if db == nil {
 		return nil, ErrDatabaseClosed
 	}
-
-	snap := db.NewSnapshot()
-	defer snap.Close()
-
-	refs := 0
-	if err := scanInlineRefs(snap, func(string) { refs++ }); err != nil {
-		return nil, fmt.Errorf("count inline refs: %w", err)
+	if live.snap == nil {
+		return nil, fmt.Errorf("sweep inline payloads: live sets already closed")
 	}
 
-	live := newLiveChunkSet(refs)
-	if err := scanInlineRefs(snap, live.add); err != nil {
-		return nil, fmt.Errorf("mark inline payloads: %w", err)
-	}
-
-	orphanSince, err := loadInlineOrphanMarks(snap)
+	orphanSince, err := loadInlineOrphanMarks(live.snap)
 	if err != nil {
 		return nil, err
 	}
 
-	it, err := snap.NewIteratorWithPrefix([]byte(inlinePrefix))
+	it, err := live.snap.NewIteratorWithPrefix([]byte(inlinePrefix))
 	if err != nil {
 		return nil, fmt.Errorf("iterate inline payloads: %w", err)
 	}
@@ -305,12 +333,16 @@ func SweepOrphanInlinePayloads(dryRun bool, now time.Time, grace time.Duration) 
 
 	cutoff := now.Add(-grace)
 	stats := &InlineSweepStats{}
+	batch := &inlineSweepBatch{db: db, stats: stats}
 
 	for it.First(); it.Valid(); it.Next() {
 		stats.Total++
+		if stats.Total%liveScanCtxEvery == 0 && ctx.Err() != nil {
+			return stats, fmt.Errorf("sweep inline payloads: %w", ctx.Err())
+		}
 
 		id := string(it.Key()[len(inlinePrefix):])
-		if live.MayContain(id) {
+		if live.inline.MayContain(id) {
 			delete(orphanSince, id)
 			continue
 		}
@@ -324,7 +356,8 @@ func SweepOrphanInlinePayloads(dryRun bool, now time.Time, grace time.Duration) 
 		delete(orphanSince, id)
 
 		if !marked {
-			if err := db.Put(inlineOrphanKey(id), []byte(strconv.FormatInt(now.UnixNano(), 10))); err != nil {
+			mark := database.BatchOp{Key: inlineOrphanKey(id), Value: []byte(strconv.FormatInt(now.UnixNano(), 10))}
+			if err := batch.add(mark); err != nil {
 				return stats, fmt.Errorf("mark orphan inline payload %s: %w", id, err)
 			}
 			continue
@@ -333,16 +366,9 @@ func SweepOrphanInlinePayloads(dryRun bool, now time.Time, grace time.Duration) 
 			continue
 		}
 
-		size := int64(len(it.Value()))
-		ops := []database.BatchOp{
-			{Key: inlineKey(id), Delete: true},
-			{Key: inlineOrphanKey(id), Delete: true},
-		}
-		if err := db.ApplyBatch(ops); err != nil {
+		if err := batch.deletePayload(id, int64(len(it.Value()))); err != nil {
 			return stats, fmt.Errorf("delete orphan inline payload %s: %w", id, err)
 		}
-		stats.Deleted++
-		stats.FreedBytes += size
 	}
 
 	if dryRun {
@@ -350,11 +376,14 @@ func SweepOrphanInlinePayloads(dryRun bool, now time.Time, grace time.Duration) 
 	}
 
 	for id := range orphanSince {
-		if err := db.Delete(inlineOrphanKey(id)); err != nil {
+		if err := batch.add(database.BatchOp{Key: inlineOrphanKey(id), Delete: true}); err != nil {
 			return stats, fmt.Errorf("clear stale inline orphan mark %s: %w", id, err)
 		}
 	}
 
+	if err := batch.flush(); err != nil {
+		return stats, err
+	}
 	return stats, nil
 }
 
@@ -377,17 +406,4 @@ func loadInlineOrphanMarks(snap *database.Snapshot) (map[string]time.Time, error
 	}
 
 	return marks, nil
-}
-
-func scanInlineRefs(snap *database.Snapshot, fn func(id string)) error {
-	return scanRecords(snap, []string{metadataPrefix, versionPrefix}, func(raw []byte) error {
-		id, err := decodeInlineRef(raw)
-		if err != nil {
-			return err
-		}
-		if id != "" {
-			fn(id)
-		}
-		return nil
-	})
 }

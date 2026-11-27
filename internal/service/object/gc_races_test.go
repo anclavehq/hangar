@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -224,7 +225,7 @@ func TestAbortRacingCompleteNeverLeavesBrokenObject(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			if _, err := gc.RunGarbageCollection(false); err != nil {
+			if _, err := gc.RunGarbageCollection(context.Background(), false); err != nil {
 				t.Errorf("RunGarbageCollection: %v", err)
 			}
 		}()
@@ -283,7 +284,7 @@ func TestGCDuringPutKeepsDedupedChunk(t *testing.T) {
 	}()
 
 	<-reader.blocked
-	if _, err := gc.RunGarbageCollection(false); err != nil {
+	if _, err := gc.RunGarbageCollection(context.Background(), false); err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
 	close(reader.release)
@@ -345,7 +346,7 @@ func runConcurrentWritesAndGC(t *testing.T, makeBody func(seed string) []byte) {
 				return
 			default:
 			}
-			if _, err := gc.RunGarbageCollection(false); err != nil {
+			if _, err := gc.RunGarbageCollection(context.Background(), false); err != nil {
 				t.Errorf("RunGarbageCollection: %v", err)
 				return
 			}

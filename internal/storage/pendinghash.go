@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/sowahq/hangar/internal/database"
 )
 
@@ -42,13 +44,7 @@ func ListPendingObjectHashes(after []byte, limit int) ([]PendingObjectHash, erro
 
 	var pending []PendingObjectHash
 	for ; valid && len(pending) < limit; valid = it.Next() {
-		raw := it.Value()
-		if !isBinaryRecord(raw) && !bytes.Contains(raw, emptyObjectHashField) {
-			continue
-		}
-
-		entry, err := DecodeListEntry(raw)
-		if err != nil || entry.IsDeleteMarker || entry.ObjectHash != "" {
+		if !needsObjectHash(it.Value()) {
 			continue
 		}
 
@@ -60,4 +56,29 @@ func ListPendingObjectHashes(after []byte, limit int) ([]PendingObjectHash, erro
 	}
 
 	return pending, nil
+}
+
+func needsObjectHash(raw []byte) bool {
+	if !isBinaryRecord(raw) {
+		if !bytes.Contains(raw, emptyObjectHashField) {
+			return false
+		}
+		entry, err := DecodeListEntry(raw)
+		return err == nil && !entry.IsDeleteMarker && entry.ObjectHash == ""
+	}
+
+	r := recordReader{buf: raw[1:]}
+	for r.next() {
+		switch r.num {
+		case fieldObjectHash:
+			if r.typ != protowire.BytesType || len(r.value) > 0 {
+				return false
+			}
+		case fieldIsDeleteMarker:
+			if r.typ != protowire.VarintType || r.varint != 0 {
+				return false
+			}
+		}
+	}
+	return r.err == nil
 }

@@ -2,7 +2,9 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -33,7 +35,7 @@ func TestIngestObjectInlinesOnlyWithLocalMetadata(t *testing.T) {
 				t.Cleanup(func() { SetMetadataStore(nil) })
 			}
 
-			ingested, err := IngestObject(bytes.NewReader([]byte("small body")), nil)
+			ingested, err := IngestObject(bytes.NewReader([]byte("small body")), nil, IngestGuard{})
 			if err != nil {
 				t.Fatalf("IngestObject: %v", err)
 			}
@@ -102,7 +104,7 @@ func TestSweepOrphanInlinePayloadsWaitsForGrace(t *testing.T) {
 				t.Fatalf("DeleteMetadataFromBucket: %v", err)
 			}
 
-			first, err := SweepOrphanInlinePayloads(false, start, grace)
+			first, err := sweepInlineForTest(t, start, grace)
 			if err != nil {
 				t.Fatalf("first sweep: %v", err)
 			}
@@ -110,7 +112,7 @@ func TestSweepOrphanInlinePayloadsWaitsForGrace(t *testing.T) {
 				t.Fatalf("first sweep orphans=%d deleted=%d want 1 and 0", first.Orphans, first.Deleted)
 			}
 
-			second, err := SweepOrphanInlinePayloads(false, tc.secondSweep, grace)
+			second, err := sweepInlineForTest(t, tc.secondSweep, grace)
 			if err != nil {
 				t.Fatalf("second sweep: %v", err)
 			}
@@ -138,12 +140,73 @@ func TestSweepOrphanInlinePayloadsKeepsReferencedPayload(t *testing.T) {
 
 	start := time.Unix(1_800_000_000, 0)
 	for _, at := range []time.Time{start, start.Add(48 * time.Hour)} {
-		stats, err := SweepOrphanInlinePayloads(false, at, time.Hour)
+		stats, err := sweepInlineForTest(t, at, time.Hour)
 		if err != nil {
 			t.Fatalf("sweep: %v", err)
 		}
 		if stats.Orphans != 0 || stats.Deleted != 0 {
 			t.Fatalf("orphans=%d deleted=%d want 0 and 0", stats.Orphans, stats.Deleted)
 		}
+	}
+}
+
+func sweepInlineForTest(t *testing.T, now time.Time, grace time.Duration) (*InlineSweepStats, error) {
+	t.Helper()
+
+	live, err := MarkLive(context.Background())
+	if err != nil {
+		t.Fatalf("MarkLive: %v", err)
+	}
+	defer live.Close()
+
+	return SweepOrphanInlinePayloads(context.Background(), live, false, now, grace)
+}
+
+func TestSweepOrphanInlinePayloadsAcrossBatches(t *testing.T) {
+	tests := []struct {
+		name    string
+		orphans int
+		live    int
+	}{
+		{name: "single batch", orphans: 10, live: 3},
+		{name: "several batches", orphans: 3*inlineSweepBatchOps + 7, live: 5},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+			setupChunker(t, false)
+
+			for i := 0; i < tc.orphans+tc.live; i++ {
+				id := fmt.Sprintf("%032x", i)
+				current := &Metadatas{Key: id, InlineID: id}
+				if err := CommitObject(ObjectCommit{Bucket: "b", Current: current, Inline: &InlinePayload{ID: id, Data: []byte("x")}}); err != nil {
+					t.Fatalf("CommitObject: %v", err)
+				}
+				if i < tc.orphans {
+					if _, err := DeleteMetadataFromBucket("b", id); err != nil {
+						t.Fatalf("DeleteMetadataFromBucket: %v", err)
+					}
+				}
+			}
+
+			start := time.Unix(1_800_000_000, 0)
+			first, err := sweepInlineForTest(t, start, time.Hour)
+			if err != nil || first.Orphans != tc.orphans || first.Deleted != 0 {
+				t.Fatalf("first sweep=%+v err=%v want %d orphans marked", first, err, tc.orphans)
+			}
+
+			second, err := sweepInlineForTest(t, start.Add(2*time.Hour), time.Hour)
+			if err != nil || second.Deleted != tc.orphans || second.FreedBytes != int64(tc.orphans) {
+				t.Fatalf("second sweep=%+v err=%v want %d deleted", second, err, tc.orphans)
+			}
+
+			for i := 0; i < tc.orphans+tc.live; i++ {
+				_, loadErr := loadInlinePayload(fmt.Sprintf("%032x", i))
+				if present, want := loadErr == nil, i >= tc.orphans; present != want {
+					t.Fatalf("payload %d present=%v want %v", i, present, want)
+				}
+			}
+		})
 	}
 }

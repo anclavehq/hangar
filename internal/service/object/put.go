@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/diskspace"
 	"github.com/sowahq/hangar/internal/storage"
@@ -21,9 +23,11 @@ var (
 	ErrQuotaExceeded       = errors.New("quota exceeded")
 	ErrLengthRequired      = errors.New("content-length required when quota enabled")
 	ErrInsufficientStorage = errors.New("insufficient storage")
+	ErrServerBusy          = storage.ErrIngestBusy
 )
 
 type PutObjectRequest struct {
+	Ctx           context.Context
 	Bucket        string
 	Key           string
 	Body          io.Reader
@@ -75,12 +79,44 @@ func nowMillis() int64 {
 	return time.Now().UnixMilli()
 }
 
-func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
-	if err := diskspace.Check(req.ContentLength); err != nil {
-		return nil, ErrInsufficientStorage
+func lookupBucket(name string) (*bucket.BucketInfo, error) {
+	info, err := bucket.GetBucket(name)
+	if err == nil {
+		return info, nil
+	}
+	if errors.Is(err, bucket.ErrBucketNotFound) {
+		return nil, nil
 	}
 
-	info, _ := bucket.GetBucket(req.Bucket)
+	exists, existErr := BucketExists(name)
+	if existErr != nil {
+		return nil, fmt.Errorf("load bucket %s: %w", name, errors.Join(err, existErr))
+	}
+	if !exists {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("load bucket %s: %w", name, err)
+}
+
+func BucketExists(name string) (bool, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return false, storage.ErrDatabaseClosed
+	}
+	return db.Exist([]byte("bucket:" + name))
+}
+
+func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
+	reservation, err := diskspace.Reserve(req.ContentLength)
+	if err != nil {
+		return nil, ErrInsufficientStorage
+	}
+	defer reservation.Release()
+
+	info, err := lookupBucket(req.Bucket)
+	if err != nil {
+		return nil, err
+	}
 
 	quotaEnabled := info != nil && (info.MaxBytes > 0 || info.MaxObjects > 0)
 	if quotaEnabled {
@@ -128,7 +164,10 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ingest = storage.IngestObjectWithoutHash
 	}
 
-	ingested, err := ingest(teeReader, sse.encParams)
+	ingested, err := ingest(teeReader, sse.encParams, storage.IngestGuard{Ctx: req.Ctx, Space: reservation})
+	if errors.Is(err, diskspace.ErrInsufficientStorage) {
+		return nil, ErrInsufficientStorage
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to chunk and hash object: %w", err)
 	}

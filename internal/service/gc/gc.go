@@ -11,6 +11,7 @@ import (
 
 	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/service/diskspace"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
 	dbutils "github.com/sowahq/hangar/pkg/database"
@@ -54,7 +55,7 @@ const gcGrace = time.Hour
 
 var clusterSweepNotice sync.Once
 
-func RunGarbageCollection(dryRun bool) (*GCStats, error) {
+func RunGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
 	if config.ClusterEnabled() {
 		clusterSweepNotice.Do(func() {
 			log.Warn().Msg("Garbage collection sweep is disabled in cluster mode: the local metadata view is incomplete")
@@ -67,20 +68,61 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 	storage.BeginChunkSweep()
 	defer storage.EndChunkSweep()
 
-	live, err := storage.BuildLiveChunkSet()
+	if err := storage.EmptyChunkTrash(); err != nil {
+		log.Warn().Err(err).Msg("Failed to empty chunk trash")
+	}
+
+	live, err := storage.MarkLive(ctx)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to mark live chunks")
 		return nil, fmt.Errorf("failed to mark live chunks: %w", err)
 	}
 
-	stats := &GCStats{}
+	now := time.Now()
+	inline, err := storage.SweepOrphanInlinePayloads(ctx, live, dryRun, now, gcGrace)
+	live.Close()
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to sweep inline payloads")
+		return nil, fmt.Errorf("failed to sweep inline payloads: %w", err)
+	}
+
+	stats := &GCStats{
+		InlinePayloads: inline.Total,
+		OrphanInline:   inline.Orphans,
+		DeletedInline:  inline.Deleted,
+		FreedSpace:     inline.FreedBytes,
+	}
+
+	if err := sweepChunks(ctx, live.Chunks, dryRun, now, stats); err != nil {
+		log.Error().Err(err).Msg("Failed to walk chunks directory")
+		return nil, fmt.Errorf("failed to walk chunks directory: %w", err)
+	}
+
+	log.Info().
+		Int("total_chunks", stats.TotalChunks).
+		Int("orphan_chunks", stats.OrphanChunks).
+		Int("deleted_chunks", stats.DeletedChunks).
+		Int("orphan_inline", stats.OrphanInline).
+		Int("deleted_inline", stats.DeletedInline).
+		Int64("freed_space", stats.FreedSpace).
+		Msg("Garbage collection completed")
+
+	metrics.ObserveGC(stats.TotalChunks, stats.OrphanChunks, stats.DeletedChunks, stats.FreedSpace, time.Now())
+
+	return stats, nil
+}
+
+func sweepChunks(ctx context.Context, live *storage.LiveChunkSet, dryRun bool, now time.Time, stats *GCStats) error {
 	chunksPath := config.ChunksPath()
 	log.Debug().Str("chunks_path", chunksPath).Msg("Walking chunks directory")
 
-	cutoff := time.Now().Add(-gcGrace)
+	cutoff := now.Add(-gcGrace)
 
-	err = filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
+	return filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 
@@ -94,7 +136,7 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 		name := d.Name()
 		if len(name) > 0 && name[0] == '.' {
 			info, statErr := d.Info()
-			if statErr != nil || info.ModTime().After(cutoff) {
+			if statErr != nil || !storage.IsStaleChunkTemp(info.ModTime(), gcGrace, now) {
 				return nil
 			}
 			if !dryRun {
@@ -133,9 +175,10 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 			return nil
 		}
 
-		removed, rmErr := storage.RemoveChunkIfUnpinned(chunkHash, func() error {
-			return os.Remove(path)
-		})
+		removed, rmErr := storage.TrashChunkIfUnpinned(chunkHash, path)
+		if removed {
+			diskspace.AddUsage(-info.Size())
+		}
 		if rmErr != nil {
 			log.Warn().Err(rmErr).Str("path", path).Msg("Failed to remove chunk")
 			return nil
@@ -151,40 +194,33 @@ func RunGarbageCollection(dryRun bool) (*GCStats, error) {
 		stats.FreedSpace += info.Size()
 		return nil
 	})
+}
 
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to walk chunks directory")
-		return nil, fmt.Errorf("failed to walk chunks directory: %w", err)
+func sweepNodeLocalTemps(ctx context.Context) {
+	if err := storage.EmptyChunkTrash(); err != nil {
+		log.Warn().Err(err).Msg("Failed to empty chunk trash")
 	}
 
-	inline, err := storage.SweepOrphanInlinePayloads(dryRun, time.Now(), gcGrace)
+	removed, err := storage.SweepStaleChunkTemps(ctx, gcGrace, time.Now())
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to sweep inline payloads")
-		return nil, fmt.Errorf("failed to sweep inline payloads: %w", err)
+		log.Warn().Err(err).Msg("Failed to sweep stale chunk temp files")
+		return
 	}
-	stats.InlinePayloads = inline.Total
-	stats.OrphanInline = inline.Orphans
-	stats.DeletedInline = inline.Deleted
-	stats.FreedSpace += inline.FreedBytes
-
-	log.Info().
-		Int("total_chunks", stats.TotalChunks).
-		Int("orphan_chunks", stats.OrphanChunks).
-		Int("deleted_chunks", stats.DeletedChunks).
-		Int("orphan_inline", stats.OrphanInline).
-		Int("deleted_inline", stats.DeletedInline).
-		Int64("freed_space", stats.FreedSpace).
-		Msg("Garbage collection completed")
-
-	metrics.ObserveGC(stats.TotalChunks, stats.OrphanChunks, stats.DeletedChunks, stats.FreedSpace, time.Now())
-
-	return stats, nil
+	if removed > 0 {
+		log.Info().Int("removed", removed).Msg("Removed stale chunk temp files")
+	}
 }
 
 func StartScheduledGC(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
+	sweepNodeLocalTemps(ctx)
+
 	interval := time.Duration(config.GCInterval()) * time.Hour
+	if interval <= 0 {
+		log.Warn().Int("interval_hours", config.GCInterval()).Msg("Scheduled garbage collection disabled: interval must be positive")
+		return
+	}
 
 	log.Info().Dur("interval", interval).Msg("Starting scheduled garbage collection")
 
@@ -197,21 +233,31 @@ func StartScheduledGC(ctx context.Context, done chan<- struct{}) {
 			log.Info().Msg("Stopping scheduled garbage collection")
 			return
 		case <-ticker.C:
-			if cl := clusterLeaderCheck; cl != nil && !cl() {
-				log.Debug().Msg("Skipping garbage collection: not cluster GC leader")
-				continue
-			}
-			setLastTick(time.Now())
-			log.Info().Msg("Running scheduled garbage collection")
-			stats, err := RunGarbageCollection(false)
-			if err != nil {
-				log.Error().Err(err).Msg("Scheduled garbage collection failed")
-				continue
-			}
-			log.Info().
-				Int("deleted_chunks", stats.DeletedChunks).
-				Int64("freed_space", stats.FreedSpace).
-				Msg("Scheduled garbage collection completed")
+			runScheduledGC(ctx)
 		}
 	}
+}
+
+func runScheduledGC(ctx context.Context) {
+	if config.ClusterEnabled() {
+		sweepNodeLocalTemps(ctx)
+	}
+
+	if cl := clusterLeaderCheck; cl != nil && !cl() {
+		log.Debug().Msg("Skipping garbage collection: not cluster GC leader")
+		return
+	}
+
+	setLastTick(time.Now())
+	log.Info().Msg("Running scheduled garbage collection")
+
+	stats, err := RunGarbageCollection(ctx, false)
+	if err != nil {
+		log.Error().Err(err).Msg("Scheduled garbage collection failed")
+		return
+	}
+	log.Info().
+		Int("deleted_chunks", stats.DeletedChunks).
+		Int64("freed_space", stats.FreedSpace).
+		Msg("Scheduled garbage collection completed")
 }

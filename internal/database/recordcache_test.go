@@ -2,6 +2,8 @@ package database
 
 import (
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/cockroachdb/pebble"
@@ -172,5 +174,130 @@ func TestRecordCacheDoesNotCacheDecodeErrors(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("decode calls = %d, want 2", calls)
+	}
+}
+
+func TestRecordCacheSurvivesUnrelatedWrites(t *testing.T) {
+	key := []byte("bucket:a")
+
+	tests := []struct {
+		name   string
+		writes func(db *PebbleDB) error
+	}{
+		{name: "object writes", writes: func(db *PebbleDB) error {
+			for i := 0; i < 50; i++ {
+				if err := db.Put([]byte(fmt.Sprintf("meta:a/k%d", i)), []byte("x")); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{name: "replicated writes", writes: func(db *PebbleDB) error {
+			return db.PutSilent([]byte("bucket:b"), []byte("x"))
+		}},
+		{name: "batched writes", writes: func(db *PebbleDB) error {
+			return db.ApplyBatch([]BatchOp{{Key: []byte("meta:a/k"), Value: []byte("x")}, {Key: []byte("bucket:c"), Delete: true}})
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openTestDB(t)
+			cache := NewRecordCache[string]()
+			decoder := &countingDecoder{}
+
+			if err := db.Put(key, []byte("v1")); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			if _, err := cache.Get(db, key, decoder.decode); err != nil {
+				t.Fatalf("first read: %v", err)
+			}
+
+			if err := db.db.Set(key, []byte("bypassed"), pebble.NoSync); err != nil {
+				t.Fatalf("raw set: %v", err)
+			}
+			if err := tc.writes(db); err != nil {
+				t.Fatalf("unrelated writes: %v", err)
+			}
+
+			got, err := cache.Get(db, key, decoder.decode)
+			if err != nil || got != "v1" {
+				t.Fatalf("read after unrelated writes = %q, %v; want the cached v1 without a reread", got, err)
+			}
+		})
+	}
+}
+
+func TestRecordCacheEvictsIncrementally(t *testing.T) {
+	db := openTestDB(t)
+	cache := NewRecordCache[string]()
+	decoder := &countingDecoder{}
+
+	for i := 0; i <= recordCacheMaxEntries; i++ {
+		key := []byte(fmt.Sprintf("bucket:%d", i))
+		if err := db.Put(key, key); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if _, err := cache.Get(db, key, decoder.decode); err != nil {
+			t.Fatalf("read %s: %v", key, err)
+		}
+	}
+
+	cached := 0
+	cache.mu.RLock()
+	for _, entry := range cache.records {
+		if entry.valid {
+			cached++
+		}
+	}
+	cache.mu.RUnlock()
+
+	if cached < recordCacheMaxEntries-1 {
+		t.Fatalf("cached entries after overflow = %d, want about %d", cached, recordCacheMaxEntries)
+	}
+}
+
+func TestRecordCacheNeverServesStaleAfterConcurrentWrites(t *testing.T) {
+	db := openTestDB(t)
+	cache := NewRecordCache[string]()
+	key := []byte("bucket:race")
+	decode := func(raw []byte) (string, error) { return string(raw), nil }
+
+	if err := db.Put(key, []byte("v0")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	const writes = 300
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, err := cache.Get(db, key, decode); err != nil {
+					t.Errorf("concurrent read: %v", err)
+					return
+				}
+			}
+		}()
+	}
+
+	for i := 1; i <= writes; i++ {
+		if err := db.Put(key, []byte(fmt.Sprintf("v%d", i))); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	want := fmt.Sprintf("v%d", writes)
+	if got, err := cache.Get(db, key, decode); err != nil || got != want {
+		t.Fatalf("read after writes = %q, %v; want %q", got, err, want)
 	}
 }
