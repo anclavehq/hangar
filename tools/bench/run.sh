@@ -136,7 +136,7 @@ EOF
     ${HANGAR_GOMEMLIMIT:+-e GOMEMLIMIT="$HANGAR_GOMEMLIMIT"} \
     -p "127.0.0.1:${S3_PORTS[hangar]}:9000" -p "127.0.0.1:$API_PORT:8080" \
     -v bench-hangar-data:/data "$HANGAR_IMAGE" server -c /data/config.toml >/dev/null
-  wait_for_port "http://127.0.0.1:$API_PORT/healthz" >"$OUT/hangar.startup"
+  wait_for_port "http://127.0.0.1:$API_PORT/healthz" >"$TARGET_OUT/hangar.startup"
 
   local key_json
   key_json=$(curl -fsS -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" -H "Content-Type: application/json" \
@@ -152,7 +152,7 @@ start_rustfs() {
     -p "127.0.0.1:${S3_PORTS[rustfs]}:9000" \
     -e RUSTFS_ACCESS_KEY="$ACCESS_KEY" -e RUSTFS_SECRET_KEY="$SECRET_KEY" \
     -v bench-rustfs-data:/data "$RUSTFS_IMAGE" >/dev/null
-  wait_for_port "http://127.0.0.1:${S3_PORTS[rustfs]}/" >"$OUT/rustfs.startup"
+  wait_for_port "http://127.0.0.1:${S3_PORTS[rustfs]}/" >"$TARGET_OUT/rustfs.startup"
   ACCESS_KEYS[rustfs]="$ACCESS_KEY"
   SECRET_KEYS[rustfs]="$SECRET_KEY"
   docker image inspect "$RUSTFS_IMAGE" --format '{{.Size}}' >"$OUT/rustfs.image"
@@ -177,6 +177,9 @@ run_workload() {
   fi
   if [[ "$op" != "list" ]]; then
     extra+=(--noprefix)
+  fi
+  if [[ "$op" == "put" ]]; then
+    extra+=(--noclear)
   fi
   if [[ "$op" == "get" ]]; then
     extra+=(--noclear)
@@ -210,8 +213,8 @@ start_target() {
 
   "start_$target"
   sleep 3
-  memory_mib "bench-$target" >"$OUT/$target.idle-mem"
-  anon_memory_mib "bench-$target" >"$OUT/$target.idle-anon"
+  memory_mib "bench-$target" >"$TARGET_OUT/$target.idle-mem"
+  anon_memory_mib "bench-$target" >"$TARGET_OUT/$target.idle-anon"
   pause_target "$target"
 }
 
@@ -224,18 +227,27 @@ ordered_targets() {
   fi
 }
 
+record_state() {
+  local dir="$1" target
+  for target in $TARGETS; do
+    docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}} running={{.State.Running}}' "bench-$target" >"$dir/$target.state" 2>/dev/null || echo "missing" >"$dir/$target.state"
+  done
+}
+
 record_host
 warn_noisy_host
-cleanup
-
-for target in $TARGETS; do
-  start_target "$target"
-done
 
 turn=0
 for round in $(seq 1 "$ROUNDS"); do
   ROUND_OUT="$OUT/r$round"
+  TARGET_OUT="$ROUND_OUT"
   mkdir -p "$ROUND_OUT"
+
+  cleanup
+  PREPARED=()
+  for target in $TARGETS; do
+    start_target "$target"
+  done
 
   for w in "${WORKLOADS[@]}"; do
     read -r op size concurrency objects <<<"$w"
@@ -243,16 +255,16 @@ for round in $(seq 1 "$ROUNDS"); do
 
     turn=$((turn + 1))
     for target in $(ordered_targets "$turn"); do
-      echo "round $round/$ROUNDS: $op-$size on $target" >&2
+      echo "$(date +%s) round $round/$ROUNDS: $op-$size on $target" >&2
       resume_target "$target"
       run_workload "$target" "$op" "$size" "$concurrency" "$objects"
       pause_target "$target"
     done
   done
+
+  record_state "$ROUND_OUT"
 done
 
-for target in $TARGETS; do
-  docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}} running={{.State.Running}}' "bench-$target" >"$OUT/$target.state" 2>/dev/null || echo "missing" >"$OUT/$target.state"
-done
+record_state "$OUT"
 
 python3 "$ROOT/tools/bench/summarize.py" "$OUT" | tee "$OUT/summary.md"
