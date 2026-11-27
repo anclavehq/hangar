@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -398,7 +399,43 @@ func hmacSHA256(key, data []byte) []byte {
 	return m.Sum(nil)
 }
 
+type signingKeyScope struct {
+	secret  string
+	date    string
+	region  string
+	service string
+}
+
+const signingKeyCacheMaxEntries = 1024
+
+var (
+	signingKeysMu sync.RWMutex
+	signingKeys   = make(map[signingKeyScope][]byte)
+)
+
 func DeriveSigningKey(secret, date, region, service string) []byte {
+	scope := signingKeyScope{secret: secret, date: date, region: region, service: service}
+
+	signingKeysMu.RLock()
+	key, ok := signingKeys[scope]
+	signingKeysMu.RUnlock()
+	if ok {
+		return key
+	}
+
+	key = deriveSigningKey(secret, date, region, service)
+
+	signingKeysMu.Lock()
+	if len(signingKeys) >= signingKeyCacheMaxEntries {
+		clear(signingKeys)
+	}
+	signingKeys[scope] = key
+	signingKeysMu.Unlock()
+
+	return key
+}
+
+func deriveSigningKey(secret, date, region, service string) []byte {
 	kDate := hmacSHA256([]byte("AWS4"+secret), []byte(date))
 	kRegion := hmacSHA256(kDate, []byte(region))
 	kService := hmacSHA256(kRegion, []byte(service))

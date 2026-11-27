@@ -1,7 +1,9 @@
 package s3
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -326,5 +328,43 @@ func TestRequestFromHTTP(t *testing.T) {
 	}
 	if r.Headers.Get("Host") != "example.com" {
 		t.Fatalf("host not propagated: %q", r.Headers.Get("Host"))
+	}
+}
+
+func TestDeriveSigningKeyMatchesUncachedDerivation(t *testing.T) {
+	tests := []struct {
+		name    string
+		secret  string
+		date    string
+		region  string
+		service string
+	}{
+		{name: "aws example scope", secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", date: "20130524", region: "us-east-1", service: "s3"},
+		{name: "same secret other day", secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", date: "20130525", region: "us-east-1", service: "s3"},
+		{name: "same day other region", secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", date: "20130524", region: "eu-west-1", service: "s3"},
+		{name: "other secret", secret: "another-secret", date: "20130524", region: "us-east-1", service: "s3"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			want := deriveSigningKey(tc.secret, tc.date, tc.region, tc.service)
+			for range 2 {
+				if got := DeriveSigningKey(tc.secret, tc.date, tc.region, tc.service); !bytes.Equal(got, want) {
+					t.Fatalf("DeriveSigningKey = %x, want %x", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDeriveSigningKeyCacheStaysBounded(t *testing.T) {
+	for i := range signingKeyCacheMaxEntries + 10 {
+		DeriveSigningKey("secret", "20130524", fmt.Sprintf("region-%d", i), "s3")
+	}
+
+	signingKeysMu.RLock()
+	defer signingKeysMu.RUnlock()
+	if len(signingKeys) > signingKeyCacheMaxEntries {
+		t.Fatalf("cache holds %d entries, limit %d", len(signingKeys), signingKeyCacheMaxEntries)
 	}
 }
