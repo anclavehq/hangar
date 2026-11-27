@@ -34,7 +34,7 @@ func setupSingleECRuntime(t *testing.T, ecData, ecParity int) *Runtime {
 		NodeID:      "self",
 		Listen:      freeAddrRuntime(t),
 		Secret:      secret,
-		HeartbeatMS: 100,
+		HeartbeatMS: 60000,
 		ECData:      ecData,
 		ECParity:    ecParity,
 	})
