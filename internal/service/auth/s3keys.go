@@ -74,13 +74,13 @@ func generateSecretKey() (string, error) {
 
 func validatePerms(perms []string) error {
 	if len(perms) == 0 {
-		return fmt.Errorf("at least one permission required")
+		return ErrPermissionRequired
 	}
 	for _, p := range perms {
 		switch p {
 		case PermRead, PermWrite, PermDelete, PermAdmin:
 		default:
-			return fmt.Errorf("invalid permission: %s", p)
+			return fmt.Errorf("%w: %s", ErrInvalidPermission, p)
 		}
 	}
 	return nil

@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 
-	"github.com/sowahq/hangar/internal/database"
 	"github.com/cockroachdb/pebble"
+	"github.com/sowahq/hangar/internal/database"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -21,6 +23,10 @@ var (
 	ErrTokenNotFound  = errors.New("token not found")
 	ErrBucketMismatch = errors.New("token does not match bucket")
 	ErrNoPermission   = errors.New("missing required permission")
+
+	ErrBucketRequired     = errors.New("bucket required")
+	ErrPermissionRequired = errors.New("at least one permission required")
+	ErrInvalidPermission  = errors.New("invalid permission")
 )
 
 const (
@@ -30,12 +36,18 @@ const (
 	PermAdmin  = "admin"
 )
 
+const sha256Prefix = "sha256$"
+
 const (
 	argonTime    = 1
 	argonMemory  = 64 * 1024
 	argonThreads = 4
 	argonKeyLen  = 32
-	saltLen      = 16
+)
+
+var (
+	tokenWriteMu       sync.Mutex
+	verifyLegacySecret = verifyArgon
 )
 
 type Token struct {
@@ -48,13 +60,6 @@ type Token struct {
 
 func tokenKey(id string) []byte {
 	return []byte("token:" + id)
-}
-
-func encodeArgon(salt, hash []byte) string {
-	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s",
-		argonMemory, argonTime, argonThreads,
-		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(hash))
 }
 
 func decodeArgon(encoded string) (salt, hash []byte, err error) {
@@ -73,6 +78,65 @@ func decodeArgon(encoded string) (salt, hash []byte, err error) {
 	return salt, hash, nil
 }
 
+func encodeSHA256(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return sha256Prefix + base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+func verifySHA256(encoded, secret string) bool {
+	want := encodeSHA256(secret)
+	return subtle.ConstantTimeCompare([]byte(encoded), []byte(want)) == 1
+}
+
+func verifyArgon(encoded, secret string) error {
+	salt, expected, err := decodeArgon(encoded)
+	if err != nil {
+		return ErrInvalidToken
+	}
+	got := argon2.IDKey([]byte(secret), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	if subtle.ConstantTimeCompare(got, expected) != 1 {
+		return ErrUnauthorized
+	}
+	return nil
+}
+
+func upgradeLegacyHash(tok *Token, secret string) {
+	db := database.LocalStore()
+	if db == nil {
+		return
+	}
+
+	tokenWriteMu.Lock()
+	defer tokenWriteMu.Unlock()
+
+	data, err := db.Get(tokenKey(tok.ID))
+	if err != nil {
+		if !errors.Is(err, pebble.ErrNotFound) {
+			slog.Warn("re-read legacy token before upgrade", "token_id", tok.ID, "error", err)
+		}
+		return
+	}
+
+	var current Token
+	if err := json.Unmarshal(data, &current); err != nil {
+		slog.Warn("decode legacy token before upgrade", "token_id", tok.ID, "error", err)
+		return
+	}
+	if current.TokenHash != tok.TokenHash {
+		return
+	}
+
+	current.TokenHash = encodeSHA256(secret)
+	upgraded, err := json.Marshal(&current)
+	if err != nil {
+		slog.Warn("re-encode legacy token hash", "token_id", tok.ID, "error", err)
+		return
+	}
+	if err := db.Put(tokenKey(tok.ID), upgraded); err != nil {
+		slog.Warn("store upgraded token hash", "token_id", tok.ID, "error", err)
+	}
+}
+
 func deriveID(rawToken string) string {
 	sum := sha256.Sum256([]byte(rawToken))
 	enc := base64.RawURLEncoding.EncodeToString(sum[:])
@@ -84,17 +148,10 @@ func deriveID(rawToken string) string {
 
 func CreateToken(bucket string, perms []string) (string, *Token, error) {
 	if bucket == "" {
-		return "", nil, fmt.Errorf("bucket required")
+		return "", nil, ErrBucketRequired
 	}
-	if len(perms) == 0 {
-		return "", nil, fmt.Errorf("at least one permission required")
-	}
-	for _, p := range perms {
-		switch p {
-		case PermRead, PermWrite, PermDelete, PermAdmin:
-		default:
-			return "", nil, fmt.Errorf("invalid permission: %s", p)
-		}
+	if err := validatePerms(perms); err != nil {
+		return "", nil, err
 	}
 
 	secret := make([]byte, 32)
@@ -105,17 +162,10 @@ func CreateToken(bucket string, perms []string) (string, *Token, error) {
 	id := deriveID(secretStr)
 	rawToken := id + "." + secretStr
 
-	salt := make([]byte, saltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", nil, fmt.Errorf("rand salt: %w", err)
-	}
-	hash := argon2.IDKey([]byte(secretStr), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	encoded := encodeArgon(salt, hash)
-
 	tok := &Token{
 		ID:          id,
 		BucketName:  bucket,
-		TokenHash:   encoded,
+		TokenHash:   encodeSHA256(secretStr),
 		CreatedAt:   nowUnixMilli(),
 		Permissions: perms,
 	}
@@ -128,6 +178,10 @@ func CreateToken(bucket string, perms []string) (string, *Token, error) {
 	if db == nil {
 		return "", nil, fmt.Errorf("database not initialized")
 	}
+
+	tokenWriteMu.Lock()
+	defer tokenWriteMu.Unlock()
+
 	if err := db.Put(tokenKey(id), data); err != nil {
 		return "", nil, fmt.Errorf("store token: %w", err)
 	}
@@ -162,22 +216,35 @@ func VerifyToken(rawToken, bucket, requiredPerm string) (*Token, error) {
 		return nil, ErrInvalidToken
 	}
 
-	salt, expected, err := decodeArgon(tok.TokenHash)
-	if err != nil {
-		return nil, ErrInvalidToken
-	}
-	got := argon2.IDKey([]byte(secretStr), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	if subtle.ConstantTimeCompare(got, expected) != 1 {
-		return nil, ErrUnauthorized
+	if strings.HasPrefix(tok.TokenHash, sha256Prefix) {
+		if !verifySHA256(tok.TokenHash, secretStr) {
+			return nil, ErrUnauthorized
+		}
+		if err := checkScope(&tok, bucket, requiredPerm); err != nil {
+			return nil, err
+		}
+		return &tok, nil
 	}
 
+	if err := verifyLegacySecret(tok.TokenHash, secretStr); err != nil {
+		return nil, err
+	}
+	if err := checkScope(&tok, bucket, requiredPerm); err != nil {
+		return nil, err
+	}
+	upgradeLegacyHash(&tok, secretStr)
+
+	return &tok, nil
+}
+
+func checkScope(tok *Token, bucket, requiredPerm string) error {
 	if tok.BucketName != bucket {
-		return nil, ErrBucketMismatch
+		return ErrBucketMismatch
 	}
 	if requiredPerm != "" && !hasPerm(tok.Permissions, requiredPerm) {
-		return nil, ErrNoPermission
+		return ErrNoPermission
 	}
-	return &tok, nil
+	return nil
 }
 
 func hasPerm(perms []string, want string) bool {
@@ -194,6 +261,10 @@ func RevokeToken(id string) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
+
+	tokenWriteMu.Lock()
+	defer tokenWriteMu.Unlock()
+
 	exists, err := db.Exist(tokenKey(id))
 	if err != nil {
 		return err
