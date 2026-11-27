@@ -24,6 +24,9 @@ func loggingKey(bucket string) []byte {
 }
 
 func PutLogging(bucket string, cfg *LoggingConfig) error {
+	unlock := lockBucket(bucket)
+	defer unlock()
+
 	if _, err := GetBucket(bucket); err != nil {
 		return err
 	}

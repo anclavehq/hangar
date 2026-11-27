@@ -15,7 +15,7 @@ func resetConfigForTest(t *testing.T) {
 	t.Helper()
 
 	mu.Lock()
-	c = nil
+	c = DefaultServerConfig()
 	masterKey = nil
 	mu.Unlock()
 

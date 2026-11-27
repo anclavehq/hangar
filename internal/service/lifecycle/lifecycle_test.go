@@ -178,7 +178,7 @@ func TestExpireObjectsRevalidatesStaleCandidates(t *testing.T) {
 			}}
 			putOld(t, "lcb", "tmp/a", 10)
 
-			candidates, err := scanExpiryCandidates("lcb", cfg)
+			candidates, _, err := scanExpiryCandidates("lcb", cfg, nil, expiryPageSize)
 			if err != nil {
 				t.Fatalf("scanExpiryCandidates: %v", err)
 			}

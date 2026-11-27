@@ -22,6 +22,9 @@ func websiteKey(bucket string) []byte {
 }
 
 func PutWebsite(bucket string, cfg *WebsiteConfig) error {
+	unlock := lockBucket(bucket)
+	defer unlock()
+
 	if _, err := GetBucket(bucket); err != nil {
 		return err
 	}

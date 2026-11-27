@@ -22,6 +22,9 @@ func encryptionKey(bucket string) []byte {
 }
 
 func PutEncryption(bucket string, cfg *EncryptionConfig) error {
+	unlock := lockBucket(bucket)
+	defer unlock()
+
 	if _, err := GetBucket(bucket); err != nil {
 		return err
 	}

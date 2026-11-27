@@ -1,17 +1,14 @@
 package config
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 
 	"github.com/BurntSushi/toml"
-	"github.com/go-playground/validator/v10"
 
 	"github.com/sowahq/hangar/internal/database"
 )
@@ -33,7 +30,7 @@ type serverConfig struct {
 	} `toml:"tls"`
 
 	Storage struct {
-		ChunkSize         int  `toml:"chunk_size" validate:"min=1024"`
+		ChunkSize         int  `toml:"chunk_size" validate:"min=1024,max=67108864"`
 		EnableCompression bool `toml:"enable_compression"`
 
 		MinFreeBytes int64 `toml:"min_free_bytes" validate:"min=0"`
@@ -116,7 +113,7 @@ var clusterSharedSecret []byte
 var clusterPreviousSecret []byte
 
 var (
-	c  *serverConfig
+	c  = DefaultServerConfig()
 	mu sync.RWMutex
 )
 
@@ -164,12 +161,22 @@ func DefaultServerConfig() *serverConfig {
 	return config
 }
 
+func (cfg *serverConfig) clone() *serverConfig {
+	copied := *cfg
+
+	if cfg.Storage.SyncWrites != nil {
+		syncWrites := *cfg.Storage.SyncWrites
+		copied.Storage.SyncWrites = &syncWrites
+	}
+	copied.Cluster.Seeds = slices.Clone(cfg.Cluster.Seeds)
+	copied.Cluster.Tags = slices.Clone(cfg.Cluster.Tags)
+
+	return &copied
+}
+
 func SyncWrites() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	if c.Storage.SyncWrites == nil {
 		return true
 	}
@@ -179,18 +186,12 @@ func SyncWrites() bool {
 func LifecycleEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Lifecycle.Enabled
 }
 
 func LifecycleIntervalHours() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Lifecycle.IntervalHours
 }
 
@@ -198,20 +199,12 @@ func AuditEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Audit.Enabled
 }
 
 func AuditPath() string {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	if c.Audit.Path != "" {
 		return c.Audit.Path
@@ -224,20 +217,12 @@ func AuditMaxSizeBytes() int64 {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return int64(c.Audit.MaxSizeMB) * 1024 * 1024
 }
 
 func AuditMaxBackups() int {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	return c.Audit.MaxBackups
 }
@@ -246,20 +231,12 @@ func AuditRetentionDays() int {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Audit.RetentionDays
 }
 
 func SetAuditForTest(enabled bool, path string, maxSizeMB, maxBackups, retentionDays int) {
 	mu.Lock()
 	defer mu.Unlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	c.Audit.Enabled = enabled
 	c.Audit.Path = path
@@ -271,36 +248,24 @@ func SetAuditForTest(enabled bool, path string, maxSizeMB, maxBackups, retention
 func PprofEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Pprof
 }
 
 func MetricsEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Metrics.Enabled
 }
 
 func MetricsBindAddr() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Metrics.BindAddr
 }
 
 func SetMetricsForTest(enabled bool, addr string) {
 	mu.Lock()
 	defer mu.Unlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	c.Metrics.Enabled = enabled
 	c.Metrics.BindAddr = addr
 }
@@ -308,72 +273,48 @@ func SetMetricsForTest(enabled bool, addr string) {
 func S3Enabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.S3.Enabled
 }
 
 func S3BindAddr() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.S3.BindAddr
 }
 
 func S3Region() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.S3.Region
 }
 
 func S3VirtualHostBase() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.S3.VirtualHostBase
 }
 
 func RateLimitEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.RateLimit.Enabled
 }
 
 func RateLimitMax() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.RateLimit.Max
 }
 
 func RateLimitWindowSec() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.RateLimit.WindowSec
 }
 
 func SetRateLimitForTest(enabled bool, max, windowSec int) {
 	mu.Lock()
 	defer mu.Unlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	c.RateLimit.Enabled = enabled
 	c.RateLimit.Max = max
 	c.RateLimit.WindowSec = windowSec
@@ -383,11 +324,7 @@ func LoadServerConfig(path string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
-	loaded := DefaultServerConfig()
-	if c != nil {
-		current := *c
-		loaded = &current
-	}
+	loaded := c.clone()
 
 	if _, err := toml.DecodeFile(path, loaded); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -399,86 +336,27 @@ func LoadServerConfig(path string) error {
 		}
 	}
 
-	c = loaded
-
-	validate := validator.New()
-	if err := validate.Struct(c); err != nil {
-		return err
-	}
-
-	if c.Cluster.MetaShards == 0 {
-		c.Cluster.MetaShards = 256
-	}
-	if c.Cluster.HeartbeatMS == 0 {
-		c.Cluster.HeartbeatMS = 500
-	}
-
-	clusterSharedSecret = nil
-	clusterPreviousSecret = nil
-	if c.Cluster.Enabled {
-		if c.Cluster.NodeID == "" {
-			host, err := os.Hostname()
-			if err != nil || host == "" {
-				return fmt.Errorf("cluster: node_id required (could not derive from hostname: %v)", err)
-			}
-			c.Cluster.NodeID = host
-		}
-		if c.Cluster.Listen == "" {
-			return fmt.Errorf("cluster: listen required when cluster.enabled=true")
-		}
-		if c.Cluster.SharedSecretB64 == "" {
-			return fmt.Errorf("cluster: shared_secret_b64 required when cluster.enabled=true")
-		}
-		parts := strings.Split(c.Cluster.SharedSecretB64, ",")
-		for i, p := range parts {
-			s := strings.TrimSpace(p)
-			if s == "" {
-				return fmt.Errorf("cluster: shared_secret_b64 entry %d is empty", i)
-			}
-			decoded, err := base64.StdEncoding.DecodeString(s)
-			if err != nil {
-				return fmt.Errorf("cluster: shared_secret_b64 entry %d not valid base64: %w", i, err)
-			}
-			if len(decoded) != 32 {
-				return fmt.Errorf("cluster: shared_secret_b64 entry %d must decode to 32 bytes (got %d)", i, len(decoded))
-			}
-			if i == 0 {
-				clusterSharedSecret = decoded
-			} else if i == 1 {
-				clusterPreviousSecret = decoded
-			}
-		}
-		if len(parts) > 2 {
-			return fmt.Errorf("cluster: shared_secret_b64 supports at most 2 entries (current,previous), got %d", len(parts))
-		}
-	}
-
-	if c.TLS.CertFile != "" || c.TLS.KeyFile != "" {
-		if c.TLS.CertFile == "" || c.TLS.KeyFile == "" {
-			return fmt.Errorf("tls: both cert_file and key_file must be set")
-		}
-		if _, err := os.Stat(c.TLS.CertFile); err != nil {
-			return fmt.Errorf("tls: cert_file %q: %w", c.TLS.CertFile, err)
-		}
-		if _, err := os.Stat(c.TLS.KeyFile); err != nil {
-			return fmt.Errorf("tls: key_file %q: %w", c.TLS.KeyFile, err)
-		}
+	secrets, err := validateServerConfig(loaded)
+	if err != nil {
+		return fmt.Errorf("invalid config %q: %w", path, err)
 	}
 
 	syncWrites := true
-	if c.Storage.SyncWrites != nil {
-		syncWrites = *c.Storage.SyncWrites
+	if loaded.Storage.SyncWrites != nil {
+		syncWrites = *loaded.Storage.SyncWrites
 	}
 
-	if err := database.Init(c.DataDirectory, syncWrites); err != nil {
+	if err := database.Init(loaded.DataDirectory, syncWrites); err != nil {
 		return err
 	}
 
-	if err := loadMasterKey(); err != nil {
-		return err
-	}
+	c = loaded
+	masterKey = secrets.masterKey
+	adminToken = secrets.adminToken
+	clusterSharedSecret = secrets.clusterShared
+	clusterPreviousSecret = secrets.clusterPrevious
 
-	loadAdminToken()
+	logSecurityPosture(loaded, secrets)
 
 	return nil
 }
@@ -497,23 +375,6 @@ func writeDefaultConfig(path string, defaults *serverConfig) error {
 	return nil
 }
 
-func loadAdminToken() {
-	raw := c.API.AdminToken
-	if env := os.Getenv("HANGAR_ADMIN_TOKEN"); env != "" {
-		raw = env
-	}
-
-	adminToken = raw
-
-	if adminToken == "" {
-		if c.API.AllowUnauthenticatedAdmin {
-			log.Printf("admin API is UNAUTHENTICATED — allow_unauthenticated_admin is set; anyone reaching %s controls this node", c.API.BindAddr)
-		} else {
-			log.Printf("admin API is DISABLED — set [api] admin_token or HANGAR_ADMIN_TOKEN (or allow_unauthenticated_admin to opt in)")
-		}
-	}
-}
-
 func AdminToken() string {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -523,18 +384,12 @@ func AdminToken() string {
 func AllowUnauthenticatedAdmin() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		return false
-	}
 	return c.API.AllowUnauthenticatedAdmin
 }
 
 func SetAllowUnauthenticatedAdminForTest(allow bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	c.API.AllowUnauthenticatedAdmin = allow
 }
 
@@ -547,57 +402,19 @@ func SetAdminTokenForTest(tok string) {
 func TLSEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.TLS.CertFile != "" && c.TLS.KeyFile != ""
 }
 
 func TLSCertFile() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.TLS.CertFile
 }
 
 func TLSKeyFile() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.TLS.KeyFile
-}
-
-func loadMasterKey() error {
-	raw := c.Security.MasterKeyB64
-	if env := os.Getenv("HANGAR_MASTER_KEY"); env != "" {
-		raw = env
-	}
-
-	if raw == "" {
-		masterKey = nil
-		log.Printf("SSE-S3 disabled: no master key configured ([security] master_key_b64 or HANGAR_MASTER_KEY)")
-		return nil
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil {
-		masterKey = nil
-		return fmt.Errorf("security: master key is not valid base64: %w", err)
-	}
-
-	if len(decoded) != 32 {
-		masterKey = nil
-		return fmt.Errorf("security: master key must decode to 32 bytes (got %d)", len(decoded))
-	}
-
-	masterKey = decoded
-	log.Printf("SSE-S3 enabled: master key loaded")
-
-	return nil
 }
 
 func MasterKey() []byte {
@@ -616,20 +433,12 @@ func ChunksPath() string {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.DataDirectory + "/chunks"
 }
 
 func ChunkHashToPath(hash string) string {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	return c.DataDirectory + "/chunks/" + hash[:2] + "/" + hash[2:4] + "/" + hash
 }
@@ -638,20 +447,12 @@ func ServerConfig() *serverConfig {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c
 }
 
 func ChunkSize() int {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	return c.Storage.ChunkSize
 }
@@ -660,20 +461,12 @@ func MinFreeBytes() int64 {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Storage.MinFreeBytes
 }
 
 func MinFreePct() int {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	return c.Storage.MinFreePct
 }
@@ -682,20 +475,12 @@ func NodeMaxBytes() int64 {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Storage.NodeMaxBytes
 }
 
 func SetDiskSafeguardForTest(minFreeBytes int64, minFreePct int, nodeMaxBytes int64) {
 	mu.Lock()
 	defer mu.Unlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	c.Storage.MinFreeBytes = minFreeBytes
 	c.Storage.MinFreePct = minFreePct
@@ -706,20 +491,12 @@ func CompressionEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Storage.EnableCompression
 }
 
 func SetCompressionForTest(enabled bool) {
 	mu.Lock()
 	defer mu.Unlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	c.Storage.EnableCompression = enabled
 }
@@ -728,20 +505,12 @@ func GCInterval() int {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.GarbageCollection.Interval
 }
 
 func ScrubIntervalHours() int {
 	mu.RLock()
 	defer mu.RUnlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	return c.Scrub.IntervalHours
 }
@@ -750,20 +519,12 @@ func ScrubRateBytesPerSec() int64 {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.Scrub.RateBytesPerSec
 }
 
 func SetScrubForTest(intervalHours int, rateBytesPerSec int64) {
 	mu.Lock()
 	defer mu.Unlock()
-
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 
 	c.Scrub.IntervalHours = intervalHours
 	c.Scrub.RateBytesPerSec = rateBytesPerSec
@@ -773,73 +534,48 @@ func DataPath() string {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	if c == nil {
-		c = DefaultServerConfig()
-	}
-
 	return c.DataDirectory
 }
 
 func ClusterEnabled() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Enabled
 }
 
 func ClusterNodeID() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.NodeID
 }
 
 func ClusterListen() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Listen
 }
 
 func ClusterSeeds() []string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Seeds
 }
 
 func ClusterZone() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Zone
 }
 
 func ClusterCapacity() int64 {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Capacity
 }
 
 func ClusterTags() []string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.Tags
 }
 
@@ -858,80 +594,53 @@ func ClusterSharedSecret() []byte {
 func ECDataShards() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.ECDataShards
 }
 
 func ECParityShards() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.ECParityShards
 }
 
 func MetaShards() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.MetaShards
 }
 
 func HeartbeatMS() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.HeartbeatMS
 }
 
 func MetadataSyncQuorum() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.MetadataSyncQuorum
 }
 
 func ClusterTLSCert() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.TLSCert
 }
 
 func ClusterTLSKey() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.TLSKey
 }
 
 func ClusterTLSCA() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.TLSCA
 }
 
 func ClusterTLSServerName() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c == nil {
-		c = DefaultServerConfig()
-	}
 	return c.Cluster.TLSServerName
 }

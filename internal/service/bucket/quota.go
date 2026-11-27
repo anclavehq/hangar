@@ -2,10 +2,8 @@ package bucket
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
@@ -46,24 +44,9 @@ func UpdateQuota(name string, maxBytes, maxObjects int64) (*BucketInfo, error) {
 	if maxBytes < 0 || maxObjects < 0 {
 		return nil, fmt.Errorf("quota values must be >= 0")
 	}
-	info, err := GetBucket(name)
-	if err != nil {
-		return nil, err
-	}
-	info.MaxBytes = maxBytes
-	info.MaxObjects = maxObjects
-	info.UpdatedAt = time.Now().UnixMilli()
 
-	data, err := json.Marshal(info)
-	if err != nil {
-		return nil, err
-	}
-	db := database.LocalStore()
-	if db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
-	if err := db.Put([]byte(fmt.Sprintf("bucket:%s", name)), data); err != nil {
-		return nil, err
-	}
-	return info, nil
+	return updateBucketInfo(name, func(info *BucketInfo) {
+		info.MaxBytes = maxBytes
+		info.MaxObjects = maxObjects
+	})
 }

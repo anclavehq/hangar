@@ -31,6 +31,9 @@ func corsKey(bucket string) []byte {
 }
 
 func PutCORS(bucket string, cfg *CORSConfiguration) error {
+	unlock := lockBucket(bucket)
+	defer unlock()
+
 	if _, err := GetBucket(bucket); err != nil {
 		return err
 	}

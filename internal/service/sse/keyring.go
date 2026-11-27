@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
 
+	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 )
 
@@ -41,6 +43,29 @@ type KeyInfo struct {
 }
 
 var mu sync.RWMutex
+
+const activeKeyCacheTTL = 5 * time.Second
+
+type cachedActiveKey struct {
+	db        *database.PebbleDB
+	masterKey []byte
+	id        string
+	bytes     []byte
+	loadedAt  time.Time
+}
+
+var activeKeyCache atomic.Pointer[cachedActiveKey]
+
+func (k *cachedActiveKey) isValid(db *database.PebbleDB, masterKey []byte, now time.Time) bool {
+	return k != nil &&
+		k.db == db &&
+		bytes.Equal(k.masterKey, masterKey) &&
+		now.Sub(k.loadedAt) < activeKeyCacheTTL
+}
+
+func invalidateActiveKey() {
+	activeKeyCache.Store(nil)
+}
 
 func storeKey(k *Key) error {
 	db := database.LocalStore()
@@ -114,6 +139,7 @@ func activeID() (string, error) {
 func Bootstrap(configMaster []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
+	defer invalidateActiveKey()
 
 	if len(configMaster) == 0 {
 		return nil
@@ -146,11 +172,19 @@ func Bootstrap(configMaster []byte) error {
 	return nil
 }
 
-func ActiveKey() (id string, bytes []byte, err error) {
+func ActiveKey() (string, []byte, error) {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	id, err = activeID()
+	db := database.LocalStore()
+	masterKey := config.MasterKey()
+	now := time.Now()
+
+	if cached := activeKeyCache.Load(); cached.isValid(db, masterKey, now) {
+		return cached.id, append([]byte(nil), cached.bytes...), nil
+	}
+
+	id, err := activeID()
 	if err != nil {
 		return "", nil, err
 	}
@@ -158,6 +192,8 @@ func ActiveKey() (id string, bytes []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
+
+	activeKeyCache.Store(&cachedActiveKey{db: db, masterKey: masterKey, id: k.ID, bytes: k.Bytes, loadedAt: now})
 	return k.ID, append([]byte(nil), k.Bytes...), nil
 }
 
@@ -206,6 +242,7 @@ func List() ([]KeyInfo, error) {
 func Rotate() (string, error) {
 	mu.Lock()
 	defer mu.Unlock()
+	defer invalidateActiveKey()
 
 	id, err := newKeyID()
 	if err != nil {
@@ -228,6 +265,7 @@ func Rotate() (string, error) {
 func SetActive(id string) error {
 	mu.Lock()
 	defer mu.Unlock()
+	defer invalidateActiveKey()
 
 	if _, err := loadKey(id); err != nil {
 		return err

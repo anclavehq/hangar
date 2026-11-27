@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"sync"
 	"time"
 
 	"github.com/cockroachdb/pebble"
@@ -18,6 +20,22 @@ var (
 	ErrBucketNotEmpty          = errors.New("bucket not empty")
 	ErrBucketHasPendingUploads = errors.New("bucket has pending multipart uploads")
 )
+
+const bucketLockStripes = 64
+
+var bucketLocks [bucketLockStripes]sync.Mutex
+
+func lockBucket(name string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	mu := &bucketLocks[h.Sum32()%bucketLockStripes]
+	mu.Lock()
+	return mu.Unlock
+}
+
+func bucketKey(name string) []byte {
+	return []byte("bucket:" + name)
+}
 
 type BucketInfo struct {
 	Name                 string `json:"name"`
@@ -60,7 +78,10 @@ func CreateBucket(req *CreateBucketRequest) (*CreateBucketResponse, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	key := []byte(fmt.Sprintf("bucket:%s", req.Name))
+	unlock := lockBucket(req.Name)
+	defer unlock()
+
+	key := bucketKey(req.Name)
 
 	exists, err := db.Exist(key)
 	if err != nil {
@@ -126,16 +147,16 @@ func GetBucket(name string) (*BucketInfo, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	bucket, err := cachedBuckets.Get(db, []byte("bucket:"+name), decodeBucketInfo)
+	bucket, err := cachedBuckets.Get(db, bucketKey(name), decodeBucketInfo)
 	switch {
 	case err == nil:
 		return &bucket, nil
-	case err == pebble.ErrNotFound:
-		return nil, fmt.Errorf("bucket not found: %s", name)
+	case errors.Is(err, pebble.ErrNotFound):
+		return nil, fmt.Errorf("%w: %s", ErrBucketNotFound, name)
 	case errors.Is(err, errBucketRecordCorrupt):
 		return nil, err
 	default:
-		return nil, fmt.Errorf("bucket not found: %w", err)
+		return nil, fmt.Errorf("get bucket %s: %w", name, err)
 	}
 }
 
@@ -158,9 +179,10 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		return fmt.Errorf("database not initialized")
 	}
 
-	bucketKey := []byte(fmt.Sprintf("bucket:%s", req.Name))
+	unlock := lockBucket(req.Name)
+	defer unlock()
 
-	exists, err := db.Exist(bucketKey)
+	exists, err := db.Exist(bucketKey(req.Name))
 	if err != nil {
 		return fmt.Errorf("failed to check bucket existence: %w", err)
 	}
@@ -237,13 +259,64 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		}
 	}
 
-	_ = DeleteCORS(req.Name)
-	_ = DeleteLifecycle(req.Name)
-	_ = DeleteEncryption(req.Name)
-	_ = DeleteObjectLockConfig(req.Name)
-	_ = DeleteBucketTagging(req.Name)
-	_ = DeleteLogging(req.Name)
-	_ = DeleteWebsite(req.Name)
+	if err := db.ApplyBatch(bucketRecordDeletions(req.Name)); err != nil {
+		return fmt.Errorf("delete bucket %s and its configuration: %w", req.Name, err)
+	}
 
-	return db.Delete(bucketKey)
+	invalidateLoggingCache(req.Name)
+	return nil
+}
+
+func bucketRecordDeletions(name string) []database.BatchOp {
+	keys := [][]byte{
+		corsKey(name),
+		lifecycleKey(name),
+		encryptionKey(name),
+		objectLockKey(name),
+		taggingKey(name),
+		loggingKey(name),
+		websiteKey(name),
+		bucketKey(name),
+	}
+
+	ops := make([]database.BatchOp, len(keys))
+	for i, key := range keys {
+		ops[i] = database.BatchOp{Key: key, Delete: true}
+	}
+	return ops
+}
+
+func updateBucketInfo(name string, mutate func(*BucketInfo)) (*BucketInfo, error) {
+	unlock := lockBucket(name)
+	defer unlock()
+
+	info, err := GetBucket(name)
+	if err != nil {
+		return nil, err
+	}
+
+	mutate(info)
+	info.UpdatedAt = time.Now().UnixMilli()
+
+	if err := putBucketInfo(info); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+func putBucketInfo(info *BucketInfo) error {
+	db := database.LocalStore()
+	if db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+
+	data, err := json.Marshal(info)
+	if err != nil {
+		return fmt.Errorf("marshal bucket %s: %w", info.Name, err)
+	}
+
+	if err := db.Put(bucketKey(info.Name), data); err != nil {
+		return fmt.Errorf("store bucket %s: %w", info.Name, err)
+	}
+	return nil
 }

@@ -1,10 +1,10 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -71,12 +71,29 @@ func Run(ctx context.Context) (*Stats, error) {
 	return stats, nil
 }
 
-func expireObjects(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
-	candidates, err := scanExpiryCandidates(bucketName, cfg)
-	if err != nil {
-		return err
-	}
+const expiryPageSize = 1000
 
+func expireObjects(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
+	var cursor []byte
+
+	for {
+		candidates, next, err := scanExpiryCandidates(bucketName, cfg, cursor, expiryPageSize)
+		if err != nil {
+			return err
+		}
+
+		if err := expireCandidates(ctx, bucketName, cfg, candidates, stats); err != nil {
+			return err
+		}
+
+		if next == nil {
+			return nil
+		}
+		cursor = next
+	}
+}
+
+func expireCandidates(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, candidates []string, stats *Stats) error {
 	for _, key := range candidates {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
@@ -95,24 +112,33 @@ func expireObjects(ctx context.Context, bucketName string, cfg *bucket.Lifecycle
 	return nil
 }
 
-func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration) ([]string, error) {
+func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration, cursor []byte, limit int) ([]string, []byte, error) {
 	db := database.LocalStore()
 	if db == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	prefix := []byte("metadata:" + bucketName + "/")
 	iter, err := db.NewIteratorWithPrefix(prefix)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("scan expiry candidates in %s: %w", bucketName, err)
 	}
 	defer iter.Close()
 
+	start := prefix
+	if cursor != nil {
+		start = cursor
+	}
+
 	var keys []string
-	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
+	for iter.SeekGE(start); iter.Valid(); iter.Next() {
 		k := iter.Key()
-		if !strings.HasPrefix(string(k), string(prefix)) {
+		if !bytes.HasPrefix(k, prefix) {
 			break
+		}
+
+		if len(keys) == limit {
+			return keys, bytes.Clone(k), nil
 		}
 
 		m, err := storage.DecodeMetadata(iter.Value())
@@ -123,7 +149,7 @@ func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration)
 			keys = append(keys, m.Key)
 		}
 	}
-	return keys, nil
+	return keys, nil, nil
 }
 
 func expireIfStillDue(bucketName, key string, cfg *bucket.LifecycleConfiguration) (bool, error) {

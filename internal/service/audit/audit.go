@@ -60,11 +60,23 @@ var (
 
 	syncMu    sync.Mutex
 	syncedSeq uint64
+
+	removeBackup = os.Remove
 )
 
 var ErrDisabled = errors.New("audit log disabled")
 
 func Init(o Options) error {
+	retention, err := initLocked(o)
+	if err != nil || retention == nil {
+		return err
+	}
+
+	pruneBackups(*retention)
+	return nil
+}
+
+func initLocked(o Options) (*backupRetention, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -76,28 +88,26 @@ func Init(o Options) error {
 
 	opts = o
 	if !o.Enabled {
-		return nil
+		return nil, nil
 	}
 
 	if o.Path == "" {
-		return fmt.Errorf("audit: empty path")
+		return nil, fmt.Errorf("audit: empty path")
 	}
 	if o.MaxSizeBytes <= 0 {
 		opts.MaxSizeBytes = 100 * 1024 * 1024
 	}
 
 	if err := os.MkdirAll(filepath.Dir(o.Path), 0o755); err != nil {
-		return fmt.Errorf("audit mkdir: %w", err)
+		return nil, fmt.Errorf("audit mkdir: %w", err)
 	}
 
 	if err := openLocked(); err != nil {
-		return err
+		return nil, err
 	}
 
-	pruneBackups()
-	pruneRetention()
-
-	return nil
+	retention := currentRetentionLocked()
+	return &retention, nil
 }
 
 func Close() error {
@@ -123,26 +133,36 @@ func Enabled() bool {
 }
 
 func Record(ev Event) {
-	file, seq, err := appendEvent(ev)
+	written, err := appendEvent(ev)
 	if err != nil {
 		log.Error().Err(err).Str("action", ev.Action).Msg("audit: event not recorded")
 		return
 	}
-	if file == nil {
+	if written.file == nil {
 		return
 	}
 
-	if err := syncThrough(file, seq); err != nil {
+	if err := syncThrough(written.file, written.seq); err != nil {
 		log.Error().Err(err).Str("action", ev.Action).Msg("audit: event written but not synced")
+	}
+
+	if written.rotation != nil {
+		pruneBackups(*written.rotation)
 	}
 }
 
-func appendEvent(ev Event) (*os.File, uint64, error) {
+type appendedEvent struct {
+	file     *os.File
+	seq      uint64
+	rotation *backupRetention
+}
+
+func appendEvent(ev Event) (appendedEvent, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
 	if !opts.Enabled {
-		return nil, 0, nil
+		return appendedEvent{}, nil
 	}
 
 	if ev.TS == 0 {
@@ -154,19 +174,23 @@ func appendEvent(ev Event) (*os.File, uint64, error) {
 
 	line, err := json.Marshal(ev)
 	if err != nil {
-		return nil, 0, fmt.Errorf("audit encode event: %w", err)
+		return appendedEvent{}, fmt.Errorf("audit encode event: %w", err)
 	}
 	line = append(line, '\n')
 
+	var rotation *backupRetention
 	if f != nil && curSize+int64(len(line)) > opts.MaxSizeBytes {
 		if err := rotateLocked(); err != nil {
 			log.Error().Err(err).Str("path", opts.Path).Msg("audit: rotation failed")
+		} else {
+			retention := currentRetentionLocked()
+			rotation = &retention
 		}
 	}
 
 	if f == nil {
 		if err := openLocked(); err != nil {
-			return nil, 0, err
+			return appendedEvent{}, err
 		}
 	}
 
@@ -175,11 +199,11 @@ func appendEvent(ev Event) (*os.File, uint64, error) {
 	if err != nil {
 		_ = f.Close()
 		f = nil
-		return nil, 0, fmt.Errorf("audit write %s: %w", opts.Path, err)
+		return appendedEvent{rotation: rotation}, fmt.Errorf("audit write %s: %w", opts.Path, err)
 	}
 
 	writeSeq++
-	return f, writeSeq, nil
+	return appendedEvent{file: f, seq: writeSeq, rotation: rotation}, nil
 }
 
 func syncThrough(file *os.File, seq uint64) error {
@@ -240,43 +264,57 @@ func rotateLocked() error {
 		return fmt.Errorf("audit rotate %s: %w", opts.Path, err)
 	}
 
-	if err := openLocked(); err != nil {
-		return err
-	}
-
-	pruneBackups()
-	pruneRetention()
-
-	return nil
+	return openLocked()
 }
 
-func pruneBackups() {
-	if opts.MaxBackups <= 0 {
+type backupRetention struct {
+	path          string
+	maxBackups    int
+	retentionDays int
+	now           time.Time
+}
+
+func currentRetentionLocked() backupRetention {
+	return backupRetention{
+		path:          opts.Path,
+		maxBackups:    opts.MaxBackups,
+		retentionDays: opts.RetentionDays,
+		now:           nowFn(),
+	}
+}
+
+func pruneBackups(r backupRetention) {
+	pruneByCount(r)
+	pruneByAge(r)
+}
+
+func pruneByCount(r backupRetention) {
+	if r.maxBackups <= 0 {
 		return
 	}
 
-	backups, err := listBackups()
+	backups, err := listBackups(r.path)
 	if err != nil {
 		return
 	}
 
-	if len(backups) <= opts.MaxBackups {
+	if len(backups) <= r.maxBackups {
 		return
 	}
 
-	for _, b := range backups[opts.MaxBackups:] {
-		_ = os.Remove(b)
+	for _, b := range backups[r.maxBackups:] {
+		_ = removeBackup(b)
 	}
 }
 
-func pruneRetention() {
-	if opts.RetentionDays <= 0 {
+func pruneByAge(r backupRetention) {
+	if r.retentionDays <= 0 {
 		return
 	}
 
-	cutoff := nowFn().AddDate(0, 0, -opts.RetentionDays)
+	cutoff := r.now.AddDate(0, 0, -r.retentionDays)
 
-	backups, err := listBackups()
+	backups, err := listBackups(r.path)
 	if err != nil {
 		return
 	}
@@ -287,14 +325,14 @@ func pruneRetention() {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = os.Remove(b)
+			_ = removeBackup(b)
 		}
 	}
 }
 
-func listBackups() ([]string, error) {
-	dir := filepath.Dir(opts.Path)
-	base := filepath.Base(opts.Path) + "."
+func listBackups(path string) ([]string, error) {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path) + "."
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {

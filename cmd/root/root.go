@@ -41,7 +41,7 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-const shutdownTimeout = 30 * time.Second
+const shutdownTimeout = 25 * time.Second
 
 func applyMemoryLimit() {
 	memlimit.ApplyGCPercent()
@@ -125,17 +125,32 @@ func Execute() {
 
 					applyMemoryLimit()
 
+					var startup cleanupStack
+					startupComplete := false
+					defer func() {
+						if !startupComplete {
+							startup.run()
+						}
+					}()
+
 					if err := config.LoadServerConfig(configPath); err != nil {
 						log.Error().Err(err).Msg("Failed to load configuration.")
 						return err
 					}
+					startup.push(func() {
+						if err := database.Close(); err != nil {
+							log.Error().Err(err).Msg("Failed to close database")
+						}
+					})
 
 					if err := os.MkdirAll(config.ServerConfig().DataDirectory, 0755); err != nil {
 						log.Error().Err(err).Msg("Failed to create data directory.")
+						return fmt.Errorf("create data directory %s: %w", config.ServerConfig().DataDirectory, err)
 					}
 
 					if err := os.MkdirAll(config.ChunksPath(), 0755); err != nil {
 						log.Error().Err(err).Msg("Failed to create chunks directory.")
+						return fmt.Errorf("create chunks directory %s: %w", config.ChunksPath(), err)
 					}
 
 					log.Debug().Msgf("Created data directory: %s", config.ServerConfig().DataDirectory)
@@ -161,6 +176,11 @@ func Execute() {
 							log.Error().Err(err).Msg("Failed to init audit log.")
 							return err
 						}
+						startup.push(func() {
+							if err := audit.Close(); err != nil {
+								log.Error().Err(err).Msg("Failed to close audit log")
+							}
+						})
 
 						audit.Record(audit.Event{
 							ActorType: audit.ActorTypeSystem,
@@ -168,49 +188,14 @@ func Execute() {
 						})
 					}
 
-					httpRouter := http.Router()
-					httpErr := make(chan error, 1)
-					go func() {
-						addr := config.ServerConfig().API.BindAddr
-						if config.TLSEnabled() {
-							httpErr <- httpRouter.ListenTLS(addr, config.TLSCertFile(), config.TLSKeyFile())
-						} else {
-							httpErr <- httpRouter.Listen(addr)
-						}
-					}()
-
-					var s3Router *fiber.App
-					s3Err := make(chan error, 1)
-					if config.S3Enabled() {
-						s3Router = s3.Router()
-						go func() {
-							s3Err <- s3.Listen(s3Router, config.S3BindAddr())
-						}()
-					}
-
-					var metricsApp *fiber.App
-					metricsErr := make(chan error, 1)
 					if config.MetricsEnabled() {
 						metricsService.Init()
-						metricsApp = metricsRouter.Router()
-						go func() {
-							metricsErr <- metricsApp.Listen(config.MetricsBindAddr())
-						}()
-					}
-
-					var pprofSrv *nethttp.Server
-					pprofErr := make(chan error, 1)
-					if config.PprofEnabled() {
-						pprofSrv = pprofServer.NewServer()
-						go func() {
-							if err := pprofSrv.ListenAndServe(); !errors.Is(err, nethttp.ErrServerClosed) {
-								pprofErr <- fmt.Errorf("pprof listener %s: %w", pprofSrv.Addr, err)
-							}
-						}()
-						log.Warn().Str("addr", pprofSrv.Addr).Msg("pprof profiling endpoints enabled")
 					}
 
 					ctx, cancel := context.WithCancel(context.Background())
+					startup.push(cancel)
+
+					var jobs backgroundJobs
 
 					var clusterRuntime *cluster.Runtime
 					if config.ClusterEnabled() {
@@ -222,7 +207,6 @@ func Execute() {
 						})
 						if terr != nil {
 							log.Error().Err(terr).Msg("Failed to load cluster TLS configuration.")
-							cancel()
 							return terr
 						}
 
@@ -244,14 +228,12 @@ func Execute() {
 						})
 						if err != nil {
 							log.Error().Err(err).Msg("Failed to start cluster runtime.")
-							cancel()
 							return err
 						}
+						startup.push(clusterRuntime.Stop)
 
 						if err := clusterRuntime.Bootstrap(ctx, config.ClusterSeeds()); err != nil {
 							log.Error().Err(err).Msg("Failed to bootstrap cluster.")
-							clusterRuntime.Stop()
-							cancel()
 							return err
 						}
 
@@ -266,15 +248,17 @@ func Execute() {
 						if config.MetricsEnabled() {
 							ecData := config.ECDataShards()
 							ecParity := config.ECParityShards()
-							go cl.StartMetricsSampler(ctx, 5*time.Second, func(vv, lv uint64, alive, total int, leader bool) {
-								metricsService.ObserveCluster(vv, lv, alive, total, leader, ecData, ecParity)
+							jobs.Go(func() {
+								cl.StartMetricsSampler(ctx, 5*time.Second, func(vv, lv uint64, alive, total int, leader bool) {
+									metricsService.ObserveCluster(vv, lv, alive, total, leader, ecData, ecParity)
+								})
 							})
 						}
 
-						go clusterRuntime.StartAntiEntropy(ctx, time.Hour)
-						go clusterRuntime.StartCatchupLoop(ctx, 15*time.Second)
+						jobs.Go(func() { clusterRuntime.StartAntiEntropy(ctx, time.Hour) })
+						jobs.Go(func() { clusterRuntime.StartCatchupLoop(ctx, 15*time.Second) })
 
-						go func() {
+						jobs.Go(func() {
 							syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 							defer cancel()
 							count, err := clusterRuntime.BootstrapPeerSync(syncCtx, 30, time.Second)
@@ -285,7 +269,7 @@ func Execute() {
 							if count > 0 {
 								log.Info().Int("entries", count).Msg("Cluster bootstrap synced replicated KV from peer.")
 							}
-						}()
+						})
 
 						log.Info().
 							Str("node_id", config.ClusterNodeID()).
@@ -296,34 +280,59 @@ func Execute() {
 					}
 
 					accesslog.Start()
-					gcDone := make(chan struct{})
-					go gcService.StartScheduledGC(ctx, gcDone)
-
-					scrubDone := make(chan struct{})
-					go scrubService.StartScheduledScrub(ctx, scrubDone)
-
-					lifecycleDone := make(chan struct{})
-					go lifecycleService.StartScheduled(ctx, lifecycleDone)
-
-					objectHashDone := make(chan struct{})
-					go object.StartObjectHashBackfill(ctx, objectHashDone)
-
-					memoryReleaseDone := make(chan struct{})
-					go storage.StartIdleMemoryRelease(ctx, memoryReleaseDone)
-
-					diskDone := make(chan struct{})
+					jobs.Schedule(ctx, gcService.StartScheduledGC)
+					jobs.Schedule(ctx, scrubService.StartScheduledScrub)
+					jobs.Schedule(ctx, lifecycleService.StartScheduled)
+					jobs.Schedule(ctx, object.StartObjectHashBackfill)
+					jobs.Schedule(ctx, storage.StartIdleMemoryRelease)
 					if config.MetricsEnabled() {
-						go metricsService.StartDiskSampler(ctx, diskDone)
-					} else {
-						close(diskDone)
+						jobs.Schedule(ctx, metricsService.StartDiskSampler)
 					}
 
-					osSignal := make(chan os.Signal, 1)
-					signal.Notify(osSignal, os.Interrupt, syscall.SIGTERM)
+					signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+					defer stopSignals()
+
+					httpRouter := http.Router()
+					httpErr := make(chan error, 1)
+					go func() {
+						httpErr <- http.Listen(httpRouter, config.ServerConfig().API.BindAddr)
+					}()
+
+					var s3Router *fiber.App
+					s3Err := make(chan error, 1)
+					if config.S3Enabled() {
+						s3Router = s3.Router()
+						go func() {
+							s3Err <- s3.Listen(s3Router, config.S3BindAddr())
+						}()
+					}
+
+					var metricsApp *fiber.App
+					metricsErr := make(chan error, 1)
+					if config.MetricsEnabled() {
+						metricsApp = metricsRouter.Router()
+						go func() {
+							metricsErr <- metricsApp.Listen(config.MetricsBindAddr())
+						}()
+					}
+
+					var pprofSrv *nethttp.Server
+					pprofErr := make(chan error, 1)
+					if config.PprofEnabled() {
+						pprofSrv = pprofServer.NewServer()
+						go func() {
+							if err := pprofSrv.ListenAndServe(); !errors.Is(err, nethttp.ErrServerClosed) {
+								pprofErr <- fmt.Errorf("pprof listener %s: %w", pprofSrv.Addr, err)
+							}
+						}()
+						log.Warn().Str("addr", pprofSrv.Addr).Msg("pprof profiling endpoints enabled")
+					}
+
+					startupComplete = true
 
 					select {
-					case sig := <-osSignal:
-						log.Info().Str("signal", sig.String()).Msg("Shutdown signal received")
+					case <-signalCtx.Done():
+						log.Info().Msg("Shutdown signal received")
 					case err := <-httpErr:
 						log.Error().Err(err).Msg("HTTP server exited unexpectedly")
 					case err := <-s3Err:
@@ -334,64 +343,37 @@ func Execute() {
 						log.Error().Err(err).Msg("pprof server exited unexpectedly")
 					}
 
+					forceExit := make(chan os.Signal, 1)
+					signal.Notify(forceExit, os.Interrupt, syscall.SIGTERM)
+					defer signal.Stop(forceExit)
+					stopSignals()
+
+					shutdownFinished := make(chan struct{})
+					defer close(shutdownFinished)
+					go exitOnSecondSignal(forceExit, shutdownFinished, os.Exit)
+
 					log.Info().Dur("timeout", shutdownTimeout).Msg("Shutting down Hangar...")
 
-					if err := httpRouter.ShutdownWithTimeout(shutdownTimeout); err != nil {
-						log.Error().Err(err).Msg("HTTP server shutdown error")
-					}
+					shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
+					defer cancelShutdown()
+
+					listenersStopped := stopConcurrently(shutdownCtx, listenerStops(httpRouter, metricsApp, pprofSrv))
+
 					if s3Router != nil {
 						if err := s3Router.ShutdownWithTimeout(shutdownTimeout); err != nil {
 							log.Error().Err(err).Msg("S3 server shutdown error")
 						}
 					}
-					if metricsApp != nil {
-						if err := metricsApp.ShutdownWithTimeout(shutdownTimeout); err != nil {
-							log.Error().Err(err).Msg("Metrics server shutdown error")
-						}
-					}
-					if pprofSrv != nil {
-						if err := pprofSrv.Close(); err != nil {
-							log.Error().Err(err).Msg("pprof server shutdown error")
-						}
-					}
 
-					cancel()
-
-					if clusterRuntime != nil {
-						clusterRuntime.Stop()
-					}
-
-					accesslog.Stop()
-					select {
-					case <-gcDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("GC goroutine did not exit within timeout")
-					}
-					select {
-					case <-scrubDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("Scrub goroutine did not exit within timeout")
-					}
-					select {
-					case <-lifecycleDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("Lifecycle goroutine did not exit within timeout")
-					}
-					select {
-					case <-memoryReleaseDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("Idle memory release did not exit within timeout")
-					}
-					select {
-					case <-objectHashDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("Object hash backfill did not exit within timeout")
-					}
-					select {
-					case <-diskDone:
-					case <-time.After(shutdownTimeout):
-						log.Warn().Msg("Disk sampler did not exit within timeout")
-					}
+					shutdownErr := drainThenClose(shutdownCtx, []shutdownStep{
+						{name: "listeners", run: listenersStopped},
+						{name: "access log", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, accesslog.Stop) }},
+						{name: "background jobs", run: func(stepCtx context.Context) error {
+							cancel()
+							return jobs.Wait(stepCtx)
+						}},
+						{name: "cluster runtime", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, clusterRuntime.Stop) }},
+					}, database.Close)
 
 					if audit.Enabled() {
 						audit.Record(audit.Event{
@@ -404,8 +386,9 @@ func Execute() {
 						}
 					}
 
-					if err := database.Close(); err != nil {
-						log.Error().Err(err).Msg("Failed to close database")
+					if shutdownErr != nil {
+						log.Error().Err(shutdownErr).Msg("Hangar stopped without a clean shutdown")
+						return shutdownErr
 					}
 
 					log.Info().Msg("Hangar stopped")
@@ -419,6 +402,17 @@ func Execute() {
 		fmt.Fprintf(os.Stderr, "\nERROR: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func listenerStops(httpRouter, metricsApp *fiber.App, pprofSrv *nethttp.Server) []namedStop {
+	stops := []namedStop{{name: "HTTP server", stop: httpRouter.ShutdownWithContext}}
+	if metricsApp != nil {
+		stops = append(stops, namedStop{name: "metrics server", stop: metricsApp.ShutdownWithContext})
+	}
+	if pprofSrv != nil {
+		stops = append(stops, namedStop{name: "pprof server", stop: pprofSrv.Shutdown})
+	}
+	return stops
 }
 
 func migrateEscapedObjectKeys() error {

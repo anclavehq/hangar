@@ -69,7 +69,7 @@ interval_hours = 24
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			mu.Lock()
-			c = nil
+			c = DefaultServerConfig()
 			mu.Unlock()
 			t.Cleanup(func() { _ = database.Close() })
 
@@ -264,7 +264,7 @@ enabled = false
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			mu.Lock()
-			c = nil
+			c = DefaultServerConfig()
 			clusterSharedSecret = nil
 			mu.Unlock()
 			t.Cleanup(func() { _ = database.Close() })

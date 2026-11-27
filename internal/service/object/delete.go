@@ -27,7 +27,10 @@ type DeleteObjectResponse struct {
 var ErrObjectNotFound = errors.New("object not found")
 
 func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
-	info, _ := bucket.GetBucket(req.Bucket)
+	info, err := bucket.GetBucket(req.Bucket)
+	if err != nil && !errors.Is(err, bucket.ErrBucketNotFound) {
+		return nil, fmt.Errorf("load bucket %s before deleting %s: %w", req.Bucket, req.Key, err)
+	}
 
 	unlock := lockObjectKey(req.Bucket, req.Key)
 	defer unlock()

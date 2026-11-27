@@ -46,6 +46,9 @@ func ValidateTags(tags []Tag) error {
 }
 
 func PutBucketTagging(bucket string, tags []Tag) error {
+	unlock := lockBucket(bucket)
+	defer unlock()
+
 	if _, err := GetBucket(bucket); err != nil {
 		return err
 	}

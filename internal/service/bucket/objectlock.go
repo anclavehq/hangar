@@ -48,6 +48,9 @@ func ValidateLockMode(mode string) error {
 }
 
 func PutObjectLockConfig(bucketName string, cfg *ObjectLockConfig) error {
+	unlock := lockBucket(bucketName)
+	defer unlock()
+
 	info, err := GetBucket(bucketName)
 	if err != nil {
 		return err
@@ -82,11 +85,7 @@ func PutObjectLockConfig(bucketName string, cfg *ObjectLockConfig) error {
 		info.ObjectLockEnabled = true
 		info.UpdatedAt = time.Now().UnixMilli()
 
-		biData, err := json.Marshal(info)
-		if err != nil {
-			return fmt.Errorf("marshal bucket: %w", err)
-		}
-		if err := db.Put([]byte(fmt.Sprintf("bucket:%s", bucketName)), biData); err != nil {
+		if err := putBucketInfo(info); err != nil {
 			return fmt.Errorf("persist bucket flag: %w", err)
 		}
 	}

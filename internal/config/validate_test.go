@@ -1,0 +1,157 @@
+package config
+
+import (
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/sowahq/hangar/internal/database"
+)
+
+func writeConfigFile(t *testing.T, dir, extra string) string {
+	t.Helper()
+
+	path := filepath.Join(dir, "config.toml")
+	body := fmt.Sprintf("data_directory = %q\n\n[api]\nbind_addr = \":0\"\n%s", dir, extra)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
+	secret := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	cluster := fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"127.0.0.1:7946\"\nshared_secret_b64 = %q\n", secret)
+
+	tests := []struct {
+		name    string
+		extra   string
+		wantErr string
+	}{
+		{name: "gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "Interval"},
+		{name: "chunk size above 64 MiB", extra: "\n[storage]\nchunk_size = 67108865\n", wantErr: "ChunkSize"},
+		{name: "rate limit max zero", extra: "\n[rate_limit]\nenabled = true\nmax = 0\nwindow_sec = 60\n", wantErr: "rate_limit: max"},
+		{name: "rate limit window zero", extra: "\n[rate_limit]\nenabled = true\nmax = 10\nwindow_sec = 0\n", wantErr: "rate_limit: window_sec"},
+		{name: "s3 bind without port", extra: "\n[s3]\nenabled = true\nbind_addr = \"localhost\"\n", wantErr: "s3.bind_addr"},
+		{name: "metrics bind bad port", extra: "\n[metrics]\nenabled = true\nbind_addr = \"127.0.0.1:99999\"\n", wantErr: "metrics.bind_addr"},
+		{name: "ec data without parity", extra: cluster + "ec_data_shards = 4\n", wantErr: "must both be 0 or both be positive"},
+		{name: "ec too many shards", extra: cluster + "ec_data_shards = 200\nec_parity_shards = 100\n", wantErr: "must be <= 256"},
+		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.listen"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			err := LoadServerConfig(writeConfigFile(t, t.TempDir(), tt.extra))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadServerConfig: err=%v want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigAcceptsBoundaryValues(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra string
+	}{
+		{name: "chunk size at 64 MiB", extra: "\n[storage]\nchunk_size = 67108864\n"},
+		{name: "rate limit disabled with zeros", extra: "\n[rate_limit]\nenabled = false\nmax = 0\nwindow_sec = 0\n"},
+		{name: "s3 bind any host", extra: "\n[s3]\nenabled = true\nbind_addr = \":9000\"\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			if err := LoadServerConfig(writeConfigFile(t, t.TempDir(), tt.extra)); err != nil {
+				t.Fatalf("LoadServerConfig: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigInvalidKeepsPreviousConfig(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra string
+	}{
+		{name: "validator failure", extra: "\n[storage]\nchunk_size = 10\n"},
+		{name: "bad master key", extra: "\n[security]\nmaster_key_b64 = \"!!!\"\n"},
+		{name: "tls half configured", extra: "\n[tls]\ncert_file = \"/nonexistent\"\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			goodDir := t.TempDir()
+			if err := LoadServerConfig(writeConfigFile(t, goodDir, "\n[storage]\nchunk_size = 2048\n")); err != nil {
+				t.Fatalf("LoadServerConfig good: %v", err)
+			}
+			if err := database.Close(); err != nil {
+				t.Fatalf("database.Close: %v", err)
+			}
+
+			badDir := t.TempDir()
+			if err := LoadServerConfig(writeConfigFile(t, badDir, tt.extra)); err == nil {
+				t.Fatalf("LoadServerConfig bad: want error")
+			}
+
+			if got := ChunkSize(); got != 2048 {
+				t.Errorf("ChunkSize after rejected load = %d, want 2048", got)
+			}
+			if got := DataPath(); got != goodDir {
+				t.Errorf("DataPath after rejected load = %q, want %q", got, goodDir)
+			}
+			if db := database.LocalStore(); db != nil {
+				t.Errorf("rejected config opened the database")
+			}
+			if _, err := os.Stat(filepath.Join(badDir, "store")); !os.IsNotExist(err) {
+				t.Errorf("rejected config created %s/store (stat err=%v)", badDir, err)
+			}
+		})
+	}
+}
+
+func TestGettersConcurrentWithFreshConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		readers int
+	}{
+		{name: "two readers", readers: 2},
+		{name: "many readers", readers: 16},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for range tt.readers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_ = ChunkSize()
+					_ = S3Enabled()
+					_ = GCInterval()
+					_ = ServerConfig()
+				}()
+			}
+
+			close(start)
+			wg.Wait()
+
+			if got := ChunkSize(); got != DefaultServerConfig().Storage.ChunkSize {
+				t.Fatalf("ChunkSize = %d, want default", got)
+			}
+		})
+	}
+}
