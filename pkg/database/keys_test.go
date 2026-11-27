@@ -46,6 +46,30 @@ func TestGetChunkHashFromPath(t *testing.T) {
 			fullPath:   filepath.Join("/var/lib/hangar/chunks", hash[:2], hash[2:4], hash),
 			want:       hash,
 		},
+		{
+			name:       "v3 chunk",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400.v3"),
+			want:       "3da6487ccbccb8360000000000000400.v3",
+		},
+		{
+			name:       "v3 collision probe",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400-2.v3"),
+			want:       "3da6487ccbccb8360000000000000400-2.v3",
+		},
+		{
+			name:       "v3 ec shard",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400.v3_s4"),
+			want:       "3da6487ccbccb8360000000000000400.v3",
+		},
+		{
+			name:       "v3 collision probe ec shard",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400-2.v3_s11"),
+			want:       "3da6487ccbccb8360000000000000400-2.v3",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

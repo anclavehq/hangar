@@ -2,6 +2,7 @@ package database
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"github.com/cockroachdb/pebble"
@@ -134,6 +135,28 @@ func TestNewIteratorWithPrefixBounded(t *testing.T) {
 				if got[i] != k {
 					t.Errorf("[%d] got=%s want=%s", i, got[i], k)
 				}
+			}
+		})
+	}
+}
+
+func TestBlockCacheSize(t *testing.T) {
+	tests := []struct {
+		name        string
+		memoryLimit int64
+		want        int64
+	}{
+		{name: "unlimited", memoryLimit: math.MaxInt64, want: maxBlockCacheBytes},
+		{name: "unset", memoryLimit: 0, want: maxBlockCacheBytes},
+		{name: "2 GiB container soft limit", memoryLimit: 1536 << 20, want: (1536 << 20) / 100},
+		{name: "tiny limit floors", memoryLimit: 128 << 20, want: minBlockCacheBytes},
+		{name: "large limit caps", memoryLimit: 64 << 30, want: maxBlockCacheBytes},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := blockCacheSize(tc.memoryLimit); got != tc.want {
+				t.Fatalf("blockCacheSize(%d) = %d, want %d", tc.memoryLimit, got, tc.want)
 			}
 		})
 	}

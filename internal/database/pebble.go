@@ -2,8 +2,12 @@ package database
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/bloom"
+
+	"github.com/sowahq/hangar/internal/memlimit"
 )
 
 type nopLogger struct{}
@@ -20,24 +24,60 @@ type PebbleDB struct {
 	db        *pebble.DB
 	writeOpts *pebble.WriteOptions
 
-	hook WriteHook
+	hook atomic.Pointer[WriteHook]
 }
 
 func (p *PebbleDB) SetHook(h WriteHook) {
-	p.hook = h
+	p.hook.Store(&h)
 }
 
 func (p *PebbleDB) ClearHook() {
-	p.hook = nil
+	p.hook.Store(nil)
+}
+
+func (p *PebbleDB) currentHook() WriteHook {
+	h := p.hook.Load()
+	if h == nil {
+		return nil
+	}
+	return *h
 }
 
 func NewPebbleDB(path string) (*PebbleDB, error) {
 	return NewPebbleDBWithSync(path, true)
 }
 
+const (
+	maxBlockCacheBytes = 64 << 20
+	minBlockCacheBytes = 8 << 20
+	blockCachePct      = 1
+	bloomBitsPerKey    = 10
+	pebbleLevelCount   = 7
+)
+
+func blockCacheSize(memoryLimit int64) int64 {
+	if !memlimit.IsLimited(memoryLimit) {
+		return maxBlockCacheBytes
+	}
+	return min(max(memoryLimit/100*blockCachePct, minBlockCacheBytes), maxBlockCacheBytes)
+}
+
+func pebbleLevelOptions() []pebble.LevelOptions {
+	levels := make([]pebble.LevelOptions, pebbleLevelCount)
+	for i := range levels {
+		levels[i].FilterPolicy = bloom.FilterPolicy(bloomBitsPerKey)
+	}
+	return levels
+}
+
 func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
+	cache := pebble.NewCache(blockCacheSize(memlimit.Effective()))
+	defer cache.Unref()
+
 	db, err := pebble.Open(path, &pebble.Options{
 		Logger: nopLogger{},
+		Cache:  cache,
+		Levels: pebbleLevelOptions(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)
@@ -65,8 +105,8 @@ func (p *PebbleDB) Put(key, value []byte) error {
 	if err := p.db.Set(key, value, p.writeOpts); err != nil {
 		return err
 	}
-	if p.hook != nil {
-		p.hook.OnPut(key, value)
+	if hook := p.currentHook(); hook != nil {
+		hook.OnPut(key, value)
 	}
 	return nil
 }
@@ -79,8 +119,8 @@ func (p *PebbleDB) Delete(key []byte) error {
 	if err := p.db.Delete(key, p.writeOpts); err != nil {
 		return err
 	}
-	if p.hook != nil {
-		p.hook.OnDelete(key)
+	if hook := p.currentHook(); hook != nil {
+		hook.OnDelete(key)
 	}
 	return nil
 }
@@ -116,6 +156,70 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 		}
 	}
 	return batch.Commit(p.writeOpts)
+}
+
+type BatchOp struct {
+	Key    []byte
+	Value  []byte
+	Delete bool
+}
+
+func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
+
+	batch := p.db.NewBatch()
+	defer batch.Close()
+
+	for _, op := range ops {
+		var err error
+		if op.Delete {
+			err = batch.Delete(op.Key, nil)
+		} else {
+			err = batch.Set(op.Key, op.Value, nil)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := batch.Commit(p.writeOpts); err != nil {
+		return err
+	}
+
+	hook := p.currentHook()
+	if hook == nil {
+		return nil
+	}
+
+	for _, op := range ops {
+		if op.Delete {
+			hook.OnDelete(op.Key)
+			continue
+		}
+		hook.OnPut(op.Key, op.Value)
+	}
+	return nil
+}
+
+type Snapshot struct {
+	snap *pebble.Snapshot
+}
+
+func (p *PebbleDB) NewSnapshot() *Snapshot {
+	return &Snapshot{snap: p.db.NewSnapshot()}
+}
+
+func (s *Snapshot) NewIteratorWithPrefix(prefix []byte) (*pebble.Iterator, error) {
+	return s.snap.NewIter(&pebble.IterOptions{
+		LowerBound: prefix,
+		UpperBound: keyUpperBound(prefix),
+	})
+}
+
+func (s *Snapshot) Close() error {
+	return s.snap.Close()
 }
 
 func (p *PebbleDB) Close() error {
