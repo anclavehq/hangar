@@ -72,6 +72,9 @@ func ListObjectsInBucket(bucket, prefix string) (*ListObjectsResponse, error) {
 		if err != nil {
 			continue // Skip corrupted metadata
 		}
+		if metadata.IsDeleteMarker {
+			continue
+		}
 
 		if _, err := ResolveObjectHash(context.Background(), bucket, metadata); err != nil {
 			log.Warn().Err(err).Str("bucket", bucket).Str("key", objectKey).Msg("Skipping object whose hash could not be computed")
@@ -184,6 +187,9 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 					continue
 				}
 				if skipStartKey && cp <= startKey {
+					continue
+				}
+				if meta, err := listedEntry(req.Bucket, objectKey, iter.Value(), localMetadata); err != nil || meta.IsDeleteMarker {
 					continue
 				}
 				if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {

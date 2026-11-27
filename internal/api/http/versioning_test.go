@@ -92,3 +92,58 @@ func TestVersioningHTTPRoundtrip(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+func TestListObjectsHidesKeysWhoseLatestIsDeleteMarker(t *testing.T) {
+	tests := []struct {
+		name     string
+		versions bool
+		deleted  string
+		want     []string
+	}{
+		{name: "versioned bucket", versions: true, deleted: "gone", want: []string{"kept"}},
+		{name: "unversioned bucket", versions: false, deleted: "gone", want: []string{"kept"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t)
+			s.createBucket(t, "lbucket")
+			if tc.versions {
+				enableVersioningHTTP(t, s, "lbucket")
+			}
+			tok := s.createToken(t, "lbucket", []string{"read", "write", "delete"})
+
+			for _, key := range []string{"kept", tc.deleted} {
+				resp := s.doAuth(t, http.MethodPut, "/lbucket/"+key, tok, bytes.NewReader([]byte(key)), "application/octet-stream")
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("PUT %s status=%d", key, resp.StatusCode)
+				}
+			}
+
+			resp := s.doAuth(t, http.MethodDelete, "/lbucket/"+tc.deleted, tok, nil, "")
+			resp.Body.Close()
+			if resp.StatusCode >= 300 {
+				t.Fatalf("DELETE status=%d", resp.StatusCode)
+			}
+
+			resp = s.doAuth(t, http.MethodGet, "/lbucket", tok, nil, "")
+			var listed struct {
+				Objects []struct {
+					Key string `json:"key"`
+				} `json:"objects"`
+			}
+			if err := json.Unmarshal(readBody(t, resp), &listed); err != nil {
+				t.Fatalf("unmarshal list: %v", err)
+			}
+
+			var got []string
+			for _, o := range listed.Objects {
+				got = append(got, o.Key)
+			}
+			if len(got) != len(tc.want) || got[0] != tc.want[0] {
+				t.Fatalf("listed %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

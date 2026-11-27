@@ -2,6 +2,8 @@ package object
 
 import (
 	"bytes"
+	"sort"
+	"strings"
 	"testing"
 
 	bucketSvc "github.com/sowahq/hangar/internal/service/bucket"
@@ -178,4 +180,59 @@ func TestVersioningDeleteCurrentVersionDropsPointer(t *testing.T) {
 	if _, err := storage.GetMetadataFromBucket("vbucket", "k"); err == nil {
 		t.Error("current pointer should be gone")
 	}
+}
+
+func TestListObjectsV2SkipsPrefixesHoldingOnlyDeleteMarkers(t *testing.T) {
+	tests := []struct {
+		name    string
+		deleted []string
+		req     ListObjectsV2Request
+		want    []string
+	}{
+		{
+			name:    "prefix with only delete markers is hidden",
+			deleted: []string{"gone/a", "gone/b"},
+			req:     ListObjectsV2Request{Delimiter: "/"},
+			want:    []string{"top.txt", "live/"},
+		},
+		{
+			name:    "prefix with one live key is listed",
+			deleted: []string{"gone/a"},
+			req:     ListObjectsV2Request{Delimiter: "/"},
+			want:    []string{"top.txt", "gone/", "live/"},
+		},
+		{
+			name:    "paginated listing hides marker-only prefix",
+			deleted: []string{"gone/a", "gone/b"},
+			req:     ListObjectsV2Request{Delimiter: "/", MaxKeys: 1},
+			want:    []string{"live/", "top.txt"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupServer(t)
+			enableVersioning(t, "vlist")
+			seedObjects(t, "vlist", []string{"gone/a", "gone/b", "live/x", "top.txt"})
+
+			for _, key := range tc.deleted {
+				if _, err := DeleteObject(&DeleteObjectRequest{Bucket: "vlist", Key: key}); err != nil {
+					t.Fatalf("DeleteObject(%s): %v", key, err)
+				}
+			}
+
+			req := tc.req
+			req.Bucket = "vlist"
+			got := listAllPages(t, req)
+			if strings.Join(sortedStrings(got), ",") != strings.Join(sortedStrings(tc.want), ",") {
+				t.Fatalf("listed %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func sortedStrings(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
 }
