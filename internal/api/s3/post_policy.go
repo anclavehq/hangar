@@ -11,14 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/gofiber/fiber/v2"
 )
 
+const filenamePlaceholder = "${filename}"
+
 type postPolicyDoc struct {
-	Expiration string          `json:"expiration"`
+	Expiration string            `json:"expiration"`
 	Conditions []json.RawMessage `json:"conditions"`
 }
 
@@ -102,7 +104,7 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "MalformedPOSTRequest", fileErr.Error(), "/"+bucketName)
 	}
 
-	objectKey := strings.ReplaceAll(keyTpl, "${filename}", fileHdr.Filename)
+	objectKey := strings.ReplaceAll(keyTpl, filenamePlaceholder, fileHdr.Filename)
 
 	if err := validatePolicyConditions(doc.Conditions, bucketName, objectKey, fileHdr.Size, formLower); err != nil {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+objectKey)
@@ -133,14 +135,24 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		contentType = "application/octet-stream"
 	}
 
+	headers, headersErr := objectHeadersFromForm(form.Value)
+	if headersErr != nil {
+		return metadataTooLargeResponse(c, headersErr, "/"+bucketName+"/"+objectKey)
+	}
+
 	res, putErr := object.PutObject(&object.PutObjectRequest{
-		Bucket:        bucketName,
-		Key:           objectKey,
-		Body:          src,
-		ContentLength: fileHdr.Size,
-		ContentType:   contentType,
+		Bucket:          bucketName,
+		Key:             objectKey,
+		Body:            src,
+		ContentLength:   fileHdr.Size,
+		ContentType:     contentType,
+		Headers:         headers,
+		DeferObjectHash: true,
 	})
 	if putErr != nil {
+		if errors.Is(putErr, object.ErrObjectLockHeld) {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", putErr.Error(), "/"+bucketName+"/"+objectKey)
+		}
 		if errors.Is(putErr, object.ErrQuotaExceeded) {
 			return writeError(c, fiber.StatusRequestEntityTooLarge, "EntityTooLarge", "Quota exceeded", "/"+bucketName+"/"+objectKey)
 		}
@@ -197,16 +209,21 @@ func validatePolicyConditions(conditions []json.RawMessage, bucketName, objectKe
 					return fmt.Errorf("content-length out of range")
 				}
 			case "eq", "starts-with":
+				if len(arr) != 3 {
+					return fmt.Errorf("malformed %s condition", op)
+				}
 				field, _ := arr[1].(string)
 				val, _ := arr[2].(string)
 				field = strings.TrimPrefix(strings.ToLower(field), "$")
 				actual := lookupFormValue(formValues, field, bucketName, objectKey)
-				if op == "eq" && actual != val {
+				if op == "eq" && !policyValueEquals(formValues, field, actual, val) {
 					return fmt.Errorf("condition %s mismatch on %s", op, field)
 				}
 				if op == "starts-with" && !strings.HasPrefix(actual, val) {
 					return fmt.Errorf("condition starts-with mismatch on %s", field)
 				}
+			default:
+				return fmt.Errorf("unsupported condition operator %q", op)
 			}
 		} else if raw[0] == '{' {
 			var obj map[string]string
@@ -216,24 +233,43 @@ func validatePolicyConditions(conditions []json.RawMessage, bucketName, objectKe
 			for field, val := range obj {
 				field = strings.ToLower(field)
 				actual := lookupFormValue(formValues, field, bucketName, objectKey)
-				if actual != val {
+				if !policyValueEquals(formValues, field, actual, val) {
 					return fmt.Errorf("condition mismatch on %s", field)
 				}
 			}
+		} else {
+			return fmt.Errorf("malformed condition")
 		}
 	}
 	return nil
 }
 
+func policyValueEquals(form map[string][]string, field, actual, want string) bool {
+	if actual == want {
+		return true
+	}
+
+	if field != "key" {
+		return false
+	}
+
+	templates := form["key"]
+	if len(templates) == 0 {
+		return false
+	}
+
+	return strings.Contains(templates[0], filenamePlaceholder) && templates[0] == want
+}
+
 func lookupFormValue(form map[string][]string, field, bucketName, objectKey string) string {
-	if field == "bucket" {
+	switch field {
+	case "bucket":
 		return bucketName
+	case "key":
+		return objectKey
 	}
 	if v, ok := form[field]; ok && len(v) > 0 {
 		return v[0]
-	}
-	if field == "key" {
-		return objectKey
 	}
 	return ""
 }
@@ -249,4 +285,3 @@ func toInt64(v interface{}) (int64, bool) {
 	}
 	return 0, false
 }
-

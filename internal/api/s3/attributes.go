@@ -14,7 +14,7 @@ import (
 
 func handleGetObjectAttributes(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
@@ -56,8 +56,8 @@ func handleGetObjectAttributes(c *fiber.Ctx) error {
 		size := m.Size
 		out.ObjectSize = &size
 	}
-	if wanted["Checksum"] && m.ChecksumAlgorithm != "" {
-		ck := &ChecksumXML{ChecksumType: "FULL_OBJECT"}
+	if wanted["Checksum"] && m.ChecksumAlgorithm != "" && m.ChecksumValue != "" {
+		ck := &ChecksumXML{ChecksumType: checksumType(m.ChecksumValue)}
 		switch strings.ToUpper(m.ChecksumAlgorithm) {
 		case "CRC32":
 			ck.ChecksumCRC32 = m.ChecksumValue

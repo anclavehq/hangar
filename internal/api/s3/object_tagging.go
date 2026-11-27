@@ -29,7 +29,7 @@ func storageTagsFromXML(in *TaggingXML) []storage.Tag {
 
 func handleGetObjectTagging(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
@@ -55,7 +55,7 @@ func handleGetObjectTagging(c *fiber.Ctx) error {
 
 func handlePutObjectTagging(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
@@ -91,7 +91,7 @@ func handlePutObjectTagging(c *fiber.Ctx) error {
 
 func handleDeleteObjectTagging(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)

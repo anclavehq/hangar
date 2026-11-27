@@ -2,15 +2,31 @@ package validation
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/sowahq/hangar/internal/api/http/response"
+	"github.com/sowahq/hangar/internal/api/objectkey"
 	"github.com/gofiber/fiber/v2"
 )
 
-func ValidateKey(c *fiber.Ctx, paramName string) (string, error) {
-	key := c.Params(paramName)
+const MaxKeyBytes = 1024
+
+func ValidateKey(c *fiber.Ctx) (string, error) {
+	key, err := objectkey.FromPath(c.Path())
+	if err != nil {
+		return "", response.Error(c, fiber.StatusBadRequest, "Invalid key format")
+	}
+
 	if key == "" {
 		return "", response.Error(c, fiber.StatusBadRequest, "Missing object key")
+	}
+
+	if len(key) > MaxKeyBytes {
+		return "", response.Error(c, fiber.StatusBadRequest, "Key too long")
+	}
+
+	if strings.IndexFunc(key, unicode.IsControl) >= 0 {
+		return "", response.Error(c, fiber.StatusBadRequest, "Invalid key format")
 	}
 
 	if strings.Contains(key, "..") {

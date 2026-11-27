@@ -14,7 +14,7 @@ import (
 
 func Delete(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
-	key, err := validation.ValidateKey(c, "*")
+	key, err := validation.ValidateKey(c)
 	if err != nil {
 		return err
 	}

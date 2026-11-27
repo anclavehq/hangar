@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"strings"
 
@@ -28,10 +29,17 @@ func RequireAdminToken() fiber.Handler {
 		}
 
 		raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		if subtle.ConstantTimeCompare([]byte(raw), []byte(token)) != 1 {
+		if !tokensEqual(raw, token) {
 			return response.Error(c, fiber.StatusUnauthorized, "Unauthorized")
 		}
 
 		return c.Next()
 	}
+}
+
+func tokensEqual(got, want string) bool {
+	gotDigest := sha256.Sum256([]byte(got))
+	wantDigest := sha256.Sum256([]byte(want))
+
+	return subtle.ConstantTimeCompare(gotDigest[:], wantDigest[:]) == 1
 }

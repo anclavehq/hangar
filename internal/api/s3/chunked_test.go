@@ -8,7 +8,7 @@ import (
 
 func TestChunkedRejectsOversizeChunk(t *testing.T) {
 	ah := &AuthHeader{UnsignedChunks: true}
-	cr := newChunkedReader(strings.NewReader("7fffffffffffffff\r\n"), ah)
+	cr := newChunkedReader(strings.NewReader("7fffffffffffffff\r\n"), ah, 1<<62)
 
 	_, err := cr.Read(make([]byte, 16))
 	if !errors.Is(err, ErrChunkedMalformed) {
@@ -20,7 +20,7 @@ func TestChunkedReadsUnsignedChunk(t *testing.T) {
 	ah := &AuthHeader{UnsignedChunks: true}
 	payload := "hello"
 	frame := "5\r\n" + payload + "\r\n0\r\n\r\n"
-	cr := newChunkedReader(strings.NewReader(frame), ah)
+	cr := newChunkedReader(strings.NewReader(frame), ah, int64(len(payload)))
 
 	buf := make([]byte, len(payload))
 	n, err := cr.Read(buf)

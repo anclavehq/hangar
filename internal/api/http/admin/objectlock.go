@@ -52,7 +52,7 @@ func GetBucketObjectLock(c *fiber.Ctx) error {
 		if errors.Is(err, bucketService.ErrObjectLockNotConfigured) {
 			return response.Error(c, fiber.StatusNotFound, err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, cfg)
 }

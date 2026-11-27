@@ -9,7 +9,7 @@ import (
 func ListSSEKeys(c *fiber.Ctx) error {
 	keys, err := sse.List()
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"keys": keys})
 }
@@ -20,7 +20,7 @@ func RotateSSEKey(c *fiber.Ctx) error {
 	recordAdmin(c, "sse.rotate", "sse_key", id, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"active_key_id": id})
 }

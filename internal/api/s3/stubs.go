@@ -1,11 +1,13 @@
 package s3
 
 import (
+	"bytes"
 	"encoding/xml"
+	"strings"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type GranteeXML struct {
@@ -101,12 +103,15 @@ func handlePutBucketACL(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
+	if !isPrivateACLRequest(c) {
+		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name)
+	}
 	return c.SendStatus(fiber.StatusOK)
 }
 
 func handleGetObjectACL(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
@@ -118,12 +123,15 @@ func handleGetObjectACL(c *fiber.Ctx) error {
 
 func handlePutObjectACL(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
+	}
+	if !isPrivateACLRequest(c) {
+		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name+"/"+key)
 	}
 	return c.SendStatus(fiber.StatusOK)
 }
@@ -149,11 +157,14 @@ func handlePutBucketPolicy(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusNoContent)
+	return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "bucket policies are not supported", "/"+name)
 }
 
 func handleDeleteBucketPolicy(c *fiber.Ctx) error {
 	name := c.Params("bucket")
+	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
@@ -300,6 +311,9 @@ func handleGetBucketNotification(c *fiber.Ctx) error {
 
 func handlePutBucketNotification(c *fiber.Ctx) error {
 	name := c.Params("bucket")
+	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
@@ -321,8 +335,61 @@ func handleGetBucketRequestPayment(c *fiber.Ctx) error {
 
 func handlePutBucketRequestPayment(c *fiber.Ctx) error {
 	name := c.Params("bucket")
+	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 	return c.SendStatus(fiber.StatusOK)
+}
+
+func isPrivateACLRequest(c *fiber.Ctx) bool {
+	for k := range c.Request().Header.All() {
+		if strings.HasPrefix(strings.ToLower(string(k)), "x-amz-grant-") {
+			return false
+		}
+	}
+
+	canned := strings.TrimSpace(c.Get("x-amz-acl"))
+	body := c.Body()
+
+	if canned != "" {
+		return canned == "private" && len(bytes.TrimSpace(body)) == 0
+	}
+
+	return isOwnerFullControlPolicy(body, currentKey(c))
+}
+
+type aclPolicyInputXML struct {
+	Owner struct {
+		ID string `xml:"ID"`
+	} `xml:"Owner"`
+	Grants []struct {
+		Grantee struct {
+			Type string `xml:"http://www.w3.org/2001/XMLSchema-instance type,attr"`
+			ID   string `xml:"ID"`
+		} `xml:"Grantee"`
+		Permission string `xml:"Permission"`
+	} `xml:"AccessControlList>Grant"`
+}
+
+func isOwnerFullControlPolicy(body []byte, ownerID string) bool {
+	var policy aclPolicyInputXML
+	if err := xml.Unmarshal(body, &policy); err != nil {
+		return false
+	}
+
+	if policy.Owner.ID != "" && policy.Owner.ID != ownerID {
+		return false
+	}
+
+	if len(policy.Grants) != 1 {
+		return false
+	}
+
+	grant := policy.Grants[0]
+	return grant.Permission == "FULL_CONTROL" &&
+		grant.Grantee.Type == "CanonicalUser" &&
+		grant.Grantee.ID == ownerID
 }

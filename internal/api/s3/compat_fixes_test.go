@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,22 +27,30 @@ func TestParseRangeClamp(t *testing.T) {
 		size      int64
 		wantStart int64
 		wantEnd   int64
-		wantErr   bool
+		wantErr   error
 	}{
 		{name: "end beyond size clamped", header: "bytes=0-99999999", size: 5, wantStart: 0, wantEnd: 4},
 		{name: "exact range", header: "bytes=1-3", size: 5, wantStart: 1, wantEnd: 3},
 		{name: "open end", header: "bytes=2-", size: 5, wantStart: 2, wantEnd: 4},
-		{name: "start beyond size", header: "bytes=10-20", size: 5, wantErr: true},
-		{name: "inverted", header: "bytes=3-1", size: 5, wantErr: true},
+		{name: "start beyond size", header: "bytes=10-20", size: 5, wantErr: errRangeNotSatisfiable},
+		{name: "start at size", header: "bytes=5-", size: 5, wantErr: errRangeNotSatisfiable},
+		{name: "zero suffix", header: "bytes=-0", size: 5, wantErr: errRangeNotSatisfiable},
+		{name: "inverted is ignored", header: "bytes=3-1", size: 5, wantErr: errRangeInvalid},
 		{name: "suffix larger than size", header: "bytes=-100", size: 5, wantStart: 0, wantEnd: 4},
+		{name: "wrong unit", header: "items=0-1", size: 5, wantErr: errRangeInvalid},
+		{name: "no dash", header: "bytes=3", size: 5, wantErr: errRangeInvalid},
+		{name: "garbage bounds", header: "bytes=a-b", size: 5, wantErr: errRangeInvalid},
+		{name: "signed bound", header: "bytes=+1-2", size: 5, wantErr: errRangeInvalid},
+		{name: "empty spec", header: "bytes=-", size: 5, wantErr: errRangeInvalid},
+		{name: "multiple ranges", header: "bytes=0-1,3-4", size: 5, wantErr: errRangeInvalid},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			start, end, err := parseRange(tc.header, tc.size)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got %d-%d", start, end)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err=%v want %v (got %d-%d)", err, tc.wantErr, start, end)
 				}
 				return
 			}
@@ -50,6 +59,50 @@ func TestParseRangeClamp(t *testing.T) {
 			}
 			if start != tc.wantStart || end != tc.wantEnd {
 				t.Fatalf("got %d-%d want %d-%d", start, end, tc.wantStart, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestS3InvalidRangeHeaderServesFullBody(t *testing.T) {
+	s := newS3TestServer(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "badrange"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+
+	content := []byte("0123456789")
+	resp := s.do(t, http.MethodPut, "/badrange/f.txt", "", content)
+	resp.Body.Close()
+
+	cases := []struct {
+		name       string
+		header     string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "garbage unit", header: "lines=1-2", wantStatus: http.StatusOK, wantBody: "0123456789"},
+		{name: "non numeric", header: "bytes=x-y", wantStatus: http.StatusOK, wantBody: "0123456789"},
+		{name: "inverted", header: "bytes=5-2", wantStatus: http.StatusOK, wantBody: "0123456789"},
+		{name: "valid range", header: "bytes=2-4", wantStatus: http.StatusPartialContent, wantBody: "234"},
+		{name: "unsatisfiable", header: "bytes=50-60", wantStatus: http.StatusRequestedRangeNotSatisfiable},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := s.sign(t, http.MethodGet, "/badrange/f.txt", "", nil)
+			req.Header.Set("Range", tc.header)
+			r, err := s.client.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			body, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+
+			if r.StatusCode != tc.wantStatus {
+				t.Fatalf("status=%d want %d body=%q", r.StatusCode, tc.wantStatus, body)
+			}
+			if tc.wantBody != "" && string(body) != tc.wantBody {
+				t.Fatalf("body=%q want %q", body, tc.wantBody)
 			}
 		})
 	}
@@ -229,6 +282,11 @@ func chunkedSetup(t *testing.T, s *s3TestServer, bucketName, path, payloadHash s
 	headers.Set("Content-Encoding", "aws-chunked")
 	headers.Set("X-Amz-Decoded-Content-Length", strconv.Itoa(decodedLen))
 
+	if payloadHash == PayloadStreamingTrailer || payloadHash == PayloadStreamingUnsignedTrailer {
+		headers.Set("X-Amz-Trailer", "x-amz-checksum-crc32")
+		signedHeaders = append(signedHeaders, "x-amz-trailer")
+	}
+
 	sigReq := &Request{Method: http.MethodPut, Path: path, Headers: headers}
 	cr, _, err := CanonicalRequest(sigReq, signedHeaders, payloadHash)
 	if err != nil {
@@ -278,7 +336,7 @@ func TestS3AwsChunkedUnsignedTrailerPut(t *testing.T) {
 	body.Write(decoded)
 	body.WriteString("\r\n")
 	body.WriteString("0\r\n")
-	body.WriteString("x-amz-checksum-crc32:AAAAAA==\r\n")
+	body.WriteString("x-amz-checksum-crc32:" + crc32Base64(decoded) + "\r\n")
 	body.WriteString("\r\n")
 
 	resp := doChunkedPut(t, s, "/utrail/u.txt", headers, authHeader, body.Bytes())
@@ -313,7 +371,7 @@ func TestS3AwsChunkedSignedTrailerPut(t *testing.T) {
 	sig1 := makeChunkSig(seedSig, decoded)
 	sig2 := makeChunkSig(sig1, nil)
 
-	trailerLine := "x-amz-checksum-crc32:AAAAAA=="
+	trailerLine := "x-amz-checksum-crc32:" + crc32Base64(decoded)
 	th := sha256.Sum256([]byte(trailerLine + "\n"))
 	trailerSTS := "AWS4-HMAC-SHA256-TRAILER\n" + amzDate + "\n" + scope + "\n" + sig2 + "\n" + hex.EncodeToString(th[:])
 	trailerSig := Sign(trailerSTS, signingKey)
@@ -385,6 +443,7 @@ func TestS3ETagIsMD5(t *testing.T) {
 }
 
 func TestS3MultipartETagAWSFormula(t *testing.T) {
+	allowSmallMultipartParts(t)
 	s := newS3TestServer(t)
 	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "mpetag"}); err != nil {
 		t.Fatalf("bucket: %v", err)
@@ -640,6 +699,7 @@ func TestS3ConditionalIfMatchPrecedence(t *testing.T) {
 }
 
 func TestS3CompleteMultipartValidation(t *testing.T) {
+	allowSmallMultipartParts(t)
 	s := newS3TestServer(t)
 	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "cmpv"}); err != nil {
 		t.Fatalf("bucket: %v", err)
@@ -924,6 +984,7 @@ func TestS3ResponseHeaderOverrides(t *testing.T) {
 }
 
 func TestS3GetObjectByPartNumber(t *testing.T) {
+	allowSmallMultipartParts(t)
 	s := newS3TestServer(t)
 	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "partget"}); err != nil {
 		t.Fatalf("bucket: %v", err)

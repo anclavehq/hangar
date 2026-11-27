@@ -18,7 +18,7 @@ func Upload(c *fiber.Ctx) error {
 	}
 
 	bucketName := c.Params("bucket")
-	key, err := validation.ValidateKey(c, "*")
+	key, err := validation.ValidateKey(c)
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func Upload(c *fiber.Ctx) error {
 		if errors.Is(err, object.ErrLengthRequired) {
 			return response.Error(c, fiber.StatusLengthRequired, "Content-Length required")
 		}
-		return response.ErrorWithLog(c, fiber.StatusInternalServerError, err.Error(), err, "Failed to upload file: "+key)
+		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Internal server error", err, "Failed to upload file: "+key)
 	}
 
 	log.Debug().Msgf("File uploaded: %s, Hash: %s, Size: %d", key, result.ObjectHash, result.Size)

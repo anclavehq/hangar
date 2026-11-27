@@ -21,7 +21,7 @@ func ListObjects(c *fiber.Ctx) error {
 
 	result, err := object.ListObjectsInBucket(bucketName, prefix)
 	if err != nil {
-		return response.ErrorWithLog(c, fiber.StatusInternalServerError, err.Error(), err, "Failed to list objects")
+		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Internal server error", err, "Failed to list objects")
 	}
 
 	return response.JSON(c, result)

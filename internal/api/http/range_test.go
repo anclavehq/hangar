@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"testing"
+
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 func TestRangeRequests(t *testing.T) {
@@ -89,5 +91,65 @@ func TestFullDownloadHasAcceptRanges(t *testing.T) {
 	defer resp.Body.Close()
 	if got := resp.Header.Get("Accept-Ranges"); got != "bytes" {
 		t.Fatalf("Accept-Ranges=%q want=bytes", got)
+	}
+}
+
+func TestRangeRequestOnUnevenMultipartObject(t *testing.T) {
+	s := newTestServer(t)
+	s.createBucket(t, "rngmpu")
+	tok := s.createToken(t, "rngmpu", []string{"read", "write"})
+
+	init, err := object.InitiateMultipart(&object.InitiateMultipartRequest{Bucket: "rngmpu", Key: "mpu.bin"})
+	if err != nil {
+		t.Fatalf("InitiateMultipart: %v", err)
+	}
+
+	var payload []byte
+	for i, size := range []int{1500, 2600, 700} {
+		part := bytes.Repeat([]byte{byte('a' + i)}, size)
+		for j := range part {
+			part[j] += byte(j % 7)
+		}
+		if _, err := object.UploadPart(&object.UploadPartRequest{Bucket: "rngmpu", Key: "mpu.bin", UploadID: init.UploadID, PartNumber: i + 1, Body: bytes.NewReader(part)}); err != nil {
+			t.Fatalf("UploadPart %d: %v", i+1, err)
+		}
+		payload = append(payload, part...)
+	}
+	if _, err := object.CompleteMultipart(&object.CompleteMultipartRequest{Bucket: "rngmpu", Key: "mpu.bin", UploadID: init.UploadID, Parts: []int{1, 2, 3}}); err != nil {
+		t.Fatalf("CompleteMultipart: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		start, end int64
+	}{
+		{name: "second part first chunk", start: 1500 + 30, end: 1500 + 900},
+		{name: "second part tail chunk", start: 1500 + 2100, end: 1500 + 2599},
+		{name: "third part", start: 4100 + 50, end: 4100 + 699},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, s.url+"/rngmpu/mpu.bin", nil)
+			if err != nil {
+				t.Fatalf("req: %v", err)
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", tt.start, tt.end))
+
+			resp, err := s.client.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			defer resp.Body.Close()
+
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if !bytes.Equal(body, payload[tt.start:tt.end+1]) {
+				t.Fatalf("range %d-%d returned the wrong bytes", tt.start, tt.end)
+			}
+		})
 	}
 }

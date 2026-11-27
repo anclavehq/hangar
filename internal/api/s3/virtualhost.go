@@ -40,7 +40,7 @@ func virtualHostWrap(base string, next fasthttp.RequestHandler) fasthttp.Request
 			return
 		}
 
-		origPath := string(ctx.URI().Path())
+		origPath := string(ctx.URI().PathOriginal())
 		ctx.SetUserValue(vhOrigPathKey, origPath)
 
 		var newPath string

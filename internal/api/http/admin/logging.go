@@ -45,7 +45,7 @@ func GetBucketLogging(c *fiber.Ctx) error {
 		if errors.Is(err, bucketService.ErrLoggingNotFound) {
 			return response.Error(c, fiber.StatusNotFound, err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -57,7 +57,7 @@ func DeleteBucketLogging(c *fiber.Ctx) error {
 	recordAdmin(c, "logging.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

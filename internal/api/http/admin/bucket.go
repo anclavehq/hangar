@@ -3,19 +3,18 @@ package admin
 import (
 	"encoding/json"
 
+	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/gofiber/fiber/v2"
 )
 
 func ListBuckets(c *fiber.Ctx) error {
-	response, err := bucketService.ListBuckets()
+	buckets, err := bucketService.ListBuckets()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return response.InternalError(c, err)
 	}
 
-	return c.JSON(response)
+	return c.JSON(buckets)
 }
 
 func CreateBucket(c *fiber.Ctx) error {
@@ -35,17 +34,15 @@ func CreateBucket(c *fiber.Ctx) error {
 		req.Public = opts.Public
 	}
 
-	response, err := bucketService.CreateBucket(req)
+	created, err := bucketService.CreateBucket(req)
 
 	recordAdmin(c, "bucket.create", "bucket", bucketName, err)
 
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return response.ServiceError(c, err, "Failed to create bucket")
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(response)
+	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
 func GetBucket(c *fiber.Ctx) error {
@@ -53,9 +50,7 @@ func GetBucket(c *fiber.Ctx) error {
 
 	bucketInfo, err := bucketService.GetBucket(bucketName)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return response.Error(c, fiber.StatusNotFound, "Bucket not found: "+bucketName)
 	}
 
 	return c.JSON(bucketInfo)
@@ -74,9 +69,7 @@ func DeleteBucket(c *fiber.Ctx) error {
 	recordAdmin(c, "bucket.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return response.ServiceError(c, err, "Failed to delete bucket")
 	}
 
 	return c.JSON(fiber.Map{

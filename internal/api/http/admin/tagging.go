@@ -39,7 +39,7 @@ func GetBucketTagging(c *fiber.Ctx) error {
 		if errors.Is(err, bucketService.ErrTaggingNotFound) {
 			return response.Error(c, fiber.StatusNotFound, err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, tags)
 }
@@ -51,7 +51,7 @@ func DeleteBucketTagging(c *fiber.Ctx) error {
 	recordAdmin(c, "tagging.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

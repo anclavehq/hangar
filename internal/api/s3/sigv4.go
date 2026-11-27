@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	signingAlgorithm = "AWS4-HMAC-SHA256"
-	scopeTerminator  = "aws4_request"
-	scopeService     = "s3"
-	maxClockSkew     = 15 * time.Minute
+	signingAlgorithm        = "AWS4-HMAC-SHA256"
+	scopeTerminator         = "aws4_request"
+	scopeService            = "s3"
+	maxClockSkew            = 15 * time.Minute
 	maxPresignExpirySeconds = 604800
 
 	headerAuthorization = "Authorization"
@@ -36,21 +36,41 @@ const (
 )
 
 var (
-	ErrSigV4Malformed         = errors.New("sigv4: malformed authorization header")
-	ErrSigV4BadSignature      = errors.New("sigv4: signature mismatch")
-	ErrSigV4UnknownKey        = errors.New("sigv4: unknown access key id")
-	ErrSigV4ClockSkew         = errors.New("sigv4: request time too skewed")
-	ErrSigV4MissingDate       = errors.New("sigv4: missing X-Amz-Date or Date header")
+	ErrSigV4Malformed          = errors.New("sigv4: malformed authorization header")
+	ErrSigV4BadSignature       = errors.New("sigv4: signature mismatch")
+	ErrSigV4UnknownKey         = errors.New("sigv4: unknown access key id")
+	ErrSigV4ClockSkew          = errors.New("sigv4: request time too skewed")
+	ErrSigV4MissingDate        = errors.New("sigv4: missing X-Amz-Date or Date header")
 	ErrSigV4MissingPayloadHash = errors.New("sigv4: missing X-Amz-Content-Sha256 header")
-	ErrSigV4Expired           = errors.New("sigv4: presigned URL expired")
-	ErrSigV4ExpiresOutOfRange = errors.New("sigv4: X-Amz-Expires out of range")
+	ErrSigV4Expired            = errors.New("sigv4: presigned URL expired")
+	ErrSigV4ExpiresOutOfRange  = errors.New("sigv4: X-Amz-Expires out of range")
+	ErrSigV4UnsignedHeaders    = errors.New("sigv4: there were headers present in the request which were not signed")
+	ErrSigV4HostNotSigned      = errors.New("sigv4: host header must be signed")
+	ErrSigV4ScopeDate          = errors.New("sigv4: credential scope date does not match X-Amz-Date")
 )
 
+var cryptographicallyBoundHeaders = map[string]bool{
+	"x-amz-content-sha256": true,
+	"x-amz-date":           true,
+}
+
+var presignSensitiveHeaderPrefixes = []string{
+	"x-amz-acl",
+	"x-amz-bypass-governance-retention",
+	"x-amz-copy-source",
+	"x-amz-grant-",
+	"x-amz-metadata-directive",
+	"x-amz-object-lock-",
+	"x-amz-server-side-encryption",
+	"x-amz-tagging",
+	"x-amz-website-redirect-location",
+}
+
 type AuthHeader struct {
-	AccessKeyID   string
-	Date          string
-	Region        string
-	Service       string
+	AccessKeyID    string
+	Date           string
+	Region         string
+	Service        string
 	SignedHeaders  []string
 	Signature      string
 	Streaming      bool
@@ -74,7 +94,7 @@ func RequestFromHTTP(r *http.Request) *Request {
 	}
 	return &Request{
 		Method:   r.Method,
-		Path:     r.URL.EscapedPath(),
+		Path:     r.URL.Path,
 		RawQuery: r.URL.RawQuery,
 		Headers:  h,
 	}
@@ -314,6 +334,54 @@ func CanonicalRequest(r *Request, signedHeaders []string, payloadHash string) (s
 	return cr, signedJoined, nil
 }
 
+func signedHeaderSet(signed []string) map[string]bool {
+	set := make(map[string]bool, len(signed))
+	for _, name := range signed {
+		set[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	return set
+}
+
+func requireSignedHost(signed map[string]bool) error {
+	if !signed["host"] {
+		return ErrSigV4HostNotSigned
+	}
+	return nil
+}
+
+func unsignedHeaders(headers http.Header, signed map[string]bool, mustBeSigned func(name string) bool) []string {
+	var out []string
+	for name := range headers {
+		lower := strings.ToLower(name)
+		if signed[lower] || !mustBeSigned(lower) {
+			continue
+		}
+		out = append(out, lower)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isAmzHeaderRequiringSignature(name string) bool {
+	return strings.HasPrefix(name, "x-amz-") && !cryptographicallyBoundHeaders[name]
+}
+
+func isPresignSensitiveHeader(name string) bool {
+	for _, prefix := range presignSensitiveHeaderPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkScopeDate(scopeDate string, requestTime time.Time) error {
+	if want := requestTime.UTC().Format("20060102"); scopeDate != want {
+		return fmt.Errorf("%w: scope %q, request %q", ErrSigV4ScopeDate, scopeDate, want)
+	}
+	return nil
+}
+
 func sha256Hex(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
@@ -377,6 +445,18 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 	t, err := parseAmzDate(amzDate)
 	if err != nil {
 		return nil, fmt.Errorf("%w: bad date %q", ErrSigV4Malformed, amzDate)
+	}
+
+	if err := checkScopeDate(ah.Date, t); err != nil {
+		return nil, err
+	}
+
+	signed := signedHeaderSet(ah.SignedHeaders)
+	if err := requireSignedHost(signed); err != nil {
+		return nil, err
+	}
+	if missing := unsignedHeaders(r.Headers, signed, isAmzHeaderRequiringSignature); len(missing) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrSigV4UnsignedHeaders, strings.Join(missing, ", "))
 	}
 
 	if !now.IsZero() {
@@ -467,6 +547,18 @@ func verifyPresigned(r *Request, q url.Values, lookup SecretLookup, now time.Tim
 	t, err := parseAmzDate(amzDate)
 	if err != nil {
 		return nil, fmt.Errorf("%w: bad date %q", ErrSigV4Malformed, amzDate)
+	}
+
+	if err := checkScopeDate(ah.Date, t); err != nil {
+		return nil, err
+	}
+
+	signed := signedHeaderSet(ah.SignedHeaders)
+	if err := requireSignedHost(signed); err != nil {
+		return nil, err
+	}
+	if missing := unsignedHeaders(r.Headers, signed, isPresignSensitiveHeader); len(missing) > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrSigV4UnsignedHeaders, strings.Join(missing, ", "))
 	}
 
 	expiresStr := q.Get("X-Amz-Expires")

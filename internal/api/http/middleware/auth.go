@@ -9,12 +9,29 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+var authRequiredQueryParams = []string{"versions", "versionId", "uploadId"}
+
+func isAnonymousReadAllowed(c *fiber.Ctx) bool {
+	if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
+		return false
+	}
+
+	args := c.Request().URI().QueryArgs()
+	for _, param := range authRequiredQueryParams {
+		if args.Has(param) {
+			return false
+		}
+	}
+
+	return true
+}
+
 func RequireAuth(perm string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		bucketName := c.Params("bucket")
 		if bucketName != "" {
 			info, err := bucket.GetBucket(bucketName)
-			if err == nil && info.Public && c.Method() == fiber.MethodGet {
+			if err == nil && info.Public && isAnonymousReadAllowed(c) {
 				return c.Next()
 			}
 		}

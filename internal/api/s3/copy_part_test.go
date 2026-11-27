@@ -11,6 +11,7 @@ import (
 )
 
 func TestS3UploadPartCopy(t *testing.T) {
+	allowSmallMultipartParts(t)
 	s := newS3TestServer(t)
 
 	for _, b := range []string{"upcsrc", "upcdst"} {

@@ -16,33 +16,46 @@ import (
 var (
 	ErrChunkedMalformed    = errors.New("aws-chunked: malformed framing")
 	ErrChunkedBadSignature = errors.New("aws-chunked: chunk signature mismatch")
+	ErrIncompleteBody      = errors.New("aws-chunked: decoded body shorter than x-amz-decoded-content-length")
+	ErrBodyExceedsDeclared = errors.New("aws-chunked: decoded body longer than x-amz-decoded-content-length")
 )
 
 const maxAWSChunkSize = 64 << 20
 
 type chunkedReader struct {
-	src        *bufio.Reader
-	prevSig    string
-	signingKey []byte
-	amzDate    string
-	scope      string
-	leftover   []byte
-	eof        bool
-	verify     bool
-	trailer    bool
+	src            *bufio.Reader
+	prevSig        string
+	signingKey     []byte
+	amzDate        string
+	scope          string
+	leftover       []byte
+	chunkBuf       []byte
+	eof            bool
+	verify         bool
+	trailer        bool
+	declaredLength int64
+	decodedLength  int64
+	trailers       map[string]string
 }
 
-func newChunkedReader(src io.Reader, ah *AuthHeader) *chunkedReader {
+func newChunkedReader(src io.Reader, ah *AuthHeader, declaredLength int64) *chunkedReader {
 	scope := ah.Date + "/" + ah.Region + "/" + ah.Service + "/" + scopeTerminator
 	return &chunkedReader{
-		src:        bufio.NewReader(src),
-		prevSig:    ah.Signature,
-		signingKey: ah.SigningKey,
-		amzDate:    ah.AmzDate,
-		scope:      scope,
-		verify:     !ah.UnsignedChunks,
-		trailer:    ah.Trailer,
+		src:            bufio.NewReader(src),
+		prevSig:        ah.Signature,
+		signingKey:     ah.SigningKey,
+		amzDate:        ah.AmzDate,
+		scope:          scope,
+		verify:         !ah.UnsignedChunks,
+		trailer:        ah.Trailer,
+		declaredLength: declaredLength,
+		trailers:       map[string]string{},
 	}
+}
+
+func (cr *chunkedReader) trailerValue(name string) (string, bool) {
+	v, ok := cr.trailers[name]
+	return v, ok
 }
 
 func (cr *chunkedReader) Read(p []byte) (int, error) {
@@ -95,7 +108,10 @@ func (cr *chunkedReader) readChunk() error {
 		return fmt.Errorf("%w: missing chunk signature", ErrChunkedMalformed)
 	}
 
-	data := make([]byte, size)
+	if int64(cap(cr.chunkBuf)) < size {
+		cr.chunkBuf = make([]byte, size)
+	}
+	data := cr.chunkBuf[:size]
 	if size > 0 {
 		if _, err := io.ReadFull(cr.src, data); err != nil {
 			return fmt.Errorf("%w: read chunk body: %v", ErrChunkedMalformed, err)
@@ -111,10 +127,18 @@ func (cr *chunkedReader) readChunk() error {
 
 	if size == 0 {
 		cr.eof = true
+		if cr.decodedLength < cr.declaredLength {
+			return fmt.Errorf("%w: got %d of %d bytes", ErrIncompleteBody, cr.decodedLength, cr.declaredLength)
+		}
 		if cr.trailer {
 			return cr.readTrailerSection()
 		}
 		return cr.readCRLF()
+	}
+
+	cr.decodedLength += size
+	if cr.decodedLength > cr.declaredLength {
+		return fmt.Errorf("%w: more than %d bytes", ErrBodyExceedsDeclared, cr.declaredLength)
 	}
 
 	if err := cr.readCRLF(); err != nil {
@@ -167,7 +191,17 @@ func (cr *chunkedReader) readTrailerSection() error {
 		if trailerSig == "" {
 			return fmt.Errorf("%w: missing trailer signature", ErrChunkedMalformed)
 		}
-		return cr.verifyTrailerSig(headers, trailerSig)
+		if err := cr.verifyTrailerSig(headers, trailerSig); err != nil {
+			return err
+		}
+	}
+
+	for _, h := range headers {
+		name, value, found := strings.Cut(h, ":")
+		if !found {
+			return fmt.Errorf("%w: bad trailer header %q", ErrChunkedMalformed, h)
+		}
+		cr.trailers[strings.ToLower(strings.TrimSpace(name))] = strings.TrimSpace(value)
 	}
 
 	return nil

@@ -20,7 +20,7 @@ type completeMultipartBody struct {
 
 func PostObject(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
-	key, err := validation.ValidateKey(c, "*")
+	key, err := validation.ValidateKey(c)
 	if err != nil {
 		return err
 	}
@@ -85,13 +85,13 @@ func uploadMultipartPart(c *fiber.Ctx, bucketName, key, uploadID string) error {
 		return response.Error(c, fiber.StatusBadRequest, "Invalid partNumber")
 	}
 
-	bodyStream := c.Request().BodyStream()
 	res, err := object.UploadPart(&object.UploadPartRequest{
-		Bucket:     bucketName,
-		Key:        key,
-		UploadID:   uploadID,
-		PartNumber: partNumber,
-		Body:       bodyStream,
+		Bucket:        bucketName,
+		Key:           key,
+		UploadID:      uploadID,
+		PartNumber:    partNumber,
+		Body:          c.Request().BodyStream(),
+		ContentLength: int64(c.Request().Header.ContentLength()),
 	})
 	if err != nil {
 		switch {
@@ -99,6 +99,8 @@ func uploadMultipartPart(c *fiber.Ctx, bucketName, key, uploadID string) error {
 			return response.Error(c, fiber.StatusBadRequest, "Invalid partNumber")
 		case errors.Is(err, object.ErrMultipartNotFound):
 			return response.Error(c, fiber.StatusNotFound, "Multipart upload not found")
+		case errors.Is(err, object.ErrInsufficientStorage):
+			return response.Error(c, fiber.StatusInsufficientStorage, "Insufficient storage on node")
 		}
 		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to upload part", err, "upload part: "+key)
 	}

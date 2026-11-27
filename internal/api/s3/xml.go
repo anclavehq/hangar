@@ -131,12 +131,16 @@ type ListPart struct {
 }
 
 type ListPartsResult struct {
-	XMLName  xml.Name   `xml:"ListPartsResult"`
-	Xmlns    string     `xml:"xmlns,attr"`
-	Bucket   string     `xml:"Bucket"`
-	Key      string     `xml:"Key"`
-	UploadID string     `xml:"UploadId"`
-	Parts    []ListPart `xml:"Part"`
+	XMLName              xml.Name   `xml:"ListPartsResult"`
+	Xmlns                string     `xml:"xmlns,attr"`
+	Bucket               string     `xml:"Bucket"`
+	Key                  string     `xml:"Key"`
+	UploadID             string     `xml:"UploadId"`
+	PartNumberMarker     int        `xml:"PartNumberMarker"`
+	NextPartNumberMarker int        `xml:"NextPartNumberMarker"`
+	MaxParts             int        `xml:"MaxParts"`
+	IsTruncated          bool       `xml:"IsTruncated"`
+	Parts                []ListPart `xml:"Part"`
 }
 
 type MultipartUploadEntry struct {
@@ -157,6 +161,7 @@ type ListMultipartUploadsResult struct {
 	Delimiter          string                 `xml:"Delimiter,omitempty"`
 	MaxUploads         int                    `xml:"MaxUploads"`
 	IsTruncated        bool                   `xml:"IsTruncated"`
+	EncodingType       string                 `xml:"EncodingType,omitempty"`
 	Uploads            []MultipartUploadEntry `xml:"Upload"`
 	CommonPrefixes     []CommonPrefix         `xml:"CommonPrefixes"`
 }

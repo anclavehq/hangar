@@ -95,7 +95,7 @@ func echoObjectLockHeaders(c *fiber.Ctx, m *storage.Metadatas) {
 
 func handleGetObjectRetention(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	versionID := c.Query("versionId")
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
@@ -120,7 +120,7 @@ func handleGetObjectRetention(c *fiber.Ctx) error {
 
 func handlePutObjectRetention(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	versionID := c.Query("versionId")
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
@@ -157,7 +157,7 @@ func handlePutObjectRetention(c *fiber.Ctx) error {
 
 func handleGetObjectLegalHold(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	versionID := c.Query("versionId")
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
@@ -178,7 +178,7 @@ func handleGetObjectLegalHold(c *fiber.Ctx) error {
 
 func handlePutObjectLegalHold(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 	versionID := c.Query("versionId")
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/gofiber/fiber/v2"
 )
 
 type s3TestServer struct {
@@ -53,14 +53,82 @@ func newS3TestServer(t *testing.T) *s3TestServer {
 		t.Fatalf("create s3 key: %v", err)
 	}
 
-	return &s3TestServer{
-		app:    app,
-		client: &http.Client{Timeout: 10 * time.Second},
-		url:    "http://" + ln.Addr().String(),
-		host:   ln.Addr().String(),
-		now:    now,
-		key:    k,
+	s := &s3TestServer{
+		app:  app,
+		url:  "http://" + ln.Addr().String(),
+		host: ln.Addr().String(),
+		now:  now,
+		key:  k,
 	}
+	s.client = &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &resigningTransport{server: s, base: http.DefaultTransport},
+	}
+	return s
+}
+
+const (
+	testResignAuthHeader  = "X-Hangar-Test-Signed-Auth"
+	testResignPathHeader  = "X-Hangar-Test-Signed-Path"
+	testResignQueryHeader = "X-Hangar-Test-Signed-Query"
+)
+
+type resigningTransport struct {
+	server *s3TestServer
+	base   http.RoundTripper
+}
+
+func (rt *resigningTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	signedAuth := req.Header.Get(testResignAuthHeader)
+	if signedAuth == "" {
+		return rt.base.RoundTrip(req)
+	}
+
+	out := req.Clone(req.Context())
+	path := out.Header.Get(testResignPathHeader)
+	query := out.Header.Get(testResignQueryHeader)
+	out.Header.Del(testResignAuthHeader)
+	out.Header.Del(testResignPathHeader)
+	out.Header.Del(testResignQueryHeader)
+
+	if out.Header.Get("Authorization") == signedAuth {
+		out.Header.Set("Authorization", rt.server.authorization(out.Method, path, query, out.Header))
+	}
+
+	return rt.base.RoundTrip(out)
+}
+
+func (s *s3TestServer) authorization(method, path, query string, headers http.Header) string {
+	signedHeaders := []string{"host"}
+	sigReq := &Request{Method: method, Path: path, RawQuery: query, Headers: http.Header{}}
+	sigReq.Headers.Set("Host", s.host)
+
+	for name, values := range headers {
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, "x-amz-") {
+			continue
+		}
+		signedHeaders = append(signedHeaders, lower)
+		for _, v := range values {
+			sigReq.Headers.Add(name, v)
+		}
+	}
+
+	amzDate := headers.Get("X-Amz-Date")
+	date := amzDate[:8]
+	region := "us-east-1"
+
+	cr, joined, err := CanonicalRequest(sigReq, signedHeaders, headers.Get("X-Amz-Content-Sha256"))
+	if err != nil {
+		panic(fmt.Sprintf("canonical request: %v", err))
+	}
+	sts := StringToSign(amzDate, date, region, "s3", sha256Hex(cr))
+	sig := Sign(sts, DeriveSigningKey(s.key.SecretKey, date, region, "s3"))
+
+	return "AWS4-HMAC-SHA256 " +
+		"Credential=" + s.key.AccessKeyID + "/" + date + "/" + region + "/s3/aws4_request," +
+		"SignedHeaders=" + joined + "," +
+		"Signature=" + sig
 }
 
 func (s *s3TestServer) sign(t *testing.T, method, path, query string, body []byte) *http.Request {
@@ -74,38 +142,15 @@ func (s *s3TestServer) sign(t *testing.T, method, path, query string, body []byt
 		t.Fatalf("new req: %v", err)
 	}
 	req.Header.Set("Host", s.host)
-	amzDate := s.now.Format("20060102T150405Z")
-	date := s.now.Format("20060102")
-	req.Header.Set("X-Amz-Date", amzDate)
+	req.Header.Set("X-Amz-Date", s.now.Format("20060102T150405Z"))
 	hash := sha256.Sum256(body)
-	payloadHash := hex.EncodeToString(hash[:])
-	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
+	req.Header.Set("X-Amz-Content-Sha256", hex.EncodeToString(hash[:]))
 
-	signedHeaders := []string{"host", "x-amz-content-sha256", "x-amz-date"}
-	sigReq := &Request{
-		Method:   method,
-		Path:     path,
-		RawQuery: query,
-		Headers:  http.Header{},
-	}
-	sigReq.Headers.Set("Host", s.host)
-	sigReq.Headers.Set("X-Amz-Date", amzDate)
-	sigReq.Headers.Set("X-Amz-Content-Sha256", payloadHash)
-
-	cr, _, err := CanonicalRequest(sigReq, signedHeaders, payloadHash)
-	if err != nil {
-		t.Fatalf("canonical: %v", err)
-	}
-	region := "us-east-1"
-	sts := StringToSign(amzDate, date, region, "s3", sha256Hex(cr))
-	signingKey := DeriveSigningKey(s.key.SecretKey, date, region, "s3")
-	sig := Sign(sts, signingKey)
-
-	auth := "AWS4-HMAC-SHA256 " +
-		"Credential=" + s.key.AccessKeyID + "/" + date + "/" + region + "/s3/aws4_request," +
-		"SignedHeaders=host;x-amz-content-sha256;x-amz-date," +
-		"Signature=" + sig
+	auth := s.authorization(method, path, query, req.Header)
 	req.Header.Set("Authorization", auth)
+	req.Header.Set(testResignAuthHeader, auth)
+	req.Header.Set(testResignPathHeader, path)
+	req.Header.Set(testResignQueryHeader, query)
 	return req
 }
 
@@ -289,6 +334,7 @@ func TestS3HeadBucket(t *testing.T) {
 }
 
 func TestS3MultipartRoundtrip(t *testing.T) {
+	allowSmallMultipartParts(t)
 	s := newS3TestServer(t)
 	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "mpu"}); err != nil {
 		t.Fatalf("seed bucket: %v", err)
@@ -308,7 +354,10 @@ func TestS3MultipartRoundtrip(t *testing.T) {
 		t.Fatalf("missing upload id")
 	}
 
-	type part struct{ num int; etag string }
+	type part struct {
+		num  int
+		etag string
+	}
 	var parts []part
 	for i := 1; i <= 2; i++ {
 		body := bytes.Repeat([]byte{byte('a' + i)}, 16)

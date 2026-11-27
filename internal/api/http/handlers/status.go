@@ -44,7 +44,7 @@ func Status(c *fiber.Ctx) error {
 	} else {
 		if _, err := db.Exist([]byte("__healthcheck__")); err != nil {
 			dbOK = false
-			checks = append(checks, healthCheck{Name: "db", OK: false, Detail: err.Error()})
+			checks = append(checks, healthCheck{Name: "db", OK: false, Detail: "check failed"})
 		} else {
 			checks = append(checks, healthCheck{Name: "db", OK: true})
 		}
@@ -58,7 +58,7 @@ func Status(c *fiber.Ctx) error {
 	if _, err := os.Stat(dataPath); err != nil {
 		dataOK = false
 		overall = "degraded"
-		checks = append(checks, healthCheck{Name: "data_dir", OK: false, Detail: err.Error()})
+		checks = append(checks, healthCheck{Name: "data_dir", OK: false, Detail: "unavailable"})
 	} else {
 		checks = append(checks, healthCheck{Name: "data_dir", OK: true})
 	}

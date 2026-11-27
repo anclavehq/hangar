@@ -48,7 +48,7 @@ func CreateS3Key(c *fiber.Ctx) error {
 	recordAdmin(c, "s3key.create", "s3key", target, err)
 
 	if err != nil {
-		return response.ErrorWithLog(c, fiber.StatusBadRequest, err.Error(), err, "Failed to create s3 key")
+		return response.ServiceError(c, err, "Failed to create s3 key")
 	}
 
 	c.Status(fiber.StatusCreated)
@@ -104,7 +104,7 @@ func UpdateS3Key(c *fiber.Ctx) error {
 		if errors.Is(err, auth.ErrS3KeyNotFound) {
 			return response.Error(c, fiber.StatusNotFound, "S3 key not found")
 		}
-		return response.ErrorWithLog(c, fiber.StatusBadRequest, err.Error(), err, "Failed to update s3 key")
+		return response.ServiceError(c, err, "Failed to update s3 key")
 	}
 
 	return response.JSON(c, s3KeyResponse{

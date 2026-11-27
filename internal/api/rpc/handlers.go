@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 const chunkStreamFrameSize = 64 * 1024
@@ -100,6 +103,9 @@ func (s *Server) HasChunk(ctx context.Context, ref *ChunkRef) (*ChunkPresence, e
 	if ref == nil {
 		return &ChunkPresence{Present: false}, nil
 	}
+	if err := storage.ValidateChunkKey(ref.Hash); err != nil {
+		return nil, fmt.Errorf("has chunk: %w", err)
+	}
 	ok, err := s.Chunks.HasChunk(ref.Hash)
 	if err != nil {
 		return nil, err
@@ -116,6 +122,9 @@ func (s *Server) HasChunks(ctx context.Context, batch *ChunkRefBatch) (*ChunkPre
 	}
 	out := &ChunkPresenceBatch{Entries: make([]*ChunkPresence, 0, len(batch.Refs))}
 	for _, r := range batch.Refs {
+		if err := storage.ValidateChunkKey(r.Hash); err != nil {
+			return nil, fmt.Errorf("has chunks: %w", err)
+		}
 		ok, err := s.Chunks.HasChunk(r.Hash)
 		if err != nil {
 			return nil, err
@@ -160,6 +169,9 @@ func (s *Server) PutChunk(stream DRPCCluster_PutChunkStream) error {
 	if hash == "" {
 		return stream.SendAndClose(&PutChunkAck{Stored: false, Error: "empty stream"})
 	}
+	if err := storage.ValidateChunkKey(hash); err != nil {
+		return stream.SendAndClose(&PutChunkAck{Stored: false, Error: err.Error()})
+	}
 	if err := s.Chunks.PutChunk(hash, buf.Bytes()); err != nil {
 		return stream.SendAndClose(&PutChunkAck{Stored: false, Error: err.Error()})
 	}
@@ -173,6 +185,9 @@ func (s *Server) GetChunk(ref *ChunkRef, stream DRPCCluster_GetChunkStream) erro
 	}
 	if ref == nil {
 		return errors.New("nil ref")
+	}
+	if err := storage.ValidateChunkKey(ref.Hash); err != nil {
+		return fmt.Errorf("get chunk: %w", err)
 	}
 	rc, err := s.Chunks.OpenChunk(ref.Hash)
 	if err != nil {
@@ -211,6 +226,9 @@ func (s *Server) DeleteChunkReplica(ctx context.Context, ref *ChunkRef) (*Ack, e
 	if ref == nil {
 		return &Ack{Ok: false, Error: "nil ref"}, nil
 	}
+	if err := storage.ValidateChunkKey(ref.Hash); err != nil {
+		return &Ack{Ok: false, Error: err.Error()}, nil
+	}
 	if err := s.Chunks.DeleteChunkReplica(ref.Hash); err != nil {
 		return &Ack{Ok: false, Error: err.Error()}, nil
 	}
@@ -218,28 +236,10 @@ func (s *Server) DeleteChunkReplica(ctx context.Context, ref *ChunkRef) (*Ack, e
 }
 
 func (s *Server) IncRefs(ctx context.Context, d *RefDelta) (*Ack, error) {
-	if s.Refs == nil {
-		return s.DRPCClusterUnimplementedServer.IncRefs(ctx, d)
-	}
-	if d == nil {
-		return &Ack{Ok: true}, nil
-	}
-	if err := s.Refs.IncRefs(d.OpId, d.Hashes); err != nil {
-		return &Ack{Ok: false, Error: err.Error()}, nil
-	}
 	return &Ack{Ok: true}, nil
 }
 
 func (s *Server) DecRefs(ctx context.Context, d *RefDelta) (*Ack, error) {
-	if s.Refs == nil {
-		return s.DRPCClusterUnimplementedServer.DecRefs(ctx, d)
-	}
-	if d == nil {
-		return &Ack{Ok: true}, nil
-	}
-	if err := s.Refs.DecRefs(d.OpId, d.Hashes); err != nil {
-		return &Ack{Ok: false, Error: err.Error()}, nil
-	}
 	return &Ack{Ok: true}, nil
 }
 

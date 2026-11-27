@@ -39,7 +39,7 @@ func GetBucketCORS(c *fiber.Ctx) error {
 		if errors.Is(err, bucketService.ErrCORSNotFound) {
 			return response.Error(c, fiber.StatusNotFound, err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -51,7 +51,7 @@ func DeleteBucketCORS(c *fiber.Ctx) error {
 	recordAdmin(c, "cors.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type CORSRuleXML struct {
@@ -161,7 +161,7 @@ func corsResponseMiddleware(c *fiber.Ctx) error {
 	}
 
 	origin := c.Get("Origin")
-	name := c.Params("bucket")
+	name := requestBucketName(c)
 	if origin == "" || name == "" {
 		return nil
 	}
@@ -178,6 +178,15 @@ func corsResponseMiddleware(c *fiber.Ctx) error {
 
 	applyCORSResponse(c, rule, origin, nil)
 	return nil
+}
+
+func requestBucketName(c *fiber.Ctx) string {
+	if name := c.Params("bucket"); name != "" {
+		return name
+	}
+
+	name, _, _ := strings.Cut(strings.TrimPrefix(c.Path(), "/"), "/")
+	return name
 }
 
 func applyCORSResponse(c *fiber.Ctx, rule *bucket.CORSRule, origin string, requested []string) {

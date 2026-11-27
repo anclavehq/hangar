@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -16,7 +18,16 @@ import (
 var (
 	ErrContentSHA256Mismatch = errors.New("payload sha256 does not match x-amz-content-sha256")
 	ErrBadDigest             = errors.New("payload md5 does not match Content-MD5")
+	ErrInvalidDigest         = errors.New("content-md5 is not a valid base64 encoded md5 digest")
+	ErrDecodedLengthMissing  = errors.New("x-amz-decoded-content-length required for aws-chunked payloads")
+	ErrDecodedLengthInvalid  = errors.New("x-amz-decoded-content-length is not a valid length")
 )
+
+type checksumCheck struct {
+	algo     string
+	hash     hash.Hash
+	expected func() (string, error)
+}
 
 type validatingReader struct {
 	r          io.Reader
@@ -24,18 +35,16 @@ type validatingReader struct {
 	md5h       hash.Hash
 	wantSHAHex string
 	wantMD5B64 string
+	checksums  []checksumCheck
+	chunked    *chunkedReader
+	trailerAlg string
 	done       bool
 }
 
 func (v *validatingReader) Read(p []byte) (int, error) {
 	n, err := v.r.Read(p)
 	if n > 0 {
-		if v.sha != nil {
-			v.sha.Write(p[:n])
-		}
-		if v.md5h != nil {
-			v.md5h.Write(p[:n])
-		}
+		v.write(p[:n])
 	}
 
 	if errors.Is(err, io.EOF) && !v.done {
@@ -46,6 +55,18 @@ func (v *validatingReader) Read(p []byte) (int, error) {
 	}
 
 	return n, err
+}
+
+func (v *validatingReader) write(b []byte) {
+	if v.sha != nil {
+		v.sha.Write(b)
+	}
+	if v.md5h != nil {
+		v.md5h.Write(b)
+	}
+	for _, ck := range v.checksums {
+		ck.hash.Write(b)
+	}
 }
 
 func (v *validatingReader) verify() error {
@@ -63,7 +84,55 @@ func (v *validatingReader) verify() error {
 		}
 	}
 
+	if err := v.verifyNoUndeclaredTrailerChecksum(); err != nil {
+		return err
+	}
+
+	for _, ck := range v.checksums {
+		want, err := ck.expected()
+		if err != nil {
+			return err
+		}
+
+		got := base64.StdEncoding.EncodeToString(ck.hash.Sum(nil))
+		if got != want {
+			return fmt.Errorf("%w: x-amz-checksum-%s", ErrChecksumMismatch, ck.algo)
+		}
+	}
+
 	return nil
+}
+
+func (v *validatingReader) verifyNoUndeclaredTrailerChecksum() error {
+	if v.chunked == nil {
+		return nil
+	}
+
+	for name := range v.chunked.trailers {
+		algo, ok := strings.CutPrefix(name, "x-amz-checksum-")
+		if ok && algo != v.trailerAlg {
+			return fmt.Errorf("%w: trailer %s was not declared in x-amz-trailer", ErrInvalidChecksumHeader, name)
+		}
+	}
+
+	return nil
+}
+
+func (v *validatingReader) addChecksum(algo string, expected func() (string, error)) {
+	v.checksums = append(v.checksums, checksumCheck{algo: algo, hash: newChecksumHash(algo), expected: expected})
+}
+
+func (v *validatingReader) trailerChecksum(algo string) func() (string, error) {
+	return func() (string, error) {
+		value, ok := v.chunked.trailerValue("x-amz-checksum-" + algo)
+		if !ok {
+			return "", fmt.Errorf("%w: x-amz-checksum-%s", ErrChecksumTrailerMissing, algo)
+		}
+		if !validChecksumValue(algo, value) {
+			return "", fmt.Errorf("%w: value for trailer x-amz-checksum-%s is invalid", ErrInvalidChecksumHeader, algo)
+		}
+		return value, nil
+	}
 }
 
 func isHexSHA256(s string) bool {
@@ -74,26 +143,113 @@ func isHexSHA256(s string) bool {
 	return err == nil
 }
 
-func maybeValidatingBody(c *fiber.Ctx, r io.Reader, streaming bool) io.Reader {
-	if streaming {
-		return r
+func parseContentMD5(c *fiber.Ctx) (string, error) {
+	m := strings.TrimSpace(c.Get("Content-MD5"))
+	if m == "" {
+		return "", nil
 	}
 
-	vr := &validatingReader{r: r}
+	raw, err := base64.StdEncoding.DecodeString(m)
+	if err != nil || len(raw) != md5.Size {
+		return "", ErrInvalidDigest
+	}
+
+	return m, nil
+}
+
+func parseDecodedContentLength(c *fiber.Ctx) (int64, error) {
+	v := strings.TrimSpace(c.Get("x-amz-decoded-content-length"))
+	if v == "" {
+		return 0, ErrDecodedLengthMissing
+	}
+
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%w: %q", ErrDecodedLengthInvalid, v)
+	}
+
+	return n, nil
+}
+
+func (v *validatingReader) md5Digest() func() []byte {
+	if v.md5h == nil {
+		return nil
+	}
+	return func() []byte { return v.md5h.Sum(nil) }
+}
+
+func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
+	if err := validateChecksumHeaders(c); err != nil {
+		return nil, 0, err
+	}
+
+	wantMD5, err := parseContentMD5(c)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	vr := &validatingReader{r: c.Request().BodyStream(), wantMD5B64: wantMD5}
+	if wantMD5 != "" {
+		vr.md5h = md5.New()
+	}
+
+	if algo, value := parseChecksum(c); value != "" {
+		vr.addChecksum(algo, func() (string, error) { return value, nil })
+	}
+
+	length := int64(c.Request().Header.ContentLength())
+
+	ah, _ := c.Locals("s3_auth").(*AuthHeader)
+	if ah != nil && ah.Streaming {
+		declared, err := parseDecodedContentLength(c)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		vr.chunked = newChunkedReader(vr.r, ah, declared)
+		vr.r = vr.chunked
+		length = declared
+
+		if ah.Trailer {
+			algo, err := declaredTrailerChecksum(c)
+			if err != nil {
+				return nil, 0, err
+			}
+			vr.trailerAlg = algo
+			if algo != "" {
+				vr.addChecksum(algo, vr.trailerChecksum(algo))
+			}
+		}
+
+		return vr, length, nil
+	}
 
 	if h := c.Get(headerContentSHA256); isHexSHA256(h) {
 		vr.sha = sha256.New()
 		vr.wantSHAHex = h
 	}
 
-	if m := strings.TrimSpace(c.Get("Content-MD5")); m != "" {
-		vr.md5h = md5.New()
-		vr.wantMD5B64 = m
-	}
+	return vr, length, nil
+}
 
-	if vr.sha == nil && vr.md5h == nil {
-		return r
+func uploadBodyErrorResponse(c *fiber.Ctx, err error, resource string) (bool, error) {
+	switch {
+	case errors.Is(err, ErrContentSHA256Mismatch):
+		return true, writeError(c, fiber.StatusBadRequest, "XAmzContentSHA256Mismatch", err.Error(), resource)
+	case errors.Is(err, ErrBadDigest), errors.Is(err, ErrChecksumMismatch):
+		return true, writeError(c, fiber.StatusBadRequest, "BadDigest", err.Error(), resource)
+	case errors.Is(err, ErrInvalidDigest):
+		return true, writeError(c, fiber.StatusBadRequest, "InvalidDigest", err.Error(), resource)
+	case errors.Is(err, ErrInvalidChecksumHeader), errors.Is(err, ErrChecksumTrailerMissing):
+		return true, writeError(c, fiber.StatusBadRequest, "InvalidRequest", err.Error(), resource)
+	case errors.Is(err, ErrIncompleteBody):
+		return true, writeError(c, fiber.StatusBadRequest, "IncompleteBody", err.Error(), resource)
+	case errors.Is(err, ErrBodyExceedsDeclared):
+		return true, writeError(c, fiber.StatusBadRequest, "EntityTooLarge", err.Error(), resource)
+	case errors.Is(err, ErrDecodedLengthMissing):
+		return true, writeError(c, fiber.StatusLengthRequired, "MissingContentLength", err.Error(), resource)
+	case errors.Is(err, ErrDecodedLengthInvalid):
+		return true, writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), resource)
 	}
-
-	return vr
+	return false, nil
 }

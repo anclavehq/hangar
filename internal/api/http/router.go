@@ -26,7 +26,11 @@ func Router() *fiber.App {
 		ErrorHandler:                 response.ErrorHandler,
 	})
 
+	router.Use(middleware.SecurityHeaders())
+
 	router.Get("/healthz", handlers.Healthz)
+
+	router.Use(middleware.TrackActivity())
 
 	if config.MetricsEnabled() {
 		router.Use(metrics.Middleware("http"))
@@ -50,7 +54,7 @@ func Router() *fiber.App {
 
 	router.Get("/status", handlers.Status)
 
-	adminGroup := router.Group("/admin", middleware.RequireAdminToken())
+	adminGroup := router.Group("/admin", middleware.RequireAdminToken(), middleware.LimitBody(middleware.MaxJSONBodyBytes))
 	adminGroup.Get("/buckets", admin.ListBuckets)
 	adminGroup.Put("/buckets/:bucket", admin.CreateBucket)
 	adminGroup.Get("/buckets/:bucket", admin.GetBucket)
@@ -102,7 +106,7 @@ func Router() *fiber.App {
 	router.Get("/:bucket", middleware.RequireAuth(auth.PermRead), handlers.ListObjects)
 	router.Get("/:bucket/*", middleware.RequireAuth(auth.PermRead), handlers.Download)
 	router.Put("/:bucket/*", middleware.RequireAuth(auth.PermWrite), handlers.Upload)
-	router.Post("/:bucket/*", middleware.RequireAuth(auth.PermWrite), handlers.PostObject)
+	router.Post("/:bucket/*", middleware.RequireAuth(auth.PermWrite), middleware.LimitBody(middleware.MaxJSONBodyBytes), handlers.PostObject)
 	router.Delete("/:bucket/*", middleware.RequireAuth(auth.PermDelete), handlers.Delete)
 
 	router.Hooks().OnListen(func(data fiber.ListenData) error {

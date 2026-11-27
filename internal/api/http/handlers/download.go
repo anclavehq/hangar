@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"io"
+	"mime"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,7 @@ import (
 
 func Download(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
-	key, err := validation.ValidateKey(c, "*")
+	key, err := validation.ValidateKey(c)
 	if err != nil {
 		return err
 	}
@@ -69,7 +70,7 @@ func Download(c *fiber.Ctx) error {
 	}
 
 	c.Set("Content-Type", "application/octet-stream")
-	c.Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Set("Content-Disposition", contentDisposition(filename))
 	c.Set("Accept-Ranges", "bytes")
 
 	if rangeHeader == "" {
@@ -88,12 +89,10 @@ func Download(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusRequestedRangeNotSatisfiable, parseErr.Error())
 	}
 
-	chunkSize := int64(config.ChunkSize())
-	startIdx := int(start / chunkSize)
-	offsetInFirst := start % chunkSize
+	pos := object.LocateChunk(metadata, start, int64(config.ChunkSize()))
 
-	cr := object.NewChunkReaderAt(metadata, startIdx)
-	if err := cr.SkipBytes(offsetInFirst); err != nil {
+	cr := object.NewChunkReaderAt(metadata, pos.Index)
+	if err := cr.SkipBytes(pos.Offset); err != nil {
 		_ = cr.Close()
 		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to seek", err, "seek failed")
 	}
@@ -110,6 +109,14 @@ func Download(c *fiber.Ctx) error {
 	}
 
 	return nil
+}
+
+func contentDisposition(filename string) string {
+	if value := mime.FormatMediaType("attachment", map[string]string{"filename": filename}); value != "" {
+		return value
+	}
+
+	return "attachment"
 }
 
 func readCloserWrap(r io.Reader, c io.Closer) io.ReadCloser {

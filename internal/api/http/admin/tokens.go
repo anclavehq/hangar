@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/service/auth"
@@ -42,7 +43,7 @@ func CreateToken(c *fiber.Ctx) error {
 	recordAdmin(c, "token.create", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.ErrorWithLog(c, fiber.StatusBadRequest, err.Error(), err, "Failed to create token")
+		return response.ServiceError(c, err, "Failed to create token")
 	}
 
 	c.Status(fiber.StatusCreated)
@@ -83,7 +84,17 @@ func DeleteToken(c *fiber.Ctx) error {
 	if id == "" {
 		return response.Error(c, fiber.StatusBadRequest, "Missing token id")
 	}
-	err := auth.RevokeToken(id)
+
+	bucketName := c.Params("bucket")
+	tokens, err := auth.ListTokens(bucketName)
+	if err != nil {
+		return response.InternalError(c, err)
+	}
+	if !slices.ContainsFunc(tokens, func(t auth.Token) bool { return t.ID == id }) {
+		return response.Error(c, fiber.StatusNotFound, "Token not found")
+	}
+
+	err = auth.RevokeToken(id)
 
 	recordAdmin(c, "token.delete", "token", id, err)
 

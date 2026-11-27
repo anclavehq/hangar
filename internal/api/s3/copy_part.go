@@ -6,8 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/service/auth"
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 func parseCopySourceRange(h string) (start, end int64, ok bool, err error) {
@@ -39,7 +40,7 @@ func handleUploadPartCopy(c *fiber.Ctx, dstBucket, dstKey, uploadID string, part
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+dstBucket+"/"+dstKey)
 	}
 
-	if !keyAllowsBucket(c, srcBucket) {
+	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, srcBucket) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied to source bucket", "/"+srcBucket+"/"+srcKey)
 	}
 

@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/ioutils"
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 )
 
 const xmlContentType = "application/xml"
@@ -29,6 +29,8 @@ const (
 	maxDeleteObjects  = 1000
 	maxCompleteParts  = 10000
 )
+
+var minMultipartPartSize int64 = 5 << 20
 
 func writeXML(c *fiber.Ctx, status int, v any) error {
 	c.Set(fiber.HeaderContentType, xmlContentType)
@@ -150,6 +152,9 @@ func handleCreateBucket(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handlePutBucketRequestPayment(c)
 	}
+	if sub, ok := findBucketSubresource(c); ok {
+		return handleUnsupportedBucketSubresource(c, sub)
+	}
 
 	name := c.Params("bucket")
 
@@ -188,6 +193,9 @@ func handleDeleteBucket(c *fiber.Ctx) error {
 	}
 	if c.Request().URI().QueryArgs().Has("website") {
 		return handleDeleteBucketWebsite(c)
+	}
+	if sub, ok := findBucketSubresource(c); ok {
+		return handleUnsupportedBucketSubresource(c, sub)
 	}
 
 	name := c.Params("bucket")
@@ -255,7 +263,7 @@ func handleObjectPut(c *fiber.Ctx) error {
 
 func handleObjectPost(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if c.Request().URI().QueryArgs().Has("uploads") {
 		return handleInitiateMultipart(c, name, key)
@@ -297,12 +305,13 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 
 	sseReq = applyBucketDefaultSSE(bucketName, sseReq)
 
-	res, err := object.InitiateMultipart(&object.InitiateMultipartRequest{
-		Bucket:      bucketName,
-		Key:         key,
-		ContentType: string(c.Request().Header.ContentType()),
-		SSE:         sseReq,
-	})
+	initReq, errResp := initiateMultipartRequest(c, bucketName, key)
+	if errResp != nil {
+		return errResp()
+	}
+	initReq.SSE = sseReq
+
+	res, err := object.InitiateMultipart(initReq)
 	if err != nil {
 		if ok, r := sseErrorResponse(c, err, "/"+bucketName+"/"+key); ok {
 			return r
@@ -312,6 +321,9 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 
 	if sseReq != nil {
 		echoSSEResponse(c, sseReq.Algorithm, sseReq.CustomerKeyMD5)
+	}
+	if initReq.ChecksumAlgorithm != "" {
+		c.Set("x-amz-checksum-algorithm", strings.ToUpper(initReq.ChecksumAlgorithm))
 	}
 
 	return writeXML(c, fiber.StatusOK, InitiateMultipartUploadResult{
@@ -324,7 +336,7 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 
 func handleUploadPart(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, bucketName) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+key)
@@ -349,13 +361,13 @@ func handleUploadPart(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", sseErr.Error(), "/"+bucketName+"/"+key)
 	}
 
-	partBody, _ := requestBody(c)
-
-	partStreaming := false
-	if ah, ok := c.Locals("s3_auth").(*AuthHeader); ok && ah != nil && ah.Streaming {
-		partStreaming = true
+	partBody, partLength, bodyErr := prepareUploadBody(c)
+	if bodyErr != nil {
+		if ok, r := uploadBodyErrorResponse(c, bodyErr, "/"+bucketName+"/"+key); ok {
+			return r
+		}
+		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", bodyErr.Error(), "/"+bucketName+"/"+key)
 	}
-	partBody = maybeValidatingBody(c, partBody, partStreaming)
 
 	checksumAlgo, checksumVal := parseChecksum(c)
 
@@ -366,6 +378,8 @@ func handleUploadPart(c *fiber.Ctx) error {
 		PartNumber:        partNumber,
 		Body:              partBody,
 		SSE:               sseReq,
+		ContentLength:     partLength,
+		BodyMD5:           partBody.md5Digest(),
 		ChecksumAlgorithm: checksumAlgo,
 		ChecksumValue:     checksumVal,
 	})
@@ -377,10 +391,9 @@ func handleUploadPart(c *fiber.Ctx) error {
 			return writeError(c, fiber.StatusNotFound, "NoSuchUpload", err.Error(), "/"+bucketName+"/"+key)
 		case errors.Is(err, object.ErrInsufficientStorage):
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+bucketName+"/"+key)
-		case errors.Is(err, ErrContentSHA256Mismatch):
-			return writeError(c, fiber.StatusBadRequest, "XAmzContentSHA256Mismatch", err.Error(), "/"+bucketName+"/"+key)
-		case errors.Is(err, ErrBadDigest):
-			return writeError(c, fiber.StatusBadRequest, "BadDigest", err.Error(), "/"+bucketName+"/"+key)
+		}
+		if ok, r := uploadBodyErrorResponse(c, err, "/"+bucketName+"/"+key); ok {
+			return r
 		}
 		if ok, r := sseErrorResponse(c, err, "/"+bucketName+"/"+key); ok {
 			return r
@@ -430,15 +443,26 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		}
 	}
 
+	if tooSmall, err := firstUndersizedPart(bucketName, key, uploadID, parts); err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName+"/"+key)
+	} else if tooSmall != 0 {
+		return writeError(c, fiber.StatusBadRequest, "EntityTooSmall", fmt.Sprintf("Your proposed upload is smaller than the minimum allowed object size (part %d).", tooSmall), "/"+bucketName+"/"+key)
+	}
+
 	res, err := object.CompleteMultipart(&object.CompleteMultipartRequest{
 		Bucket:        bucketName,
 		Key:           key,
 		UploadID:      uploadID,
 		Parts:         parts,
 		ExpectedETags: expectedETags,
+		Conditions:    writeConditions(c),
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, object.ErrPreconditionFailed):
+			return writePreconditionFailed(c, "/"+bucketName+"/"+key)
+		case errors.Is(err, object.ErrObjectLockHeld):
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+key)
 		case errors.Is(err, object.ErrMultipartNotFound):
 			return writeError(c, fiber.StatusNotFound, "NoSuchUpload", err.Error(), "/"+bucketName+"/"+key)
 		case errors.Is(err, object.ErrNoPartsToComplete):
@@ -460,6 +484,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		c.Set("x-amz-version-id", res.VersionID)
 	}
 	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 
 	return writeXML(c, fiber.StatusOK, CompleteMultipartUploadResult{
 		Xmlns:    xmlNamespace,
@@ -470,9 +495,33 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 	})
 }
 
+func firstUndersizedPart(bucketName, key, uploadID string, parts []int) (int, error) {
+	if len(parts) < 2 {
+		return 0, nil
+	}
+
+	available, err := storage.ListMultipartParts(bucketName, key, uploadID)
+	if err != nil {
+		return 0, fmt.Errorf("list parts: %w", err)
+	}
+
+	sizes := make(map[int]int64, len(available))
+	for _, p := range available {
+		sizes[p.PartNumber] = p.Size
+	}
+
+	for _, n := range parts[:len(parts)-1] {
+		if size, ok := sizes[n]; ok && size < minMultipartPartSize {
+			return n, nil
+		}
+	}
+
+	return 0, nil
+}
+
 func handleAbortMultipart(c *fiber.Ctx, uploadID string) error {
 	bucketName := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermDelete) || !keyAllowsBucket(c, bucketName) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+key)
@@ -492,6 +541,11 @@ func handleListMultipartUploads(c *fiber.Ctx, bucketName string) error {
 	headers, err := storage.ScanBucketMultiparts(bucketName)
 	if err != nil {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName)
+	}
+
+	enc, ok := listEncoding(c)
+	if !ok {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "invalid encoding-type", "/"+bucketName)
 	}
 
 	prefix := c.Query("prefix")
@@ -514,11 +568,12 @@ func handleListMultipartUploads(c *fiber.Ctx, bucketName string) error {
 	out := ListMultipartUploadsResult{
 		Xmlns:          xmlNamespace,
 		Bucket:         bucketName,
-		KeyMarker:      keyMarker,
+		KeyMarker:      encodeListValue(enc, keyMarker),
 		UploadIDMarker: uploadIDMarker,
-		Prefix:         prefix,
-		Delimiter:      delim,
+		Prefix:         encodeListValue(enc, prefix),
+		Delimiter:      encodeListValue(enc, delim),
 		MaxUploads:     maxUploads,
+		EncodingType:   enc,
 	}
 
 	commonPrefixes := map[string]bool{}
@@ -552,7 +607,7 @@ func handleListMultipartUploads(c *fiber.Ctx, bucketName string) error {
 		}
 
 		out.Uploads = append(out.Uploads, MultipartUploadEntry{
-			Key:       h.Key,
+			Key:       encodeListValue(enc, h.Key),
 			UploadID:  h.UploadID,
 			Initiated: formatS3Time(h.CreatedAt),
 		})
@@ -564,7 +619,7 @@ func handleListMultipartUploads(c *fiber.Ctx, bucketName string) error {
 	}
 	sort.Strings(cps)
 	for _, p := range cps {
-		out.CommonPrefixes = append(out.CommonPrefixes, CommonPrefix{Prefix: p})
+		out.CommonPrefixes = append(out.CommonPrefixes, CommonPrefix{Prefix: encodeListValue(enc, p)})
 	}
 
 	return writeXML(c, fiber.StatusOK, out)
@@ -572,13 +627,27 @@ func handleListMultipartUploads(c *fiber.Ctx, bucketName string) error {
 
 func handleListParts(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, bucketName) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+key)
 	}
 
 	uploadID := c.Query("uploadId")
+
+	maxParts, ok := parseQueryLimit(c, "max-parts")
+	if !ok {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "max-parts must be a non-negative integer", "/"+bucketName+"/"+key)
+	}
+
+	marker := 0
+	if raw := c.Query("part-number-marker"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "part-number-marker must be a non-negative integer", "/"+bucketName+"/"+key)
+		}
+		marker = n
+	}
 
 	res, err := object.ListPartsService(bucketName, key, uploadID)
 	if err != nil {
@@ -589,40 +658,34 @@ func handleListParts(c *fiber.Ctx) error {
 	}
 
 	out := ListPartsResult{
-		Xmlns:    xmlNamespace,
-		Bucket:   bucketName,
-		Key:      key,
-		UploadID: uploadID,
+		Xmlns:            xmlNamespace,
+		Bucket:           bucketName,
+		Key:              key,
+		UploadID:         uploadID,
+		PartNumberMarker: marker,
+		MaxParts:         maxParts,
 	}
 
 	for _, p := range res.Parts {
+		if p.PartNumber <= marker {
+			continue
+		}
+
+		if len(out.Parts) >= maxParts {
+			out.IsTruncated = true
+			break
+		}
+
 		out.Parts = append(out.Parts, ListPart{
 			PartNumber:   p.PartNumber,
 			LastModified: formatS3Time(p.UploadedAt),
 			ETag:         p.ETag,
 			Size:         p.Size,
 		})
+		out.NextPartNumberMarker = p.PartNumber
 	}
 
 	return writeXML(c, fiber.StatusOK, out)
-}
-
-func requestBody(c *fiber.Ctx) (io.Reader, int64) {
-	stream := c.Request().BodyStream()
-	contentLength := int64(c.Request().Header.ContentLength())
-
-	if ah, ok := c.Locals("s3_auth").(*AuthHeader); ok && ah != nil && ah.Streaming {
-		decoded := int64(0)
-		if v := c.Get("x-amz-decoded-content-length"); v != "" {
-			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
-				decoded = n
-			}
-		}
-
-		return newChunkedReader(stream, ah), decoded
-	}
-
-	return stream, contentLength
 }
 
 func handleBucketPost(c *fiber.Ctx) error {
@@ -772,6 +835,9 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handleGetBucketRequestPayment(c)
 	}
+	if sub, ok := findBucketSubresource(c); ok && sub != "uploads" {
+		return handleUnsupportedBucketSubresource(c, sub)
+	}
 
 	name := c.Params("bucket")
 
@@ -839,6 +905,9 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 		MaxKeys:           maxKeys,
 	})
 	if err != nil {
+		if errors.Is(err, object.ErrInvalidContinuationToken) {
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "The continuation token provided is incorrect", "/"+name)
+		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 
@@ -846,6 +915,7 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	out.NextContinuationToken = res.NextContinuationToken
 	out.KeyCount = res.KeyCount
 
+	out.Contents = make([]Contents, 0, len(res.Objects))
 	for _, o := range res.Objects {
 		out.Contents = append(out.Contents, Contents{
 			Key:          encodeListValue(enc, o.Key),
@@ -864,7 +934,11 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 }
 
 func parseMaxKeys(c *fiber.Ctx) (int, bool) {
-	raw := c.Query("max-keys")
+	return parseQueryLimit(c, "max-keys")
+}
+
+func parseQueryLimit(c *fiber.Ctx, param string) (int, bool) {
+	raw := c.Query(param)
 	if raw == "" {
 		return 1000, true
 	}
@@ -898,14 +972,6 @@ func applyResponseOverrides(c *fiber.Ctx) {
 	}
 }
 
-func setCacheControl(c *fiber.Ctx, public bool) {
-	if public {
-		c.Set("Cache-Control", "public, max-age=3600")
-		return
-	}
-	c.Set("Cache-Control", "private, no-store")
-}
-
 func setObjectHeaders(c *fiber.Ctx, m *storage.Metadatas) {
 	c.Set("Content-Type", m.ContentType)
 	c.Set("ETag", m.ETag)
@@ -920,11 +986,12 @@ func setObjectHeaders(c *fiber.Ctx, m *storage.Metadatas) {
 	writeChecksumHeaders(c, m.ChecksumAlgorithm, m.ChecksumValue)
 	echoObjectLockHeaders(c, m)
 	writeTaggingCount(c, m.Tags)
+	writeStoredObjectHeaders(c, m.ObjectHeaders)
 }
 
 func handleHeadObject(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	anon := isAnonymous(c)
 	if !anon && (!hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name)) {
@@ -974,18 +1041,38 @@ func handleHeadObject(c *fiber.Ctx) error {
 		}
 	}
 
+	span, spanErr := resolveObjectSpan(m, c.Query("partNumber"), c.Get("Range"))
+	if spanErr != nil {
+		if spanErr.contentRange != "" {
+			c.Set("Content-Range", spanErr.contentRange)
+		}
+		return c.SendStatus(spanErr.status)
+	}
+
 	setObjectHeaders(c, m)
-	setCacheControl(c, info.Public)
+	setCacheControl(c, info.Public, m.CacheControl)
 	applyResponseOverrides(c)
-	c.Status(fiber.StatusOK)
-	c.Response().Header.SetContentLength(int(m.Size))
+
+	if span.partsCount > 0 {
+		c.Set("x-amz-mp-parts-count", strconv.Itoa(span.partsCount))
+	}
+
+	if !span.partial {
+		c.Status(fiber.StatusOK)
+		c.Response().Header.SetContentLength(int(m.Size))
+		return nil
+	}
+
+	c.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", span.start, span.end, m.Size))
+	c.Status(fiber.StatusPartialContent)
+	c.Response().Header.SetContentLength(int(span.end - span.start + 1))
 
 	return nil
 }
 
 func handleGetObject(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	anon := isAnonymous(c)
 	if !anon && (!hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name)) {
@@ -1051,86 +1138,116 @@ func handleGetObject(c *fiber.Ctx) error {
 	}
 
 	setObjectHeaders(c, m)
-	setCacheControl(c, info.Public)
+	setCacheControl(c, info.Public, m.CacheControl)
 	applyResponseOverrides(c)
 
-	if pn := c.Query("partNumber"); pn != "" {
-		return serveObjectPart(c, name, key, m, sseReq, pn)
-	}
-
-	rangeHeader := c.Get("Range")
-
-	if rangeHeader == "" || strings.Contains(rangeHeader, ",") {
-		reader, rErr := object.NewChunkReaderAtWithSSE(m, 0, sseReq)
-		if rErr != nil {
-			if ok, r := sseErrorResponse(c, rErr, "/"+name+"/"+key); ok {
-				return r
-			}
-			return writeError(c, fiber.StatusInternalServerError, "InternalError", rErr.Error(), "/"+name+"/"+key)
+	span, spanErr := resolveObjectSpan(m, c.Query("partNumber"), c.Get("Range"))
+	if spanErr != nil {
+		if spanErr.contentRange != "" {
+			c.Set("Content-Range", spanErr.contentRange)
 		}
-		ctx := c.Context()
-		return c.SendStream(ioutils.NewCancelableReader(ctx, io.NopCloser(reader)), int(m.Size))
+		return writeError(c, spanErr.status, spanErr.code, spanErr.message, "/"+name+"/"+key)
 	}
 
-	start, end, parseErr := parseRange(rangeHeader, m.Size)
-	if parseErr != nil {
-		c.Set("Content-Range", fmt.Sprintf("bytes */%d", m.Size))
-		return writeError(c, fiber.StatusRequestedRangeNotSatisfiable, "InvalidRange", parseErr.Error(), "/"+name+"/"+key)
+	if span.partsCount > 0 {
+		c.Set("x-amz-mp-parts-count", strconv.Itoa(span.partsCount))
 	}
 
-	return serveByteRange(c, name, key, m, sseReq, start, end)
+	if !span.partial {
+		return serveFullObject(c, name, key, m, sseReq)
+	}
+
+	return serveByteRange(c, name, key, m, sseReq, span.start, span.end)
 }
 
-func serveObjectPart(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq *object.SSERequest, pn string) error {
-	partNum, err := strconv.Atoi(pn)
+type objectSpan struct {
+	start      int64
+	end        int64
+	partial    bool
+	partsCount int
+}
+
+type objectSpanError struct {
+	status       int
+	code         string
+	message      string
+	contentRange string
+}
+
+func resolveObjectSpan(m *storage.Metadatas, partNumber, rangeHeader string) (objectSpan, *objectSpanError) {
+	if partNumber != "" {
+		return resolvePartSpan(m, partNumber)
+	}
+
+	if rangeHeader == "" {
+		return objectSpan{}, nil
+	}
+
+	start, end, err := parseRange(rangeHeader, m.Size)
+	switch {
+	case errors.Is(err, errRangeInvalid):
+		return objectSpan{}, nil
+	case err != nil:
+		return objectSpan{}, &objectSpanError{
+			status:       fiber.StatusRequestedRangeNotSatisfiable,
+			code:         "InvalidRange",
+			message:      "The requested range is not satisfiable",
+			contentRange: fmt.Sprintf("bytes */%d", m.Size),
+		}
+	}
+
+	return objectSpan{start: start, end: end, partial: true}, nil
+}
+
+func resolvePartSpan(m *storage.Metadatas, partNumber string) (objectSpan, *objectSpanError) {
+	partNum, err := strconv.Atoi(partNumber)
 	if err != nil || partNum < 1 {
-		return writeError(c, fiber.StatusBadRequest, "InvalidPartNumber", "invalid part number", "/"+name+"/"+key)
+		return objectSpan{}, &objectSpanError{status: fiber.StatusBadRequest, code: "InvalidPartNumber", message: "invalid part number"}
 	}
 
 	partCount := len(m.PartSizes)
 	if partCount == 0 {
 		if partNum != 1 {
-			return writeError(c, fiber.StatusRequestedRangeNotSatisfiable, "InvalidPartNumber", "object has a single part", "/"+name+"/"+key)
+			return objectSpan{}, &objectSpanError{status: fiber.StatusRequestedRangeNotSatisfiable, code: "InvalidPartNumber", message: "object has a single part"}
 		}
-		c.Set("x-amz-mp-parts-count", "1")
-		reader, rErr := object.NewChunkReaderAtWithSSE(m, 0, sseReq)
-		if rErr != nil {
-			if ok, r := sseErrorResponse(c, rErr, "/"+name+"/"+key); ok {
-				return r
-			}
-			return writeError(c, fiber.StatusInternalServerError, "InternalError", rErr.Error(), "/"+name+"/"+key)
-		}
-		ctx := c.Context()
-		return c.SendStream(ioutils.NewCancelableReader(ctx, io.NopCloser(reader)), int(m.Size))
+		return objectSpan{partsCount: 1}, nil
 	}
 
 	if partNum > partCount {
-		return writeError(c, fiber.StatusRequestedRangeNotSatisfiable, "InvalidPartNumber", "part number out of range", "/"+name+"/"+key)
+		return objectSpan{}, &objectSpanError{status: fiber.StatusRequestedRangeNotSatisfiable, code: "InvalidPartNumber", message: "part number out of range"}
 	}
 
 	var start int64
 	for i := 0; i < partNum-1; i++ {
 		start += m.PartSizes[i]
 	}
-	end := start + m.PartSizes[partNum-1] - 1
 
-	c.Set("x-amz-mp-parts-count", strconv.Itoa(partCount))
-	return serveByteRange(c, name, key, m, sseReq, start, end)
+	return objectSpan{start: start, end: start + m.PartSizes[partNum-1] - 1, partial: true, partsCount: partCount}, nil
+}
+
+func serveFullObject(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq *object.SSERequest) error {
+	reader, err := object.NewChunkReaderAtWithSSE(m, 0, sseReq)
+	if err != nil {
+		if ok, r := sseErrorResponse(c, err, "/"+name+"/"+key); ok {
+			return r
+		}
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
+	}
+
+	return c.SendStream(ioutils.NewCancelableReader(c.Context(), io.NopCloser(reader)), int(m.Size))
 }
 
 func serveByteRange(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq *object.SSERequest, start, end int64) error {
-	chunkSize := int64(config.ChunkSize())
-	startIdx := int(start / chunkSize)
-	offsetInFirst := start % chunkSize
+	pos := object.LocateChunk(m, start, int64(config.ChunkSize()))
 
-	cr, crErr := object.NewChunkReaderAtWithSSE(m, startIdx, sseReq)
+	cr, crErr := object.NewChunkReaderAtWithSSE(m, pos.Index, sseReq)
 	if crErr != nil {
 		if ok, r := sseErrorResponse(c, crErr, "/"+name+"/"+key); ok {
 			return r
 		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", crErr.Error(), "/"+name+"/"+key)
 	}
-	if err := cr.SkipBytes(offsetInFirst); err != nil {
+	if err := cr.SkipBytes(pos.Offset); err != nil {
 		_ = cr.Close()
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", "seek failed", "/"+name+"/"+key)
 	}
@@ -1147,7 +1264,7 @@ func serveByteRange(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq
 
 func handlePutObject(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
@@ -1162,7 +1279,7 @@ func handlePutObject(c *fiber.Ctx) error {
 	}
 
 	if st := checkConditionalWrite(c, name, key, object.GetMetadata); st != 0 {
-		return writeError(c, st, "PreconditionFailed", "At least one of the preconditions you specified did not hold", "/"+name+"/"+key)
+		return writePreconditionFailed(c, "/"+name+"/"+key)
 	}
 
 	sseReq, sseErr := parseSSERequest(c)
@@ -1175,27 +1292,23 @@ func handlePutObject(c *fiber.Ctx) error {
 
 	sseReq = applyBucketDefaultSSE(name, sseReq)
 
-	retention, legalHold, lockErr := parseObjectLockPutHeaders(c)
-	if lockErr != nil {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", lockErr.Error(), "/"+name+"/"+key)
+	retention, legalHold, lockResp := objectLockFields(c, name, key)
+	if lockResp != nil {
+		return lockResp()
 	}
 
-	binfo, _ := bucket.GetBucket(name)
-	if (retention != nil || legalHold) && (binfo == nil || !binfo.ObjectLockEnabled) {
-		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", "Object Lock not enabled on bucket", "/"+name+"/"+key)
-	}
-	if binfo != nil && binfo.ObjectLockEnabled {
-		applied, _ := object.ApplyDefaultRetentionIfMissing(name, retention)
-		retention = applied
+	headers, headersErr := objectHeadersFromRequest(c)
+	if headersErr != nil {
+		return metadataTooLargeResponse(c, headersErr, "/"+name+"/"+key)
 	}
 
-	bodyStream, contentLength := requestBody(c)
-
-	streaming := false
-	if ah, ok := c.Locals("s3_auth").(*AuthHeader); ok && ah != nil && ah.Streaming {
-		streaming = true
+	bodyStream, contentLength, bodyErr := prepareUploadBody(c)
+	if bodyErr != nil {
+		if ok, r := uploadBodyErrorResponse(c, bodyErr, "/"+name+"/"+key); ok {
+			return r
+		}
+		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", bodyErr.Error(), "/"+name+"/"+key)
 	}
-	bodyStream = maybeValidatingBody(c, bodyStream, streaming)
 
 	checksumAlgo, checksumVal := parseChecksum(c)
 
@@ -1211,10 +1324,14 @@ func handlePutObject(c *fiber.Ctx) error {
 		ContentLength:       contentLength,
 		ContentType:         string(c.Request().Header.ContentType()),
 		SSE:                 sseReq,
+		BodyMD5:             bodyStream.md5Digest(),
 		ChecksumAlgorithm:   checksumAlgo,
 		ChecksumValue:       checksumVal,
 		ObjectLockLegalHold: legalHold,
 		Tags:                tags,
+		Headers:             headers,
+		Conditions:          writeConditions(c),
+		DeferObjectHash:     true,
 	}
 	if retention != nil {
 		putReq.ObjectLockMode = retention.Mode
@@ -1223,6 +1340,9 @@ func handlePutObject(c *fiber.Ctx) error {
 
 	res, err := object.PutObject(putReq)
 	if err != nil {
+		if errors.Is(err, object.ErrPreconditionFailed) {
+			return writePreconditionFailed(c, "/"+name+"/"+key)
+		}
 		if errors.Is(err, object.ErrQuotaExceeded) {
 			return writeError(c, fiber.StatusRequestEntityTooLarge, "EntityTooLarge", "Quota exceeded", "/"+name+"/"+key)
 		}
@@ -1235,11 +1355,8 @@ func handlePutObject(c *fiber.Ctx) error {
 		if errors.Is(err, object.ErrObjectLockHeld) {
 			return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+name+"/"+key)
 		}
-		if errors.Is(err, ErrContentSHA256Mismatch) {
-			return writeError(c, fiber.StatusBadRequest, "XAmzContentSHA256Mismatch", err.Error(), "/"+name+"/"+key)
-		}
-		if errors.Is(err, ErrBadDigest) {
-			return writeError(c, fiber.StatusBadRequest, "BadDigest", err.Error(), "/"+name+"/"+key)
+		if ok, r := uploadBodyErrorResponse(c, err, "/"+name+"/"+key); ok {
+			return r
 		}
 		if ok, r := sseErrorResponse(c, err, "/"+name+"/"+key); ok {
 			return r
@@ -1264,11 +1381,17 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+dstBucket+"/"+dstKey)
 	}
 
-	if !keyAllowsBucket(c, srcBucket) {
+	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, srcBucket) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied to source bucket", "/"+srcBucket+"/"+srcKey)
 	}
 
-	directive := strings.ToUpper(c.Get("x-amz-metadata-directive"))
+	copyReq, errResp := copyObjectRequest(c, dstBucket, dstKey)
+	if errResp != nil {
+		return errResp()
+	}
+	copyReq.SrcBucket = srcBucket
+	copyReq.SrcKey = srcKey
+	copyReq.SrcVersion = srcVersion
 
 	srcSSE, srcErr := parseCopySourceSSERequest(c)
 	if srcErr != nil {
@@ -1285,22 +1408,19 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 		}
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", dstErr.Error(), "/"+dstBucket+"/"+dstKey)
 	}
+	copyReq.SrcSSE = srcSSE
+	copyReq.DstSSE = dstSSE
 
-	res, err := object.CopyObject(&object.CopyObjectRequest{
-		SrcBucket:         srcBucket,
-		SrcKey:            srcKey,
-		SrcVersion:        srcVersion,
-		DstBucket:         dstBucket,
-		DstKey:            dstKey,
-		MetadataDirective: directive,
-		ContentType:       string(c.Request().Header.ContentType()),
-		SrcSSE:            srcSSE,
-		DstSSE:            dstSSE,
-		Conditions:        parseCopyConditions(c),
-	})
+	res, err := object.CopyObject(copyReq)
 	if err != nil {
 		if errors.Is(err, object.ErrCopyPreconditionFailed) {
-			return writeError(c, fiber.StatusPreconditionFailed, "PreconditionFailed", "At least one of the preconditions you specified did not hold", "/"+srcBucket+"/"+srcKey)
+			return writePreconditionFailed(c, "/"+srcBucket+"/"+srcKey)
+		}
+		if errors.Is(err, object.ErrPreconditionFailed) {
+			return writePreconditionFailed(c, "/"+dstBucket+"/"+dstKey)
+		}
+		if errors.Is(err, object.ErrObjectLockHeld) {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+dstBucket+"/"+dstKey)
 		}
 		if errors.Is(err, object.ErrCopySourceNotFound) {
 			return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+srcBucket+"/"+srcKey)
@@ -1363,7 +1483,7 @@ func parseCopySource(src string) (bucket, key, version string, err error) {
 
 func handleDeleteObject(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	key := c.Params("*")
+	key := objectKey(c)
 
 	if !hasPerm(c, auth.PermDelete) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
@@ -1401,68 +1521,84 @@ func handleDeleteObject(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+var (
+	errRangeInvalid        = errors.New("invalid range header")
+	errRangeNotSatisfiable = errors.New("range not satisfiable")
+)
+
 func parseRange(h string, size int64) (int64, int64, error) {
-	if !strings.HasPrefix(h, "bytes=") {
-		return 0, 0, fmt.Errorf("invalid range")
+	spec, ok := strings.CutPrefix(h, "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return 0, 0, errRangeInvalid
 	}
 
-	spec := strings.TrimPrefix(h, "bytes=")
-	if strings.Contains(spec, ",") {
-		return 0, 0, fmt.Errorf("multiple ranges not supported")
+	startStr, endStr, found := strings.Cut(spec, "-")
+	if !found {
+		return 0, 0, errRangeInvalid
 	}
 
-	dash := strings.IndexByte(spec, '-')
-	if dash < 0 {
-		return 0, 0, fmt.Errorf("invalid range")
-	}
-
-	startStr := strings.TrimSpace(spec[:dash])
-	endStr := strings.TrimSpace(spec[dash+1:])
+	startStr = strings.TrimSpace(startStr)
+	endStr = strings.TrimSpace(endStr)
 
 	if startStr == "" {
-		if endStr == "" {
-			return 0, 0, fmt.Errorf("invalid range")
-		}
-
-		suffix, err := strconv.ParseInt(endStr, 10, 64)
-		if err != nil || suffix <= 0 {
-			return 0, 0, fmt.Errorf("invalid range")
-		}
-
-		if suffix > size {
-			suffix = size
-		}
-		return size - suffix, size - 1, nil
+		return parseSuffixRange(endStr, size)
 	}
 
-	start, err := strconv.ParseInt(startStr, 10, 64)
-	if err != nil || start < 0 {
-		return 0, 0, fmt.Errorf("invalid range")
+	start, err := parseRangeBound(startStr)
+	if err != nil {
+		return 0, 0, err
 	}
 
-	var end int64
-	if endStr == "" {
-		end = size - 1
-	} else {
-		end, err = strconv.ParseInt(endStr, 10, 64)
+	end := size - 1
+	if endStr != "" {
+		end, err = parseRangeBound(endStr)
 		if err != nil {
-			return 0, 0, fmt.Errorf("invalid range")
+			return 0, 0, err
+		}
+		if end < start {
+			return 0, 0, errRangeInvalid
 		}
 	}
 
 	if start >= size {
-		return 0, 0, fmt.Errorf("range not satisfiable")
+		return 0, 0, errRangeNotSatisfiable
 	}
 
 	if end >= size {
 		end = size - 1
 	}
 
-	if start > end {
-		return 0, 0, fmt.Errorf("range not satisfiable")
+	return start, end, nil
+}
+
+func parseSuffixRange(suffixStr string, size int64) (int64, int64, error) {
+	suffix, err := parseRangeBound(suffixStr)
+	if err != nil {
+		return 0, 0, err
 	}
 
-	return start, end, nil
+	if suffix == 0 || size == 0 {
+		return 0, 0, errRangeNotSatisfiable
+	}
+
+	if suffix > size {
+		suffix = size
+	}
+
+	return size - suffix, size - 1, nil
+}
+
+func parseRangeBound(s string) (int64, error) {
+	if s == "" || strings.TrimLeft(s, "0123456789") != "" {
+		return 0, errRangeInvalid
+	}
+
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, errRangeInvalid
+	}
+
+	return n, nil
 }
 
 func readCloserWrap(r io.Reader, c io.Closer) io.ReadCloser {

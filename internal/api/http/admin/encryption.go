@@ -51,7 +51,7 @@ func GetBucketEncryption(c *fiber.Ctx) error {
 		if errors.Is(err, bucketService.ErrEncryptionNotFound) {
 			return response.Error(c, fiber.StatusNotFound, err.Error())
 		}
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -63,7 +63,7 @@ func DeleteBucketEncryption(c *fiber.Ctx) error {
 	recordAdmin(c, "encryption.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

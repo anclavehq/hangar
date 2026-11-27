@@ -32,11 +32,6 @@ type ChunkHandler interface {
 	DeleteChunkReplica(hash string) error
 }
 
-type RefcountHandler interface {
-	IncRefs(opID string, hashes []string) error
-	DecRefs(opID string, hashes []string) error
-}
-
 type LayoutHandler interface {
 	GetLayout(version uint64) ([]byte, error)
 }
@@ -60,7 +55,6 @@ type Server struct {
 	bridge   Bridge
 	Metadata MetadataHandler
 	Chunks   ChunkHandler
-	Refs     RefcountHandler
 	Layout   LayoutHandler
 	KV       KVHandler
 	Catchup  CatchupHandler

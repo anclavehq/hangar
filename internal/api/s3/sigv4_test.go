@@ -321,7 +321,7 @@ func TestRequestFromHTTP(t *testing.T) {
 	}
 	req.Header.Set("X-Amz-Date", "20260515T120000Z")
 	r := RequestFromHTTP(req)
-	if r.Method != "GET" || r.Path != "/foo%20bar" || r.RawQuery != "b=2&a=1" {
+	if r.Method != "GET" || r.Path != "/foo bar" || r.RawQuery != "b=2&a=1" {
 		t.Fatalf("got %+v", r)
 	}
 	if r.Headers.Get("Host") != "example.com" {

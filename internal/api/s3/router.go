@@ -3,14 +3,17 @@ package s3
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
+	"github.com/sowahq/hangar/internal/api/objectkey"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/metrics"
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
+	"github.com/sowahq/hangar/internal/storage"
 	"github.com/valyala/fasthttp"
 )
 
@@ -24,11 +27,16 @@ func adaptRequest(c *fiber.Ctx) *Request {
 		h.Set("Host", string(c.Request().Host()))
 	}
 
-	path := string(c.Request().URI().Path())
+	rawPath := string(c.Request().URI().PathOriginal())
 	if v := c.Context().UserValue(vhOrigPathKey); v != nil {
 		if s, ok := v.(string); ok {
-			path = s
+			rawPath = s
 		}
+	}
+
+	path, err := url.PathUnescape(rawPath)
+	if err != nil {
+		path = rawPath
 	}
 
 	return &Request{
@@ -39,25 +47,31 @@ func adaptRequest(c *fiber.Ctx) *Request {
 	}
 }
 
-func sigv4Middleware(now func() time.Time) fiber.Handler {
-	lookup := func(accessKeyID string) (string, error) {
-		k, err := auth.GetS3Key(accessKeyID)
-		if err != nil {
-			return "", err
-		}
-		return k.SecretKey, nil
+const objectKeyLocal = "s3_object_key"
+
+func objectKeyMiddleware(c *fiber.Ctx) error {
+	key, err := objectkey.FromPath(c.Path())
+	if err != nil {
+		return writeError(c, fiber.StatusBadRequest, "InvalidURI", "Couldn't parse the specified URI.", c.Path())
 	}
 
+	c.Locals(objectKeyLocal, key)
+	return c.Next()
+}
+
+func objectKey(c *fiber.Ctx) string {
+	key, _ := c.Locals(objectKeyLocal).(string)
+	return key
+}
+
+func sigv4Middleware(now func() time.Time) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if c.Method() == fiber.MethodOptions {
 			return c.Next()
 		}
 
-		if c.Method() == fiber.MethodPost {
-			ct := string(c.Request().Header.ContentType())
-			if strings.HasPrefix(ct, "multipart/form-data") {
-				return c.Next()
-			}
+		if isPostPolicyUpload(c) {
+			return c.Next()
 		}
 
 		if c.Get(fiber.HeaderAuthorization) == "" && c.Query("X-Amz-Signature") == "" {
@@ -70,13 +84,22 @@ func sigv4Middleware(now func() time.Time) fiber.Handler {
 
 		req := adaptRequest(c)
 
+		var k *auth.S3Key
+		lookup := func(accessKeyID string) (string, error) {
+			key, err := auth.GetS3Key(accessKeyID)
+			if err != nil {
+				return "", err
+			}
+			k = key
+			return key.SecretKey, nil
+		}
+
 		ah, err := Verify(req, lookup, now())
 		if err != nil {
 			return s3AuthError(c, err)
 		}
 
-		k, err := auth.GetS3Key(ah.AccessKeyID)
-		if err != nil {
+		if k == nil || k.AccessKeyID != ah.AccessKeyID {
 			return writeError(c, fiber.StatusForbidden, "InvalidAccessKeyId", "unknown access key", c.Path())
 		}
 
@@ -84,6 +107,23 @@ func sigv4Middleware(now func() time.Time) fiber.Handler {
 		c.Locals("s3_auth", ah)
 		return c.Next()
 	}
+}
+
+func isPostPolicyUpload(c *fiber.Ctx) bool {
+	if c.Method() != fiber.MethodPost {
+		return false
+	}
+
+	if !strings.HasPrefix(string(c.Request().Header.ContentType()), "multipart/form-data") {
+		return false
+	}
+
+	if c.Get(fiber.HeaderAuthorization) != "" || len(c.Request().URI().QueryString()) > 0 {
+		return false
+	}
+
+	bucketName := strings.TrimSuffix(strings.TrimPrefix(c.Path(), "/"), "/")
+	return bucketName != "" && !strings.Contains(bucketName, "/")
 }
 
 func s3AuthError(c *fiber.Ctx, err error) error {
@@ -95,6 +135,8 @@ func s3AuthError(c *fiber.Ctx, err error) error {
 	case errors.Is(err, ErrSigV4ClockSkew):
 		return writeError(c, fiber.StatusForbidden, "RequestTimeTooSkewed", err.Error(), c.Path())
 	case errors.Is(err, ErrSigV4Expired):
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), c.Path())
+	case errors.Is(err, ErrSigV4UnsignedHeaders):
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), c.Path())
 	case errors.Is(err, ErrSigV4ExpiresOutOfRange):
 		return writeError(c, fiber.StatusBadRequest, "AuthorizationQueryParametersError", err.Error(), c.Path())
@@ -146,6 +188,11 @@ func Listen(app *fiber.App, addr string) error {
 	return server.ListenAndServe(addr)
 }
 
+func activityMiddleware(c *fiber.Ctx) error {
+	defer storage.BeginActivity()()
+	return c.Next()
+}
+
 func NewRouter(now func() time.Time) *fiber.App {
 	app := fiber.New(fiber.Config{
 		BodyLimit:                    0,
@@ -160,10 +207,12 @@ func NewRouter(now func() time.Time) *fiber.App {
 		app.Use(metrics.Middleware("s3"))
 	}
 
+	app.Use(activityMiddleware)
 	app.Use(securityHeadersMiddleware)
 	app.Use(accessLogMiddleware)
-	app.Use(sigv4Middleware(now))
+	app.Use(objectKeyMiddleware)
 	app.Use(corsResponseMiddleware)
+	app.Use(sigv4Middleware(now))
 
 	app.Options("/:bucket", handleCORSPreflight)
 	app.Options("/:bucket/*", handleCORSPreflight)

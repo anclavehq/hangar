@@ -106,7 +106,7 @@ func ClusterAntiEntropyRun(c *fiber.Ctx) error {
 	}
 	stats, err := rt.RunAntiEntropy(c.UserContext())
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{
 		"scanned":       stats.Scanned,
@@ -129,7 +129,7 @@ func ClusterDeepScrubRun(c *fiber.Ctx) error {
 	}
 	stats, err := rt.RunDeepScrub(c.UserContext())
 	if err != nil {
-		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+		return response.InternalError(c, err)
 	}
 	return response.JSON(c, fiber.Map{
 		"scanned":     stats.Scanned,
