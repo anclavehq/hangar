@@ -92,6 +92,7 @@ func cfgFor(dir, nodeID string, apiPort, s3Port, rpcPort int, seedAddr, secretB6
 	}
 	return fmt.Sprintf(`data_directory = "%s"
 [api]
+allow_unauthenticated_admin = true
 bind_addr = ":%d"
 [storage]
 chunk_size = 4194304

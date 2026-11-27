@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="${OUT:-$ROOT/docs/bench/$(date +%Y%m%d-%H%M%S)}"
+WARP="${WARP:-warp}"
+RUSTFS_IMAGE="${RUSTFS_IMAGE:-rustfs/rustfs:1.0.7}"
+HANGAR_IMAGE="${HANGAR_IMAGE:-hangar:bench}"
+DURATION="${DURATION:-5s}"
+ROUNDS="${ROUNDS:-3}"
+CPUS="${CPUS:-2}"
+MEMORY="${MEMORY:-2g}"
+TARGETS="${TARGETS:-hangar rustfs}"
+ACCESS_KEY="benchaccesskey"
+SECRET_KEY="$(openssl rand -hex 20)"
+HANGAR_ADMIN_TOKEN="$(openssl rand -hex 24)"
+API_PORT=19180
+declare -A S3_PORTS=([hangar]=19100 [rustfs]=19200)
+declare -A ACCESS_KEYS=()
+declare -A SECRET_KEYS=()
+
+WORKLOADS=(
+  "put 4KiB 32 0"
+  "get 4KiB 32 2500"
+  "put 1MiB 16 0"
+  "get 1MiB 16 500"
+  "put 64MiB 4 0"
+  "get 64MiB 4 40"
+  "list 1KiB 8 10000"
+)
+
+mkdir -p "$OUT"
+command -v "$WARP" >/dev/null || { echo "warp not found, set WARP=/path/to/warp" >&2; exit 1; }
+
+if [[ "$(uname)" == "Darwin" && -z "${BENCH_CAFFEINATED:-}" ]]; then
+  BENCH_CAFFEINATED=1 exec caffeinate -dimsu "$0" "$@"
+fi
+
+record_host() {
+  {
+    echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "rounds: $ROUNDS"
+    echo "duration: $DURATION"
+    echo "load: $(uptime | sed 's/.*load averages*: //')"
+    if command -v pmset >/dev/null; then
+      echo "power: $(pmset -g batt | head -1 | sed "s/Now drawing from //; s/'//g")"
+      echo "low_power_mode: $(pmset -g | awk '$1 == "lowpowermode" { print $2 }')"
+    fi
+    echo "docker_cpus: $(docker info --format '{{.NCPU}}')"
+  } >"$OUT/host.txt"
+}
+
+warn_noisy_host() {
+  if grep -q 'power: Battery' "$OUT/host.txt" || grep -q 'low_power_mode: 1' "$OUT/host.txt"; then
+    echo "warning: host on battery or low power mode, results will be noisy" >&2
+  fi
+}
+
+cleanup() {
+  docker unpause bench-hangar bench-rustfs >/dev/null 2>&1 || true
+  docker rm -f bench-hangar bench-rustfs >/dev/null 2>&1 || true
+  docker volume rm -f bench-hangar-data bench-rustfs-data >/dev/null 2>&1 || true
+}
+
+HANGAR_IMAGE_BUILT=""
+trap cleanup EXIT
+
+wait_for_port() {
+  local url="$1" start end
+  start=$(python3 -c 'import time; print(time.time())')
+  for _ in $(seq 1 300); do
+    if curl -s -o /dev/null --max-time 1 "$url"; then
+      end=$(python3 -c 'import time; print(time.time())')
+      python3 -c "print(round($end - $start, 2))"
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "timeout waiting for $url" >&2
+  return 1
+}
+
+memory_mib() {
+  docker stats --no-stream --format '{{.MemUsage}}' "$1" | awk '{print $1}' | python3 -c '
+import sys, re
+v = sys.stdin.read().strip()
+m = re.match(r"([\d.]+)([KMG]i?B)", v)
+units = {"KiB": 1/1024, "MiB": 1, "GiB": 1024, "KB": 1/1024, "MB": 1, "GB": 1024}
+print(round(float(m.group(1)) * units[m.group(2)], 1) if m else "n/a")'
+}
+
+anon_memory_mib() {
+  docker exec "$1" cat /sys/fs/cgroup/memory.stat | LC_ALL=C awk '$1 == "anon" { printf "%.1f\n", $2 / 1048576 }'
+}
+
+workload_selected() {
+  [[ -z "${WORKLOADS_FILTER:-}" || " $WORKLOADS_FILTER " == *" $1 "* ]]
+}
+
+start_hangar() {
+  local platform
+  platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+  if [[ -z "$HANGAR_IMAGE_BUILT" ]]; then
+    docker build -q -t "$HANGAR_IMAGE" \
+      --build-arg BUILDPLATFORM="$platform" \
+      --build-arg TARGETOS="${platform%/*}" --build-arg TARGETARCH="${platform#*/}" \
+      "$ROOT" >/dev/null
+    HANGAR_IMAGE_BUILT=1
+  fi
+  docker volume create bench-hangar-data >/dev/null
+
+  local config
+  config=$(cat <<EOF
+data_directory = "/data/store"
+
+[api]
+bind_addr = "0.0.0.0:8080"
+admin_token = "$HANGAR_ADMIN_TOKEN"
+
+[storage]
+chunk_size = 4194304
+enable_compression = true
+
+[garbage_collection]
+interval_hours = 24
+
+[s3]
+enabled = true
+bind_addr = "0.0.0.0:9000"
+region = "us-east-1"
+EOF
+)
+  docker run -i --rm -v bench-hangar-data:/data --entrypoint sh "$HANGAR_IMAGE" -c "cat > /data/config.toml" <<<"$config"
+
+  docker run -d --name bench-hangar --cpus "$CPUS" --memory "$MEMORY" \
+    ${HANGAR_GOMEMLIMIT:+-e GOMEMLIMIT="$HANGAR_GOMEMLIMIT"} \
+    -p "127.0.0.1:${S3_PORTS[hangar]}:9000" -p "127.0.0.1:$API_PORT:8080" \
+    -v bench-hangar-data:/data "$HANGAR_IMAGE" server -c /data/config.toml >/dev/null
+  wait_for_port "http://127.0.0.1:$API_PORT/healthz" >"$OUT/hangar.startup"
+
+  local key_json
+  key_json=$(curl -fsS -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" -H "Content-Type: application/json" \
+    "http://127.0.0.1:$API_PORT/admin/s3keys" -d '{"permissions":["read","write","delete","admin"]}')
+  ACCESS_KEYS[hangar]=$(printf '%s' "$key_json" | sed -n 's/.*"access_key_id":"\([^"]*\)".*/\1/p')
+  SECRET_KEYS[hangar]=$(printf '%s' "$key_json" | sed -n 's/.*"secret_key":"\([^"]*\)".*/\1/p')
+  docker image inspect "$HANGAR_IMAGE" --format '{{.Size}}' >"$OUT/hangar.image"
+}
+
+start_rustfs() {
+  docker volume create bench-rustfs-data >/dev/null
+  docker run -d --name bench-rustfs --cpus "$CPUS" --memory "$MEMORY" \
+    -p "127.0.0.1:${S3_PORTS[rustfs]}:9000" \
+    -e RUSTFS_ACCESS_KEY="$ACCESS_KEY" -e RUSTFS_SECRET_KEY="$SECRET_KEY" \
+    -v bench-rustfs-data:/data "$RUSTFS_IMAGE" >/dev/null
+  wait_for_port "http://127.0.0.1:${S3_PORTS[rustfs]}/" >"$OUT/rustfs.startup"
+  ACCESS_KEYS[rustfs]="$ACCESS_KEY"
+  SECRET_KEYS[rustfs]="$SECRET_KEY"
+  docker image inspect "$RUSTFS_IMAGE" --format '{{.Size}}' >"$OUT/rustfs.image"
+}
+
+run_workload() {
+  local target="$1" op="$2" size="$3" concurrency="$4" objects="$5"
+  local name="$target-$op-$size" peak=0 sampler
+
+  (
+    while true; do
+      memory_mib "bench-$target" >>"$ROUND_OUT/$name.mem" 2>/dev/null || true
+      anon_memory_mib "bench-$target" >>"$ROUND_OUT/$name.anon" 2>/dev/null || true
+      sleep 2
+    done
+  ) &
+  sampler=$!
+
+  local extra=()
+  if [[ "$objects" != "0" ]]; then
+    extra+=(--objects "$objects")
+  fi
+  if [[ "$op" != "list" ]]; then
+    extra+=(--noprefix)
+  fi
+  if [[ "$op" == "get" ]]; then
+    extra+=(--noclear)
+    if [[ -n "${PREPARED[$target-$size]:-}" ]]; then
+      extra+=(--list-existing)
+    fi
+    PREPARED[$target-$size]=1
+  fi
+
+  "$WARP" "$op" --host "127.0.0.1:${S3_PORTS[$target]}" --access-key "${ACCESS_KEYS[$target]}" --secret-key "${SECRET_KEYS[$target]}" \
+    --bucket "bench-$op-$(echo "$size" | tr '[:upper:]' '[:lower:]')" --obj.size "$size" \
+    --concurrent "$concurrency" --duration "$DURATION" --lookup path \
+    --benchdata "$ROUND_OUT/$name" "${extra[@]}" >"$ROUND_OUT/$name.txt" 2>&1 || echo "warp $name failed" >&2
+
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
+}
+
+declare -A PREPARED=()
+
+pause_target() {
+  docker pause "bench-$1" >/dev/null
+}
+
+resume_target() {
+  docker unpause "bench-$1" >/dev/null
+}
+
+start_target() {
+  local target="$1"
+
+  "start_$target"
+  sleep 3
+  memory_mib "bench-$target" >"$OUT/$target.idle-mem"
+  anon_memory_mib "bench-$target" >"$OUT/$target.idle-anon"
+  pause_target "$target"
+}
+
+ordered_targets() {
+  local turn="$1"
+  if (( turn % 2 == 0 )); then
+    echo "$TARGETS" | awk '{ for (i = NF; i > 0; i--) printf "%s ", $i }'
+  else
+    echo "$TARGETS"
+  fi
+}
+
+record_host
+warn_noisy_host
+cleanup
+
+for target in $TARGETS; do
+  start_target "$target"
+done
+
+turn=0
+for round in $(seq 1 "$ROUNDS"); do
+  ROUND_OUT="$OUT/r$round"
+  mkdir -p "$ROUND_OUT"
+
+  for w in "${WORKLOADS[@]}"; do
+    read -r op size concurrency objects <<<"$w"
+    workload_selected "$op-$size" || continue
+
+    turn=$((turn + 1))
+    for target in $(ordered_targets "$turn"); do
+      echo "round $round/$ROUNDS: $op-$size on $target" >&2
+      resume_target "$target"
+      run_workload "$target" "$op" "$size" "$concurrency" "$objects"
+      pause_target "$target"
+    done
+  done
+done
+
+for target in $TARGETS; do
+  docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}} running={{.State.Running}}' "bench-$target" >"$OUT/$target.state" 2>/dev/null || echo "missing" >"$OUT/$target.state"
+done
+
+python3 "$ROOT/tools/bench/summarize.py" "$OUT" | tee "$OUT/summary.md"

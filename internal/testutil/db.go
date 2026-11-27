@@ -9,9 +9,9 @@ import (
 	"github.com/sowahq/hangar/internal/database"
 )
 
-func SetupDB(t *testing.T) {
+func SetupDB(t testing.TB) {
 	t.Helper()
-	if err := database.Init(t.TempDir(), true); err != nil {
+	if err := database.Init(t.TempDir(), false); err != nil {
 		t.Fatalf("database.Init: %v", err)
 	}
 	t.Cleanup(func() {
@@ -33,6 +33,7 @@ bind_addr = ":0"
 [storage]
 chunk_size = 1024
 enable_compression = false
+sync_writes = false
 
 [garbage_collection]
 interval_hours = 24

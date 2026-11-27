@@ -1,4 +1,4 @@
-.PHONY: build test test-race vet fmt run docker docker-run clean tidy install proto help
+.PHONY: build test test-race vet fmt run docker docker-run clean tidy install proto interop check help
 
 BINARY := hangar
 PKG    := ./...
@@ -20,6 +20,12 @@ test-race: ## Run tests with race detector
 
 vet: ## Run go vet
 	go vet $(PKG)
+
+interop: ## Run the S3 interop suite against a throwaway local server
+	tools/s3interop/run.sh
+
+check: vet ## Run vet, then race tests and S3 interop in parallel
+	$(MAKE) --no-print-directory -j2 test-race interop
 
 fmt: ## Format code
 	go fmt $(PKG)

@@ -8,15 +8,19 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
@@ -168,6 +172,96 @@ func main() {
 		} else {
 			step("GetObject(mp)", gerr, "")
 		}
+
+		partSize := int64(5 * 1024 * 1024)
+		ranges := [][2]int64{
+			{4*1024*1024 + 10, 4*1024*1024 + 99},
+			{partSize + 10, partSize + 4096},
+			{partSize - 100, partSize + 100},
+			{2*partSize + 1, int64(len(mpData)) - 1},
+		}
+		for _, r := range ranges {
+			op := fmt.Sprintf("GetObject(mp Range %d-%d)", r[0], r[1])
+			spec := fmt.Sprintf("bytes=%d-%d", r[0], r[1])
+			gr, rerr := cli.GetObject(ctx, &s3.GetObjectInput{Bucket: &bucket, Key: &mpKey, Range: &spec})
+			if rerr != nil {
+				step(op, rerr, "")
+				continue
+			}
+			b, _ := io.ReadAll(gr.Body)
+			_ = gr.Body.Close()
+			if !bytes.Equal(b, mpData[r[0]:r[1]+1]) {
+				step(op, fmt.Errorf("wrong bytes (len=%d)", len(b)), "")
+				continue
+			}
+			step(op, nil, "bytesOK")
+		}
+
+		hp, hperr := cli.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &bucket, Key: &mpKey, PartNumber: aws.Int32(2)})
+		switch {
+		case hperr != nil:
+			step("HeadObject(mp partNumber=2)", hperr, "")
+		case aws.ToInt64(hp.ContentLength) != partSize || aws.ToInt32(hp.PartsCount) != 3:
+			step("HeadObject(mp partNumber=2)", fmt.Errorf("size=%d parts=%d", aws.ToInt64(hp.ContentLength), aws.ToInt32(hp.PartsCount)), "")
+		default:
+			step("HeadObject(mp partNumber=2)", nil, fmt.Sprintf("size=%d parts=%d", aws.ToInt64(hp.ContentLength), aws.ToInt32(hp.PartsCount)))
+		}
+
+		headRange := "bytes=100-199"
+		hr, hrerr := cli.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &bucket, Key: &mpKey, Range: &headRange})
+		switch {
+		case hrerr != nil:
+			step("HeadObject(mp Range)", hrerr, "")
+		case aws.ToInt64(hr.ContentLength) != 100 || aws.ToString(hr.ContentRange) != fmt.Sprintf("bytes 100-199/%d", len(mpData)):
+			step("HeadObject(mp Range)", fmt.Errorf("size=%d range=%q", aws.ToInt64(hr.ContentLength), aws.ToString(hr.ContentRange)), "")
+		default:
+			step("HeadObject(mp Range)", nil, aws.ToString(hr.ContentRange))
+		}
+
+		gp, perr := cli.GetObject(ctx, &s3.GetObjectInput{Bucket: &bucket, Key: &mpKey, PartNumber: aws.Int32(2)})
+		if perr != nil {
+			step("GetObject(mp partNumber=2)", perr, "")
+		} else {
+			b, _ := io.ReadAll(gp.Body)
+			_ = gp.Body.Close()
+			if !bytes.Equal(b, mpData[partSize:2*partSize]) {
+				step("GetObject(mp partNumber=2)", fmt.Errorf("wrong bytes (len=%d)", len(b)), "")
+			} else {
+				step("GetObject(mp partNumber=2)", nil, "bytesOK")
+			}
+		}
+	}
+
+	ckKey := "interop/checksum.txt"
+	ckBody := []byte("checksum verified payload")
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:            &bucket,
+		Key:               &ckKey,
+		Body:              bytes.NewReader(ckBody),
+		ChecksumAlgorithm: types.ChecksumAlgorithmCrc32,
+	})
+	step("PutObject(ChecksumCRC32)", err, "")
+
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:            &bucket,
+		Key:               &ckKey,
+		Body:              bytes.NewReader(ckBody),
+		ChecksumAlgorithm: types.ChecksumAlgorithmSha256,
+	})
+	step("PutObject(ChecksumSHA256)", err, "")
+
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        &bucket,
+		Key:           aws.String("interop/checksum-bad.txt"),
+		Body:          bytes.NewReader(ckBody),
+		ChecksumCRC32: aws.String("AAAAAA=="),
+	})
+	if err == nil {
+		step("PutObject(bad CRC32)", fmt.Errorf("mismatching checksum accepted"), "")
+	} else if !strings.Contains(err.Error(), "BadDigest") {
+		step("PutObject(bad CRC32)", fmt.Errorf("unexpected error: %v", err), "")
+	} else {
+		step("PutObject(bad CRC32)", nil, "BadDigest as expected")
 	}
 
 	initKey := "interop/mp-abort.bin"
@@ -262,6 +356,9 @@ func main() {
 	runSSETests(ctx, cli, bucket, &fails, step)
 	runNewFeatureTests(ctx, cli, bucket, ak, sk, endpoint, &fails, step)
 	runEdgeCaseTests(ctx, cli, bucket, &fails, step)
+	runObjectSemanticsTests(ctx, cli, step)
+	runKeyEncodingTests(ctx, cli, bucket, step)
+	runMultipartLimitTests(ctx, cli, bucket, step)
 
 	if fails > 0 {
 		fmt.Printf("\n%d FAIL\n", fails)
@@ -364,6 +461,144 @@ func runSSETests(ctx context.Context, cli *s3.Client, bucket string, fails *int,
 
 		_, _ = cli.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &bucket, Key: &scKey})
 	}
+}
+
+func isPreconditionFailed(err error) bool {
+	var respErr *awshttp.ResponseError
+	return errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusPreconditionFailed
+}
+
+func readObject(ctx context.Context, cli *s3.Client, bucket, key, versionID string) (string, error) {
+	in := &s3.GetObjectInput{Bucket: &bucket, Key: &key}
+	if versionID != "" {
+		in.VersionId = &versionID
+	}
+	out, err := cli.GetObject(ctx, in)
+	if err != nil {
+		return "", err
+	}
+	defer out.Body.Close()
+	b, err := io.ReadAll(out.Body)
+	return string(b), err
+}
+
+func runObjectSemanticsTests(ctx context.Context, cli *s3.Client, step func(string, error, string)) {
+	bucket := "interop-semantics"
+	if _, err := cli.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
+		step("CreateBucket(semantics)", err, "")
+		return
+	}
+
+	metaKey := "meta/src.txt"
+	_, err := cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: &bucket, Key: &metaKey, Body: bytes.NewReader([]byte("meta")),
+		Metadata:           map[string]string{"owner": "ops"},
+		ContentDisposition: aws.String("attachment"),
+		ContentLanguage:    aws.String("fr"),
+	})
+	if err == nil {
+		h, herr := cli.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &bucket, Key: &metaKey})
+		switch {
+		case herr != nil:
+			err = herr
+		case h.Metadata["owner"] != "ops" || aws.ToString(h.ContentDisposition) != "attachment" || aws.ToString(h.ContentLanguage) != "fr":
+			err = fmt.Errorf("metadata=%v disposition=%q language=%q", h.Metadata, aws.ToString(h.ContentDisposition), aws.ToString(h.ContentLanguage))
+		}
+	}
+	step("UserMetadata round-trip", err, "")
+
+	directives := []struct {
+		directive types.MetadataDirective
+		want      map[string]string
+	}{
+		{directive: types.MetadataDirectiveCopy, want: map[string]string{"owner": "ops"}},
+		{directive: types.MetadataDirectiveReplace, want: map[string]string{"owner": "dev"}},
+	}
+	for _, d := range directives {
+		dst := "meta/copy-" + strings.ToLower(string(d.directive)) + ".txt"
+		_, err := cli.CopyObject(ctx, &s3.CopyObjectInput{
+			Bucket: &bucket, Key: &dst, CopySource: aws.String(bucket + "/" + metaKey),
+			MetadataDirective: d.directive, Metadata: map[string]string{"owner": "dev"},
+		})
+		if err == nil {
+			h, herr := cli.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &bucket, Key: &dst})
+			switch {
+			case herr != nil:
+				err = herr
+			case h.Metadata["owner"] != d.want["owner"]:
+				err = fmt.Errorf("owner=%q want %q", h.Metadata["owner"], d.want["owner"])
+			}
+		}
+		step("CopyObject(metadata "+string(d.directive)+")", err, "")
+	}
+
+	lockKey := "cond/terraform.tflock"
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &lockKey, Body: bytes.NewReader([]byte("a")), IfNoneMatch: aws.String("*")})
+	if err == nil {
+		_, second := cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &lockKey, Body: bytes.NewReader([]byte("b")), IfNoneMatch: aws.String("*")})
+		if !isPreconditionFailed(second) {
+			err = fmt.Errorf("second If-None-Match PUT: %v (want 412)", second)
+		}
+	}
+	step("If-None-Match(*) conflict", err, "")
+
+	_, err = cli.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: &bucket, VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled}})
+	if err != nil {
+		step("PutBucketVersioning(Enabled)", err, "")
+		return
+	}
+
+	undeleteKey := "ver/undelete.txt"
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &undeleteKey, Body: bytes.NewReader([]byte("keep"))})
+	if err == nil {
+		var del *s3.DeleteObjectOutput
+		del, err = cli.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &bucket, Key: &undeleteKey})
+		if err == nil {
+			_, err = cli.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &bucket, Key: &undeleteKey, VersionId: del.VersionId})
+		}
+		if err == nil {
+			got, gerr := readObject(ctx, cli, bucket, undeleteKey, "")
+			if gerr != nil || got != "keep" {
+				err = fmt.Errorf("after removing delete marker got=%q err=%v", got, gerr)
+			}
+		}
+	}
+	step("Undelete(remove delete marker)", err, "")
+
+	nullKey := "ver/suspended.txt"
+	var enabledVersion string
+	put, err := cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &nullKey, Body: bytes.NewReader([]byte("enabled"))})
+	if err == nil {
+		enabledVersion = aws.ToString(put.VersionId)
+		_, err = cli.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: &bucket, VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusSuspended}})
+	}
+	for _, body := range []string{"null-1", "null-2"} {
+		if err == nil {
+			_, err = cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &nullKey, Body: bytes.NewReader([]byte(body))})
+		}
+	}
+	if err == nil {
+		lv, lerr := cli.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: &bucket, Prefix: &nullKey})
+		ids := map[string]bool{}
+		if lerr == nil {
+			for _, v := range lv.Versions {
+				ids[aws.ToString(v.VersionId)] = aws.ToBool(v.IsLatest)
+			}
+		}
+		nullBody, nerr := readObject(ctx, cli, bucket, nullKey, "null")
+		oldBody, oerr := readObject(ctx, cli, bucket, nullKey, enabledVersion)
+		switch {
+		case lerr != nil:
+			err = lerr
+		case len(ids) != 2 || !ids["null"] || ids[enabledVersion]:
+			err = fmt.Errorf("versions=%v want latest null plus %s", ids, enabledVersion)
+		case nerr != nil || nullBody != "null-2":
+			err = fmt.Errorf("null version=%q err=%v", nullBody, nerr)
+		case oerr != nil || oldBody != "enabled":
+			err = fmt.Errorf("enabled-era version=%q err=%v", oldBody, oerr)
+		}
+	}
+	step("Suspended versioning(null version)", err, "")
 }
 
 func multipartNew(buf *bytes.Buffer) *multipart.Writer {
@@ -854,6 +1089,129 @@ func runEdgeCaseTests(ctx context.Context, cli *s3.Client, bucket string, fails 
 		} else {
 			step("Get(50MiB)", gerr, "")
 		}
+	}
+}
+
+func runKeyEncodingTests(ctx context.Context, cli *s3.Client, bucket string, step func(string, error, string)) {
+	keys := []string{
+		"enc/paren(1).txt",
+		"enc/with space.txt",
+		"enc/plus+sign.txt",
+		"enc/ünïcødé-日本.txt",
+		"enc//double//slash.txt",
+	}
+
+	for _, key := range keys {
+		body := []byte("encoded key payload " + key)
+		copyKey := key + ".copy"
+
+		if _, err := cli.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
+			step("KeyEncoding Put "+key, err, "")
+			continue
+		}
+
+		got, err := readObject(ctx, cli, bucket, key, "")
+		if err == nil && got != string(body) {
+			err = fmt.Errorf("body mismatch: %q", got)
+		}
+		step("KeyEncoding Get "+key, err, "")
+
+		lo, err := cli.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: &bucket, Prefix: aws.String(key)})
+		if err == nil && (len(lo.Contents) != 1 || aws.ToString(lo.Contents[0].Key) != key) {
+			err = fmt.Errorf("list prefix returned %d entries", len(lo.Contents))
+		}
+		step("KeyEncoding List "+key, err, "")
+
+		_, err = cli.CopyObject(ctx, &s3.CopyObjectInput{
+			Bucket:     &bucket,
+			Key:        aws.String(copyKey),
+			CopySource: aws.String(bucket + "/" + copySourceEscape(key)),
+		})
+		if err == nil {
+			got, err = readObject(ctx, cli, bucket, copyKey, "")
+			if err == nil && got != string(body) {
+				err = fmt.Errorf("copy body mismatch: %q", got)
+			}
+		}
+		step("KeyEncoding Copy "+key, err, "")
+
+		del, err := cli.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: &bucket,
+			Delete: &types.Delete{Objects: []types.ObjectIdentifier{{Key: aws.String(key)}, {Key: aws.String(copyKey)}}},
+		})
+		if err == nil && len(del.Errors) > 0 {
+			err = fmt.Errorf("delete errors: %s", aws.ToString(del.Errors[0].Message))
+		}
+		if err == nil {
+			if _, herr := cli.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &bucket, Key: aws.String(key)}); herr == nil {
+				err = fmt.Errorf("object still present after DeleteObjects")
+			}
+		}
+		step("KeyEncoding DeleteObjects "+key, err, "")
+	}
+}
+
+func copySourceEscape(key string) string {
+	segments := strings.Split(key, "/")
+	for i, seg := range segments {
+		segments[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segments, "/")
+}
+
+func runMultipartLimitTests(ctx context.Context, cli *s3.Client, bucket string, step func(string, error, string)) {
+	key := "interop/mp-limits.bin"
+
+	cmu, err := cli.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &bucket, Key: &key})
+	if err != nil {
+		step("MultipartLimits(init)", err, "")
+		return
+	}
+	defer func() {
+		_, _ = cli.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: &bucket, Key: &key, UploadId: cmu.UploadId})
+	}()
+
+	var parts []types.CompletedPart
+	for n := int32(1); n <= 3; n++ {
+		up, err := cli.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket:     &bucket,
+			Key:        &key,
+			UploadId:   cmu.UploadId,
+			PartNumber: aws.Int32(n),
+			Body:       bytes.NewReader(bytes.Repeat([]byte{byte('a' + n)}, 1024)),
+		})
+		if err != nil {
+			step(fmt.Sprintf("MultipartLimits(part %d)", n), err, "")
+			return
+		}
+		parts = append(parts, types.CompletedPart{PartNumber: aws.Int32(n), ETag: up.ETag})
+	}
+
+	first, err := cli.ListParts(ctx, &s3.ListPartsInput{Bucket: &bucket, Key: &key, UploadId: cmu.UploadId, MaxParts: aws.Int32(2)})
+	if err == nil && (len(first.Parts) != 2 || !aws.ToBool(first.IsTruncated) || aws.ToString(first.NextPartNumberMarker) != "2") {
+		err = fmt.Errorf("page1 parts=%d truncated=%v next=%s", len(first.Parts), aws.ToBool(first.IsTruncated), aws.ToString(first.NextPartNumberMarker))
+	}
+	step("ListParts(max-parts=2)", err, "")
+
+	second, err := cli.ListParts(ctx, &s3.ListPartsInput{Bucket: &bucket, Key: &key, UploadId: cmu.UploadId, MaxParts: aws.Int32(2), PartNumberMarker: aws.String("2")})
+	if err == nil && (len(second.Parts) != 1 || aws.ToInt32(second.Parts[0].PartNumber) != 3 || aws.ToBool(second.IsTruncated)) {
+		err = fmt.Errorf("page2 parts=%d truncated=%v", len(second.Parts), aws.ToBool(second.IsTruncated))
+	}
+	step("ListParts(part-number-marker=2)", err, "")
+
+	_, err = cli.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket:          &bucket,
+		Key:             &key,
+		UploadId:        cmu.UploadId,
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},
+	})
+	switch {
+	case err == nil:
+		step("CompleteMultipart(EntityTooSmall)", fmt.Errorf("undersized parts accepted"), "")
+	case !strings.Contains(err.Error(), "EntityTooSmall"):
+		step("CompleteMultipart(EntityTooSmall)", fmt.Errorf("unexpected error: %v", err), "")
+	default:
+		step("CompleteMultipart(EntityTooSmall)", nil, "EntityTooSmall as expected")
 	}
 }
 

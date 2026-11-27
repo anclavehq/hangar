@@ -124,6 +124,7 @@ func (h *clusterHarness) addNodeFull(id string, api, s3p, rpc int, seedAddrs []s
 	}
 	cfg := fmt.Sprintf(`data_directory = "%s"
 [api]
+allow_unauthenticated_admin = true
 bind_addr = ":%d"
 [storage]
 chunk_size = 4194304
