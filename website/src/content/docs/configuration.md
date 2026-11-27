@@ -123,7 +123,7 @@ The first server boot with a master key configured seeds a default entry in the 
 
 ## Disk safeguards
 
-When any of `min_free_bytes`, `min_free_pct`, or `node_max_bytes` is set, every `PutObject` (native + S3) checks the data filesystem before accepting the body and returns a 507-style error if the request would push past the threshold. Set them on production deployments — a full Pebble store can corrupt on the next write.
+Every `PutObject` (native + S3) checks the data filesystem before accepting the body and returns a 507-style error if the request would push past a threshold. Without configuration the threshold is a built-in reserve of 5% of the filesystem, capped at 1 GiB, kept free so Pebble can always flush; `min_free_bytes` raises that floor, and `min_free_pct` and `node_max_bytes` add their own checks. Set them on production deployments — a full Pebble store can corrupt on the next write.
 
 ## Memory limit
 

@@ -45,7 +45,7 @@ The S3 router and the native HTTP router are separate Fiber apps, listening on s
 ## Write path (`PUT object`)
 
 1. Probe content-type from first 4 KiB if not provided.
-2. Enforce disk safeguards (`min_free_bytes`, `min_free_pct`, `node_max_bytes`) and quota.
+2. Enforce disk safeguards (`min_free_bytes`, `min_free_pct`, `node_max_bytes`) and quota. A built-in reserve of 5% of the data filesystem, capped at 1 GiB, always stays free for Pebble even when no safeguard is configured: a flush that hits a full disk retries forever and blocks every metadata write, deletes included, so writes are refused (507) before the disk fills. Pebble write stalls are logged at warn level when they start and end (with their duration), and failed background flushes or compactions at error level, at most once every 10 seconds with the count of repeats.
 3. If SSE requested, derive per-object key (HKDF for SSE-S3, copy raw key for SSE-C). For SSE-S3, the active keyring entry's ID is recorded in metadata.
 4. Read up to 128 KiB + 1 byte. An object of at most 128 KiB is stored inline (step 5a); a larger one goes through the chunker (step 5b). The body is hashed once with blake3 for `object_hash`.
 5. a. **Inline**: the body is encoded like a chunk (header, optional zstd, optional AEAD seal) and written to Pebble under `inline:<id>`, in the same batch as the metadata. No chunk file, no file or directory fsync: the Pebble commit (synced when `sync_writes` is on) is the only durable write. Each write gets a fresh random id, so versions and copies own their payload. Inline objects are never used in cluster mode, and multipart parts are never inline.

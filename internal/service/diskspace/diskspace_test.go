@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/pkg/sysinfo"
 )
 
 func setDataDir(t *testing.T) string {
@@ -203,5 +204,59 @@ func TestSnapshotShape(t *testing.T) {
 
 	if s.DataPath == "" {
 		t.Fatalf("snapshot data path empty")
+	}
+}
+
+func TestMetadataReserve(t *testing.T) {
+	cases := []struct {
+		name  string
+		total int64
+		want  int64
+	}{
+		{name: "unknown size reserves nothing", total: -1, want: 0},
+		{name: "empty filesystem reserves nothing", total: 0, want: 0},
+		{name: "small disk reserves five percent", total: 8 << 30, want: (8 << 30) / 20},
+		{name: "tmpfs sized disk reserves five percent", total: 1 << 30, want: (1 << 30) / 20},
+		{name: "large disk is capped", total: 2 << 40, want: 1 << 30},
+		{name: "cap boundary", total: 20 << 30, want: 1 << 30},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := metadataReserve(tc.total); got != tc.want {
+				t.Fatalf("metadataReserve(%d) = %d, want %d", tc.total, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckKeepsMetadataReserveWithoutConfig(t *testing.T) {
+	dir := setDataDir(t)
+	config.SetDiskSafeguardForTest(0, 0, 0)
+	InvalidateUsageCache()
+
+	free := sysinfo.DiskFreeBytes(dir)
+	reserve := metadataReserve(sysinfo.DiskTotalBytes(dir))
+	if free < 0 || free < 2*reserve {
+		t.Skipf("data filesystem too full to exercise the reserve: free=%d reserve=%d", free, reserve)
+	}
+
+	cases := []struct {
+		name      string
+		extra     int64
+		wantBlock bool
+	}{
+		{name: "small write passes", extra: 4 << 10, wantBlock: false},
+		{name: "write eating the reserve blocks", extra: free - reserve/2, wantBlock: true},
+		{name: "write filling the disk blocks", extra: free, wantBlock: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Check(tc.extra)
+			if gotBlock := errors.Is(err, ErrInsufficientStorage); gotBlock != tc.wantBlock {
+				t.Fatalf("Check(%d) with reserve %d: block=%v want=%v err=%v", tc.extra, reserve, gotBlock, tc.wantBlock, err)
+			}
+		})
 	}
 }

@@ -16,6 +16,8 @@ node_max_bytes  = 0              # cap total bytes under data_directory (0 = unl
 
 `0` disables that check. You can mix all three — a PUT is refused if **any** of them would be violated by accepting it.
 
+A built-in reserve applies on top: 5% of the data filesystem, capped at 1 GiB, always stays free, and `min_free_bytes` only raises it. Pebble cannot recover from a full disk on its own: its flushes fail and retry, every write (deletes included) blocks behind them, and the server stops answering PUTs until space is freed outside Hangar. The reserve makes PUTs fail with `InsufficientCapacity` before that point.
+
 ## What's checked
 
 Before the chunker accepts the body:

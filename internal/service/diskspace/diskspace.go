@@ -50,6 +50,18 @@ func Snapshot() Stats {
 	}
 }
 
+const (
+	reserveCapBytes = 1 << 30
+	reserveDivisor  = 20
+)
+
+func metadataReserve(total int64) int64 {
+	if total <= 0 {
+		return 0
+	}
+	return min(int64(reserveCapBytes), total/reserveDivisor)
+}
+
 func Check(extra int64) error {
 	if extra < 0 {
 		extra = 0
@@ -57,40 +69,39 @@ func Check(extra int64) error {
 
 	dataPath := config.DataPath()
 
-	minFree := config.MinFreeBytes()
-	minPct := config.MinFreePct()
-	nodeMax := config.NodeMaxBytes()
-
-	if minFree > 0 || minPct > 0 {
-		free := sysinfo.DiskFreeBytes(dataPath)
-
-		if free >= 0 {
-			projected := free - extra
-
-			if minFree > 0 && projected < minFree {
-				return ErrInsufficientStorage
-			}
-
-			if minPct > 0 {
-				total := sysinfo.DiskTotalBytes(dataPath)
-
-				if total > 0 {
-					threshold := total * int64(minPct) / 100
-
-					if projected < threshold {
-						return ErrInsufficientStorage
-					}
-				}
-			}
-		}
+	if err := checkFreeSpace(dataPath, extra); err != nil {
+		return err
 	}
 
+	nodeMax := config.NodeMaxBytes()
 	if nodeMax > 0 {
 		used := cachedNodeUsage(dataPath)
 
 		if used >= 0 && used+extra > nodeMax {
 			return ErrInsufficientStorage
 		}
+	}
+
+	return nil
+}
+
+func checkFreeSpace(dataPath string, extra int64) error {
+	free := sysinfo.DiskFreeBytes(dataPath)
+	if free < 0 {
+		return nil
+	}
+
+	total := sysinfo.DiskTotalBytes(dataPath)
+	projected := free - extra
+
+	minFree := max(config.MinFreeBytes(), metadataReserve(total))
+	if projected < minFree {
+		return ErrInsufficientStorage
+	}
+
+	minPct := config.MinFreePct()
+	if minPct > 0 && total > 0 && projected < total*int64(minPct)/100 {
+		return ErrInsufficientStorage
 	}
 
 	return nil
