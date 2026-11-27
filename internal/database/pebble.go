@@ -111,6 +111,16 @@ func (p *PebbleDB) Get(key []byte) ([]byte, error) {
 	return result, nil
 }
 
+func (p *PebbleDB) View(key []byte, fn func(value []byte) error) error {
+	val, closer, err := p.db.Get(key)
+	if err != nil {
+		return err
+	}
+	defer closer.Close()
+
+	return fn(val)
+}
+
 func (p *PebbleDB) WriteGeneration() uint64 {
 	return p.writes.Load()
 }

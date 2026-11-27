@@ -203,6 +203,27 @@ func (cr *ChunkReader) Read(p []byte) (n int, err error) {
 	}
 }
 
+func (cr *ChunkReader) ViewInline(fn func(plain []byte) error) (bool, error) {
+	if cr.metadata.InlineID == "" || cr.currentIdx != 0 {
+		return false, nil
+	}
+
+	if cr.aead == nil {
+		return true, storage.ViewInline(cr.metadata.InlineID, fn)
+	}
+
+	aead, nonce, err := cr.chunkCipher()
+	if err != nil {
+		return true, err
+	}
+
+	plain, err := storage.ReadSealedInline(cr.metadata.InlineID, aead, nonce)
+	if err != nil {
+		return true, err
+	}
+	return true, fn(plain)
+}
+
 func (cr *ChunkReader) openChunk(id string) (io.ReadCloser, error) {
 	isInline := cr.metadata.InlineID != ""
 
@@ -213,14 +234,7 @@ func (cr *ChunkReader) openChunk(id string) (io.ReadCloser, error) {
 		return storage.OpenChunk(id)
 	}
 
-	part := chunkPartLookup(cr.metadata, cr.currentIdx)
-
-	nonce, err := chunkNonce(cr.metadata, part, cr.currentIdx)
-	if err != nil {
-		return nil, err
-	}
-
-	aead, err := cr.partAEAD(part)
+	aead, nonce, err := cr.chunkCipher()
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +245,21 @@ func (cr *ChunkReader) openChunk(id string) (io.ReadCloser, error) {
 
 	expectedLen := chunkPlainLength(cr.metadata, cr.currentIdx, cr.configuredChunkSize)
 	return storage.OpenSealedChunk(id, aead, nonce, expectedLen)
+}
+
+func (cr *ChunkReader) chunkCipher() (cipher.AEAD, []byte, error) {
+	part := chunkPartLookup(cr.metadata, cr.currentIdx)
+
+	nonce, err := chunkNonce(cr.metadata, part, cr.currentIdx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	aead, err := cr.partAEAD(part)
+	if err != nil {
+		return nil, nil, err
+	}
+	return aead, nonce, nil
 }
 
 func (cr *ChunkReader) partAEAD(part chunkPart) (cipher.AEAD, error) {

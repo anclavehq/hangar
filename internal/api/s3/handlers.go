@@ -1234,7 +1234,23 @@ func serveFullObject(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseRe
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
 	}
 
-	return c.SendStream(ioutils.NewCancelableReader(c.Context(), io.NopCloser(reader)), int(m.Size))
+	inline, err := reader.ViewInline(func(plain []byte) error {
+		if int64(len(plain)) != m.Size {
+			return fmt.Errorf("inline payload of %s/%s holds %d bytes, metadata expects %d", name, key, len(plain), m.Size)
+		}
+		c.Response().SetBody(plain)
+		return nil
+	})
+	if !inline {
+		return c.SendStream(ioutils.NewCancelableReader(c.Context(), io.NopCloser(reader)), int(m.Size))
+	}
+	if err != nil {
+		if ok, r := sseErrorResponse(c, err, "/"+name+"/"+key); ok {
+			return r
+		}
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
+	}
+	return nil
 }
 
 func serveByteRange(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq *object.SSERequest, start, end int64) error {

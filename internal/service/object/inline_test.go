@@ -3,6 +3,7 @@ package object
 import (
 	"bytes"
 	"crypto/md5"
+	"errors"
 	"io"
 	"io/fs"
 	"path/filepath"
@@ -314,5 +315,79 @@ func TestOverwrittenInlinePayloadIsCollected(t *testing.T) {
 
 	if again := collectGarbage(t); again.InlinePayloads != 1 || again.DeletedInline != 0 {
 		t.Fatalf("second sweep payloads=%d deleted=%d want 1 and 0", again.InlinePayloads, again.DeletedInline)
+	}
+}
+
+func TestChunkReaderViewInline(t *testing.T) {
+	customer := customerSSE(t, randBytes(t, 32))
+
+	tests := []struct {
+		name       string
+		size       int
+		sse        *SSERequest
+		compress   bool
+		wantInline bool
+	}{
+		{name: "plain inline object", size: 4 << 10, wantInline: true},
+		{name: "compressed inline object", size: 4 << 10, compress: true, wantInline: true},
+		{name: "sse-s3 inline object", size: 4 << 10, sse: &SSERequest{Algorithm: SSEAlgoS3}, wantInline: true},
+		{name: "sse-c inline object", size: 4 << 10, sse: customer, compress: true, wantInline: true},
+		{name: "chunked object is not viewed", size: storage.InlineMaxBytes + 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.SetupServer(t)
+			setMaster(t)
+			config.SetCompressionForTest(tc.compress)
+
+			body := append(bytes.Repeat([]byte("view inline "), tc.size/24), randBytes(t, tc.size-tc.size/24*12)...)
+			putInline(t, "b", "k", body, tc.sse)
+
+			reader, err := NewChunkReaderAtWithSSE(metadataOf(t, "b", "k"), 0, tc.sse)
+			if err != nil {
+				t.Fatalf("open reader: %v", err)
+			}
+
+			var viewed []byte
+			inline, err := reader.ViewInline(func(plain []byte) error {
+				viewed = bytes.Clone(plain)
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("view inline: %v", err)
+			}
+			if inline != tc.wantInline {
+				t.Fatalf("inline=%v want %v", inline, tc.wantInline)
+			}
+			if !tc.wantInline {
+				if viewed != nil {
+					t.Fatal("callback ran for a chunked object")
+				}
+				return
+			}
+			if !bytes.Equal(viewed, body) {
+				t.Fatalf("viewed %d bytes want %d", len(viewed), len(body))
+			}
+		})
+	}
+}
+
+func TestChunkReaderViewInlineReportsMissingPayload(t *testing.T) {
+	testutil.SetupServer(t)
+
+	putInline(t, "b", "k", randBytes(t, 1024), nil)
+	m := metadataOf(t, "b", "k")
+	m.InlineID = "00000000000000000000000000000000"
+
+	inline, err := NewChunkReaderAt(m, 0).ViewInline(func([]byte) error {
+		t.Fatal("callback ran without a payload")
+		return nil
+	})
+	if !inline {
+		t.Fatal("inline object not recognised")
+	}
+	if !errors.Is(err, storage.ErrInlinePayloadNotFound) {
+		t.Fatalf("err=%v want ErrInlinePayloadNotFound", err)
 	}
 }

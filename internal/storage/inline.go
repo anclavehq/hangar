@@ -174,38 +174,55 @@ func loadInlinePayload(id string) ([]byte, error) {
 	return data, nil
 }
 
-func OpenInline(id string) (io.ReadCloser, error) {
-	stored, err := loadInlinePayload(id)
-	if err != nil {
-		return nil, err
+func ViewInline(id string, fn func(plain []byte) error) error {
+	db := database.LocalStore()
+	if db == nil {
+		return ErrDatabaseClosed
 	}
 
+	found := false
+	err := db.View(inlineKey(id), func(stored []byte) error {
+		found = true
+		return viewInlinePayload(id, stored, fn)
+	})
+	switch {
+	case found:
+		return err
+	case errors.Is(err, pebble.ErrNotFound):
+		return fmt.Errorf("%w: %s", ErrInlinePayloadNotFound, id)
+	case err != nil:
+		return fmt.Errorf("load inline payload %s: %w", id, err)
+	}
+	return nil
+}
+
+func viewInlinePayload(id string, stored []byte, fn func(plain []byte) error) error {
 	layout, err := framedLayoutOf(stored)
 	if err != nil {
-		return nil, fmt.Errorf("inline payload %s: %w", id, err)
+		return fmt.Errorf("inline payload %s: %w", id, err)
 	}
 
 	flags, err := parseChunkHeader(layout, stored)
 	if err != nil {
-		return nil, fmt.Errorf("inline payload %s: %w", id, err)
+		return fmt.Errorf("inline payload %s: %w", id, err)
 	}
 	if flags&chunkFlagSealed != 0 {
-		return nil, fmt.Errorf("inline payload %s: %w: sealed payload read without key", id, ErrInvalidChunkHeader)
+		return fmt.Errorf("inline payload %s: %w: sealed payload read without key", id, ErrInvalidChunkHeader)
 	}
 
 	body := stored[chunkHeaderLen:]
 	if flags&chunkFlagZstd == 0 {
-		return &memReadCloser{buf: body}, nil
+		return fn(body)
 	}
 
 	plain, err := decodeZstd(body)
 	if err != nil {
-		return nil, fmt.Errorf("decode inline payload %s: %w", id, err)
+		return fmt.Errorf("decode inline payload %s: %w", id, err)
 	}
-	return &memReadCloser{buf: plain}, nil
+	return fn(plain)
 }
 
-func OpenSealedInline(id string, aead cipher.AEAD, nonce []byte) (io.ReadCloser, error) {
+func ReadSealedInline(id string, aead cipher.AEAD, nonce []byte) ([]byte, error) {
 	stored, err := loadInlinePayload(id)
 	if err != nil {
 		return nil, err
@@ -219,6 +236,28 @@ func OpenSealedInline(id string, aead cipher.AEAD, nonce []byte) (io.ReadCloser,
 	plain, err := openFramedSealedChunk(layout, stored, aead, nonce)
 	if err != nil {
 		return nil, fmt.Errorf("open sealed inline payload %s: %w", id, err)
+	}
+	return plain, nil
+}
+
+func OpenInline(id string) (io.ReadCloser, error) {
+	stored, err := loadInlinePayload(id)
+	if err != nil {
+		return nil, err
+	}
+
+	var reader io.ReadCloser
+	err = viewInlinePayload(id, stored, func(plain []byte) error {
+		reader = &memReadCloser{buf: plain}
+		return nil
+	})
+	return reader, err
+}
+
+func OpenSealedInline(id string, aead cipher.AEAD, nonce []byte) (io.ReadCloser, error) {
+	plain, err := ReadSealedInline(id, aead, nonce)
+	if err != nil {
+		return nil, err
 	}
 	return &memReadCloser{buf: plain}, nil
 }
