@@ -29,7 +29,7 @@ var (
 	ErrAuthFailed     = errors.New("crypto: AEAD authentication failed")
 )
 
-func newGCM(key []byte) (cipher.AEAD, error) {
+func NewAEAD(key []byte) (cipher.AEAD, error) {
 	if len(key) != KeySize {
 		return nil, ErrKeySize
 	}
@@ -52,7 +52,7 @@ func Seal(key, nonce, plaintext, aad []byte) ([]byte, error) {
 		return nil, ErrNonceSize
 	}
 
-	aead, err := newGCM(key)
+	aead, err := NewAEAD(key)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func Open(key, nonce, ciphertext, aad []byte) ([]byte, error) {
 		return nil, ErrCiphertextLen
 	}
 
-	aead, err := newGCM(key)
+	aead, err := NewAEAD(key)
 	if err != nil {
 		return nil, err
 	}

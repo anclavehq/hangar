@@ -6,6 +6,15 @@ import (
 	"sync"
 )
 
+const writeToBufferBytes = 256 << 10
+
+var writeToBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, writeToBufferBytes)
+		return &b
+	},
+}
+
 type CancelableReader struct {
 	reader io.ReadCloser
 	ctx    context.Context
@@ -48,4 +57,31 @@ func (cr *CancelableReader) Close() error {
 		return cr.reader.Close()
 	}
 	return nil
+}
+
+func (cr *CancelableReader) WriteTo(w io.Writer) (int64, error) {
+	bp := writeToBufferPool.Get().(*[]byte)
+	defer writeToBufferPool.Put(bp)
+	buf := *bp
+
+	var written int64
+	for {
+		n, readErr := cr.Read(buf)
+		if n > 0 {
+			m, writeErr := w.Write(buf[:n])
+			written += int64(m)
+			if writeErr != nil {
+				return written, writeErr
+			}
+			if m != n {
+				return written, io.ErrShortWrite
+			}
+		}
+		if readErr == io.EOF {
+			return written, nil
+		}
+		if readErr != nil {
+			return written, readErr
+		}
+	}
 }

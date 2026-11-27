@@ -110,3 +110,70 @@ func TestCancelableReaderReadAfterCloseReturnsEOF(t *testing.T) {
 		t.Errorf("err=%v want=io.EOF", err)
 	}
 }
+
+type recordingWriter struct {
+	bytes.Buffer
+	largestWrite int
+	onWrite      func()
+}
+
+func (w *recordingWriter) Write(p []byte) (int, error) {
+	w.largestWrite = max(w.largestWrite, len(p))
+	if w.onWrite != nil {
+		w.onWrite()
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestCancelableReaderWriteTo(t *testing.T) {
+	body := bytes.Repeat([]byte("0123456789abcdef"), (3*writeToBufferBytes)/16+7)
+
+	tests := []struct {
+		name        string
+		cancelAfter int
+		wantErr     error
+	}{
+		{name: "copies whole stream in large writes"},
+		{name: "stops when context is cancelled", cancelAfter: 1, wantErr: context.Canceled},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			src := &closingReader{r: bytes.NewReader(body)}
+			cr := NewCancelableReader(ctx, src)
+
+			writes := 0
+			w := &recordingWriter{onWrite: func() {
+				writes++
+				if tc.cancelAfter > 0 && writes == tc.cancelAfter {
+					cancel()
+				}
+			}}
+
+			n, err := cr.WriteTo(w)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err=%v want %v", err, tc.wantErr)
+			}
+			if n != int64(w.Len()) {
+				t.Fatalf("reported %d bytes, wrote %d", n, w.Len())
+			}
+
+			if tc.wantErr != nil {
+				if !src.closed {
+					t.Fatal("source not closed after cancellation")
+				}
+				return
+			}
+
+			if !bytes.Equal(w.Bytes(), body) {
+				t.Fatalf("copied %d bytes, want %d", w.Len(), len(body))
+			}
+			if w.largestWrite <= 32<<10 {
+				t.Fatalf("largest write %d bytes, want writes larger than 32 KiB", w.largestWrite)
+			}
+		})
+	}
+}
