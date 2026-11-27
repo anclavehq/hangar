@@ -19,8 +19,8 @@ Hangar is pre-1.0. This page tracks themes; check the [git log](https://github.c
 ### Storage & security
 - Server-side encryption: SSE-S3 (HKDF + AES-256-GCM) and SSE-C
 - SSE-S3 keyring with rotation (`POST /admin/sse/keys/rotate`)
-- Per-bucket auth (argon2id tokens), S3 access keys with bucket scoping
-- Content-addressed chunks (blake3), zstd compression, pending-chunk tracker against GC races
+- Per-bucket auth (hashed tokens), S3 access keys with bucket scoping
+- Content-addressed chunks (CRC32C + CRC32 id with byte-for-byte dedup verification, older SHA-256 and blake3 chunks still readable), inline small objects, zstd compression, mark-and-sweep GC
 - Versioning, quotas, public-read buckets
 - Object Lock (GOVERNANCE / COMPLIANCE) + Legal Hold
 
@@ -35,7 +35,7 @@ Hangar is pre-1.0. This page tracks themes; check the [git log](https://github.c
 ### Cluster (beta)
 - Seed-based dynamic membership (`seeds = ["host:port"]`, self-registering join)
 - HRW chunk placement with RF=2 synchronous fan-out
-- **Reed-Solomon erasure coding `k+m`** — opt-in via `ec_data_shards` + `ec_parity_shards`, stable HRW shard placement, refcount mirroring
+- **Reed-Solomon erasure coding `k+m`** — opt-in via `ec_data_shards` + `ec_parity_shards`, stable HRW shard placement
 - **Zone-aware HRW** — first-pass picks one node per distinct zone, fills remainder by pure HRW
 - **Eager rebalancer** — layout-change callback triggers immediate AE pass, single-flighted, counter at `/admin/cluster/status`
 - Key-sharded metadata (HRW on `bucket+key`), primary sync + secondary async fan-out
@@ -58,7 +58,7 @@ Pre-1.0 polish, ordered by impact:
 - **Real-LAN multi-host validation.** Loopback-only soak is fine for CI; production confidence needs 3-VM and 9-VM runs against the harness.
 - **24 h+ steady soak with metrics capture.** Memory growth, Pebble compaction, goroutine count, AE catch-up time under sustained load.
 - **`eager_rebalances` as a Prometheus gauge.** Today it surfaces only on the admin HTTP response.
-- **Legacy RF=2 → EC re-encode tool.** Enabling EC after data exists currently requires S3 copy-through-PUT. Ship a `hangar cluster reencode` that walks refcount, re-encodes, swaps shards atomically.
+- **Legacy RF=2 → EC re-encode tool.** Enabling EC after data exists currently requires S3 copy-through-PUT. Ship a `hangar cluster reencode` that walks chunk metadata, re-encodes, swaps shards atomically.
 - **Bucket policy / ACL.** JSON policy doc, evaluated per request.
 - **SSE-KMS.** Provider integration so master keys can live outside the server.
 - **Admin UI.**

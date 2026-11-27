@@ -14,9 +14,9 @@ Hangar ships a CLI for consistent offline backups. The server must be **stopped*
 What it does:
 
 1. Reads `data_directory` from the config.
-2. Opens the local Pebble store and calls `Checkpoint(<out>/store)` — a Pebble-consistent snapshot using hard links where possible.
-3. Hard-links (or copies, across filesystems) every file under `data/chunks/` into `<out>/chunks/`.
-4. Writes `<out>/manifest.json`:
+2. Opens the local Pebble store and takes a Pebble `Checkpoint` into a temporary directory inside `data_directory`, then copies it to `<out>/store`.
+3. Copies every file under `data/chunks/` into `<out>/chunks/`.
+4. Writes `<out>/manifest.json` last:
 
 ```json
 {
@@ -28,7 +28,7 @@ What it does:
 }
 ```
 
-The destination directory **must not exist** beforehand. Hard links make the operation essentially free in disk space on the same filesystem; cross-FS falls back to copy.
+The destination directory **must not exist** beforehand. Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem; plan for the full size of `store/` and `chunks/` in free space. Copied files, the manifest and their directories are fsynced. If `create` fails, the partial output directory is removed, so you can retry with the same `-o` path.
 
 ## Restore
 
@@ -41,7 +41,7 @@ What it does:
 1. Reads `data_directory` from the config.
 2. Reads `<in>/manifest.json` (rejects unknown `version`).
 3. Refuses to proceed if the target `data_directory` already contains `store/` or `chunks/`.
-4. Clones `<in>/store` → `<data>/store` and `<in>/chunks` → `<data>/chunks`.
+4. Copies `<in>/store` → `<data>/store` and `<in>/chunks` → `<data>/chunks` (real copies, fsynced), so later writes by the server never touch the backup. If the restore fails, the partially restored `store/` and `chunks/` are removed.
 
 Start the server afterwards.
 

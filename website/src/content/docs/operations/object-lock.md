@@ -34,7 +34,7 @@ Errors:
 
 ## Set lock on PUT
 
-Three request headers, parsed on `PutObject` and (echoed on) `GetObject` / `HeadObject`:
+Three request headers, parsed on `PutObject`, `CopyObject` and `CreateMultipartUpload` (applied when the upload completes), and echoed on `GetObject` / `HeadObject`:
 
 | Header                                     | Value                             |
 |--------------------------------------------|-----------------------------------|
@@ -44,7 +44,7 @@ Three request headers, parsed on `PutObject` and (echoed on) `GetObject` / `Head
 
 `mode` and `retain-until-date` must be set together. Legal hold is independent of retention.
 
-If the bucket has a default retention rule, requests with no `-mode` / `-retain-until-date` headers receive the default automatically (legal hold is never defaulted).
+If the bucket has a default retention rule, every new object without `-mode` / `-retain-until-date` receives the default automatically: `PutObject`, POST policy uploads, `CopyObject` and `CompleteMultipartUpload` (legal hold is never defaulted). `CopyObject` never copies the source's lock settings.
 
 ## Modify lock on existing object
 
@@ -57,7 +57,13 @@ Per-object endpoints:
 
 All four accept `?versionId=` to target a specific version. Without it, the current version is updated (and the current pointer is kept in sync).
 
-**Compliance is one-way**: once set, retention cannot be shortened and the mode cannot be downgraded to `GOVERNANCE`. Attempts return `403 AccessDenied`.
+**Compliance is one-way**: while retention is active, it cannot be shortened and the mode cannot be downgraded to `GOVERNANCE`, even with an admin key and the bypass header. Attempts return `403 AccessDenied`.
+
+**Governance** retention can be extended by any key with `write` permission. Shortening it requires `x-amz-bypass-governance-retention: true` on a request signed by an `admin` key.
+
+Once the retain-until date has passed, the object is no longer protected and any new retention can be set.
+
+Legal hold changes need the `write` permission.
 
 ## Enforcement
 
@@ -66,8 +72,9 @@ All four accept `?versionId=` to target a specific version. Without it, the curr
 | `DeleteObject` without `versionId` (versioned bucket)   | Always succeeds — writes a delete marker; locked version is untouched |
 | `DeleteObject` with `versionId` targeting a locked version | `403 AccessDenied`                          |
 | `DeleteObjects` (batch) with a locked version           | Per-object `AccessDenied` in the result       |
-| `PutObject` overwriting a locked object (versioning off) | `403 AccessDenied`                            |
-| `PutObject` on a locked key (versioning on)             | Always succeeds — new version, old stays locked |
+| `PutObject`, `CopyObject` or `CompleteMultipartUpload` replacing a locked object (versioning suspended) | `403 AccessDenied` |
+| `DeleteObject` without `versionId` on a locked `null` version (versioning suspended) | `403 AccessDenied` unless GOVERNANCE is bypassed |
+| `PutObject`, `CopyObject` or `CompleteMultipartUpload` on a locked key (versioning on) | Always succeeds — new version, old stays locked |
 
 ### Bypassing GOVERNANCE
 

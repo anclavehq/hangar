@@ -32,7 +32,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
     SSE-S3 (AES-256-GCM, server master key, HKDF per object, rotatable keyring) and SSE-C (customer-supplied key, server stores only MD5).
   </Card>
   <Card title="Per-bucket auth" icon="approve-check-circle">
-    Argon2id tokens with `read` / `write` / `delete` / `admin` scopes. SigV4 over `S3Key` credentials with optional per-bucket restriction.
+    SHA-256-hashed tokens with `read` / `write` / `delete` / `admin` scopes. SigV4 over `S3Key` credentials with optional per-bucket restriction.
   </Card>
   <Card title="Operations built in" icon="setting">
     Consistent backup/restore CLI, integrity scrub, background GC, disk safeguards, lifecycle expiration, JSONL audit log with rotation.

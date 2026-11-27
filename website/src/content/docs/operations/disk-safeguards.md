@@ -24,7 +24,7 @@ Before the chunker accepts the body:
 - **`min_free_pct`** — `(free / total) * 100` after the write must stay ≥ this.
 - **`node_max_bytes`** — recursive size of `data_directory` after the write must stay ≤ this. The walked size is cached and refreshed on a background sampler when metrics are enabled.
 
-If any check fails, the server replies with the S3 error `InsufficientCapacity` (or the equivalent native API error) and the chunks already written for that request are unmarked from the pending tracker so GC will reclaim them on the next sweep.
+If any check fails, the server replies with the S3 error `InsufficientCapacity` (or the equivalent native API error) and the chunks already written for that request are unpinned so GC will reclaim them on the next sweep.
 
 ## Why all three
 

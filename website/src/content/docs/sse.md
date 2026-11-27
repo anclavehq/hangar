@@ -88,7 +88,8 @@ To copy a SSE-C object, supply both the source key (via `x-amz-copy-source-serve
 ## Design notes
 
 - Chunks are compressed → encrypted on write, decrypted → decompressed on read. Chunk hash is computed over the **sealed ciphertext**, so two identical plaintext chunks under different keys produce different chunk files. **Cross-object dedup is broken for encrypted objects.**
-- Nonces are deterministic per chunk position: `prefix(4B) || u64be(partNumber<<40 | localChunkIndex)`. A 4-byte random prefix is generated per object (single PUT) or per multipart upload. Part number is 16 bits → no nonce reuse across parts even within the same upload.
+- Nonces are deterministic per chunk position: `prefix(4B) || u64be(partNumber<<40 | localChunkIndex)`. A 4-byte random prefix is generated per object (single PUT) and per part upload attempt. Part number is 16 bits → no nonce reuse across parts even within the same upload.
+- Each multipart part upload attempt also derives its own key with HKDF-SHA256 from the upload key, a random 16-byte salt stored with the part, and `"hangar-sse-part"`. Re-uploading the same part number therefore never reuses a (key, nonce) pair, even if the random nonce prefixes collide. Objects written before per-part salts existed have no salt recorded and keep decrypting with the upload key.
 - HKDF-SHA256 derives a per-object key from `(master_key, random_salt, "hangar-sse-s3")`. The salt is stored in object metadata.
 - AEAD authentication failures surface as `InvalidArgument` on the GET path.
 

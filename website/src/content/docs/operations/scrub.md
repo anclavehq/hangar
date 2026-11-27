@@ -30,10 +30,10 @@ The server must be **stopped** (Pebble lock). Output:
 
 What it does, per chunk file:
 
-1. Re-hashes with blake3.
+1. Re-hashes with blake3, streaming the file so memory stays bounded whatever the chunk size.
 2. Compares to the filename.
 3. If mismatched: moves to `data/chunks/.corrupted/` (unless `--dry-run`), increments `Corrupted` + `Quarantined`.
-4. Cross-references the `chunkref:` index: counts `MissingFiles` (refcount > 0 but file gone) and `DanglingRefs` (refcount entries pointing nowhere).
+4. Cross-references the chunk hashes in object metadata: counts `MissingFiles` (referenced but file gone) and `DanglingRefs` (referenced hashes that are malformed).
 
 Quarantined chunks are not deleted — recover what you can from backups, then `rm -rf data/chunks/.corrupted` once you have decided.
 
@@ -45,7 +45,7 @@ interval_hours      = 168       # weekly
 rate_bytes_per_sec  = 0          # 0 = unlimited
 ```
 
-This runs inside the live server. The rate limiter keeps scrub from saturating disk I/O during operating hours.
+This runs inside the live server. The rate limiter keeps scrub from saturating disk I/O during operating hours; its pauses end as soon as the server shuts down.
 
 Prometheus counters reflect both modes — see [Metrics](/observability/metrics/) for `hangar_scrub_*`.
 
@@ -58,4 +58,4 @@ Prometheus counters reflect both modes — see [Metrics](/observability/metrics/
 ## When not to
 
 - The scrub touches every byte of every chunk. On large stores, that is expensive. Throttle with `--rate` (or `[scrub] rate_bytes_per_sec`) on shared hardware.
-- Do not run two scrubs in parallel — they share the quarantine directory and `chunkref:` view.
+- Do not run two scrubs in parallel — they share the quarantine directory and metadata view.

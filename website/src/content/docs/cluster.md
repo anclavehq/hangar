@@ -3,6 +3,15 @@ title: Cluster mode
 description: Distributed Hangar — HRW chunk placement, Reed-Solomon EC, key-sharded metadata, WAL catchup, anti-entropy, zone awareness, secret rotation, optional dRPC TLS.
 ---
 
+Cluster mode is experimental. Use it to evaluate Hangar, not for data you cannot lose.
+
+:::caution[Experimental]
+- Object metadata and listing are per-node: a node lists and reads from its own metadata view, which can lag behind the primary.
+- Writes are acknowledged before they are fully replicated (secondary fan-out is asynchronous).
+- Garbage collection does not sweep in cluster mode, so unreferenced chunks stay on disk until a sweep is available.
+- Cluster mode is not recommended for production data yet.
+:::
+
 Hangar can run as a multi-node cluster where chunks and metadata distribute across peers. Cluster mode is opt-in and disabled by default. A single binary handles both modes; flipping `cluster.enabled = true` and adding a `[cluster]` section is the entire delta.
 
 ## TL;DR
@@ -18,22 +27,21 @@ Hangar can run as a multi-node cluster where chunks and metadata distribute acro
 - Secret rotation via comma-separated `shared_secret_b64 = "<new>,<old>"`. Truncated SHA-256 fingerprints surfaced for audit.
 - dRPC over TCP with HMAC-SHA256 handshake. Optional mutual TLS (`tls_cert / tls_key / tls_ca / tls_server_name`).
 - Protocol version handshake refuses mixed-major peers.
-- GC, scrub and lifecycle run on the lowest-id alive node only.
+- Scrub and lifecycle run on the lowest-id alive node only. GC is skipped in cluster mode.
 
 ## What clustering gives you
 
 - **Distributed chunks** — content-addressed chunks placed via HRW, replicated (RF=2) or erasure-coded (`k+m`).
 - **Zone-aware spread** — first-pass placement picks the highest-ranked node from each distinct zone, so EC shards survive a whole-zone outage.
 - **Sharded metadata** — per-object metadata sharded across peers, so list/get/put load spreads with traffic.
-- **Cluster-wide dedup** — BLAKE3 content addressing means identical payloads dedup across the entire cluster (RF=2 mode).
+- **Cluster-wide dedup** — Content addressing (SHA-256 chunk ids) means identical payloads dedup across the entire cluster (RF=2 mode).
 - **Replicated system state** — buckets, S3 access keys, SSE keyring, encryption configs, object lock, lifecycle, CORS, tagging, website and logging configs replicate to all peers transparently.
 - **WAL catchup** — secondaries that miss writes while down catch up automatically from the primary's WAL on reconnect.
 - **Anti-entropy** — under RF=2, missing chunks pulled from owner peers; orphans pruned after verifying a peer holds the copy. Under EC, missing shards reconstructed from any `k` surviving shards.
 - **Eager rebalancer** — layout change → immediate anti-entropy pass, single-flighted via `atomic.Bool`. Counter `eager_rebalances` exposed at `/admin/cluster/status`. Toggle via `Runtime.SetEagerRebalanceEnabled`.
-- **Deep-scrub** — admin-triggered sweep that gathers each chunk's k+m shards, decodes, BLAKE3-checks against the base hash, brute-forces a leave-one-out reconstruction to locate the bad shard, re-encodes canonical, repairs.
+- **Deep-scrub** — admin-triggered sweep that gathers each chunk's k+m shards, decodes, checks the digest against the base hash, brute-forces a leave-one-out reconstruction to locate the bad shard, re-encodes canonical, repairs.
 - **Cold-start bootstrap** — a fresh node joining an existing cluster pulls the current replicated KV snapshot.
-- **Leader-gated periodic work** — GC, scrub and lifecycle run on the lowest-id alive node only.
-- **Idempotent refcount ops** — `op_id` deduplication makes Inc/Dec retry-safe.
+- **Leader-gated periodic work** — scrub and lifecycle run on the lowest-id alive node only. GC does not sweep in cluster mode.
 
 ## Architecture
 
@@ -53,7 +61,7 @@ The handshake includes a protocol version. Major-version mismatch is refused at 
 
 ### Zone-aware HRW placement
 
-Each chunk's content-addressed BLAKE3 hash (RF=2) or the base hash (EC) is fed to HRW. Layout nodes carry a `zone` label. `TopNZoneAware(key, nodes, count)` first picks the highest-ranked node from each distinct zone, then fills remaining slots from the rest of the HRW ranking. When zones are empty the behaviour collapses to plain HRW (backward-compatible).
+Each chunk's content-addressed id (RF=2) or the base hash (EC) is fed to HRW. Layout nodes carry a `zone` label. `TopNZoneAware(key, nodes, count)` first picks the highest-ranked node from each distinct zone, then fills remaining slots from the rest of the HRW ranking. When zones are empty the behaviour collapses to plain HRW (backward-compatible).
 
 Concretely:
 
@@ -69,11 +77,11 @@ Opt-in via `ec_data_shards` and `ec_parity_shards`. Default `0 + 0` → RF=2 rep
 
 Pipeline on write:
 
-1. Chunk hashed (BLAKE3) and zstd-compressed/sealed as usual.
+1. Chunk checksummed (CRC32C + CRC32, `.v3`) and zstd-compressed/sealed as usual; an existing chunk with the same id is compared byte for byte before dedup.
 2. `ECEncoder` (`klauspost/reedsolomon`) writes an 8-byte length prefix, splits into `k+m` equal-size shards.
 3. Shards keyed `<base-hash>_s<idx>` under the same `chunks/<aa>/<bb>/` directory.
 4. Placement: shard `i` lands on `ChunkOwnersStable(hash)[i]`, where `ChunkOwnersStable` ranks against the **full** layout (not just alive nodes), so a down peer's shard slot stays positional.
-5. Refcount mirrored to all `k+m` owners on the base hash. Reaching zero leaves shards unreferenced; the local GC walker (with suffix-strip in `GetChunkHashFromPath`) sweeps them.
+5. Chunks are not reference-counted. GC does not sweep in cluster mode, so shards of deleted objects are not reclaimed.
 
 Pipeline on read:
 
@@ -84,10 +92,6 @@ Pipeline on read:
 Tolerance: any `m` shards may be missing. With zone-aware HRW and `zones ≥ m+1`, a full-zone outage is recoverable.
 
 EC requires stable membership. Changing `k`/`m` on existing data is not supported (would force re-encode). Pick once, deploy, leave.
-
-### Refcount idempotency
-
-Distributed refcount Inc/Dec carries an `op_id` (12-byte hex). The receiver writes a marker key `refop:<op_id>` after applying; subsequent Inc/Dec with the same `op_id` short-circuit. Markers are sweeped after a configurable retention via `PurgeOldRefOps`.
 
 ### Metadata sharding
 
@@ -106,7 +110,7 @@ Each node maintains a per-node WAL of metadata ops it accepted as primary (`mwal
 
 Hourly per-node scan, also triggerable via `POST /admin/cluster/anti-entropy/run`. Logic differs by mode.
 
-**RF=2 mode.** For each known chunk hash (union of local `chunkref:` keys and chunk hashes referenced by replicated `metadata:` entries):
+**RF=2 mode.** For each known chunk hash (chunk hashes referenced by `metadata:` entries):
 
 - compute HRW owners.
 - if self is an owner but chunk file is missing → pull from another owner via `GetChunk` stream.
@@ -128,10 +132,10 @@ The layout callback (`Cluster.SetLayoutCallback`) fires `reconcilePeers` + `trig
 
 Admin-only sweep for silent shard corruption. `POST /admin/cluster/deep-scrub/run` requires EC enabled (`ec_data_shards > 0`).
 
-For each refcounted base hash:
+For each base hash referenced by object metadata:
 
 1. Gather all `k+m` shards (local first, RPC pull for peer-owned).
-2. Decode → BLAKE3 of decoded payload → compare to base hash. Match → mark `verified`.
+2. Decode → digest of decoded payload → compare to base hash. Match → mark `verified`.
 3. Mismatch → leave-one-out reconstruction: for each shard, drop it, try to decode + hash. The single shard whose absence yields the correct hash is the bad one.
 4. Re-encode canonical shards. Replace the bad shard locally (uses `Delete` + `PutRaw` because `LocalChunkStore.PutRaw` short-circuits on existing files).
 
@@ -151,11 +155,7 @@ On startup, the node calls `BulkSyncKV(prefixes)` on the first alive peer to pul
 
 ### Leader gating
 
-`Cluster.IsGCLeader()` returns true iff this node is the lowest-id `Active` peer. GC, scrub and lifecycle schedulers skip their tick body when not the leader. Switches automatically when the current leader goes down.
-
-### Pending chunk leases
-
-Pebble-backed `pending:<hash>` keys with a 1h TTL replaced the in-memory map. Survives restart and provides a natural GC safety window for in-flight uploads.
+`Cluster.IsGCLeader()` returns true iff this node is the lowest-id `Active` peer. Scrub and lifecycle schedulers skip their tick body when not the leader (the GC scheduler does too, but GC does not sweep in cluster mode). Switches automatically when the current leader goes down.
 
 ### Layout
 
@@ -437,7 +437,7 @@ Scenarios covered:
 - **Eager rebalancer counter is admin-only.** Not yet surfaced as a Prometheus gauge.
 - **Reads on metadata** can briefly observe a stale value after a primary commit but before the async secondary fan-out lands. Strong reads always hit the primary.
 - **No multi-DC.** Single-zone cluster latency assumptions still apply (heartbeat = LAN-class). Zone-aware HRW gives multi-rack tolerance, not multi-DC.
-- **No rolling-version upgrades.** All cluster nodes must run the same Hangar binary major version. Mixed-major is refused at handshake.
+- **No rolling-version upgrades.** All cluster nodes must run the same Hangar binary major version. Mixed-major is refused at handshake. Metadata, version and multipart records travel between nodes as raw Pebble values, and nodes write them in a binary encoding that older JSON-only releases cannot decode: upgrade all nodes together.
 - **No cross-bucket transactions** — same as AWS S3.
 - **List ops are eventually consistent across nodes** when secondaries are catching up.
 
@@ -448,7 +448,6 @@ Scenarios covered:
 | `heartbeat_ms`        | 500            | Lower for faster failure detection (LAN); raise on noisy links. |
 | Anti-entropy interval | 1h (hardcoded) | Lower on small clusters or frequent layout changes.             |
 | WAL retention         | 24h            | Raise if peers can be offline for >24h. Below 24h risks gaps.   |
-| Pending lease TTL     | 1h             | Window for in-flight uploads before GC reclaims orphans.        |
 | Catchup loop interval | 15s            | Frequency of "peer just came back, pull from it" check.         |
 | EC `k+m`              | 0 + 0 (RF=2)   | Set once at deploy. `2+2` small clusters, `4+2` / `6+3` larger.  |
 | Eager rebalancer      | enabled        | Disable via `Runtime.SetEagerRebalanceEnabled(false)` for maintenance — AE will still catch up lazily. |

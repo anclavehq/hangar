@@ -14,11 +14,17 @@ This page is the canonical answer to "does Hangar support _X_?". For setup and S
 
 Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"path"}` (boto3), `--use-path-style` (`mc`), etc.
 
+### Object keys
+
+The key is the percent-decoded request path after the bucket, byte for byte, as on AWS S3. A key sent as `a%28b%29` is stored, listed and returned as `a(b)`. `+` in the path is a literal plus, not a space. Paths are not normalized: `//`, `/./`, `/../` and a trailing `/` are part of the key. A path with an invalid percent escape is rejected with `400 InvalidURI`. The native HTTP API decodes keys the same way, so both APIs address the same object.
+
+Earlier releases stored the still-escaped path as the key. On the first start of a single-node server, a one-time migration rewrites those records (current object, versions, multipart uploads and parts) to the decoded key. If both the escaped and the decoded form exist, the record with the newest timestamp is kept and the collision is logged. Cluster mode skips this migration: legacy objects keep their escaped name there and stay addressable by requesting that literal name.
+
 ## Authentication
 
 | Mechanism                              | Status |
 |----------------------------------------|--------|
-| SigV4 in `Authorization` header         | ✅     |
+| SigV4 in `Authorization` header         | ✅ `host` and `x-amz-*` headers must be signed |
 | SigV4 in presigned URL query            | ✅     |
 | `aws-chunked` streaming payload (SigV4) | ✅     |
 | SigV2 (legacy)                          | ❌     |
@@ -33,8 +39,8 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 | `DeleteBucket`                               | ✅     | Must be empty                                        |
 | `HeadBucket`                                 | ✅     |                                                      |
 | `GetBucketLocation`                          | ✅     | Returns the server's configured `region` (empty for `us-east-1` per S3 spec) |
-| `GetBucketAcl` / `PutBucketAcl`              | ⚠️ stub  | Always returns owner-FULL_CONTROL ACL. PUT is a no-op (Hangar uses S3-key permissions) |
-| `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | ⚠️ stub | GET → 404 NoSuchBucketPolicy. PUT/DELETE no-op. Bucket policy not enforced |
+| `GetBucketAcl` / `PutBucketAcl`              | ⚠️ stub  | Always returns owner-FULL_CONTROL ACL. PUT accepts only the `private` canned ACL (or an owner-FULL_CONTROL policy) and is a no-op; anything else → 501 NotImplemented |
+| `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | ⚠️ stub | GET → 404 NoSuchBucketPolicy. PUT → 501 NotImplemented. DELETE no-op. Bucket policy not enforced |
 | `GetBucketVersioning` / `PutBucketVersioning`| ✅     | `VersioningConfiguration` XML with `Status: Enabled` / `Suspended`     |
 | `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | ✅ | Max 10 tags. Key ≤ 128, Value ≤ 256                                                  |
 | `GetBucketLogging` / `PutBucketLogging`      | ✅     | Async access log batches written to target bucket every 5s. See [Bucket logging](/operations/bucket-logging/) |
@@ -43,6 +49,7 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 | `GetBucketEncryption` / `PutBucketEncryption` / `DeleteBucketEncryption` | ✅ | AES256 (SSE-S3) only. See [Bucket default encryption](/operations/bucket-encryption/) |
 | `GetBucketNotificationConfiguration` / `Put…`| ⚠️ stub | GET → empty config. PUT no-op. No event hooks fire                                         |
 | `PutBucketReplication` / `Get…` / `Delete…`  | ❌     | Planned with the upcoming distribution work          |
+| Other bucket subresources (`publicAccessBlock`, `ownershipControls`, `replication`, `policyStatus`, `accelerate`, `analytics`, `inventory`, `metrics`, `intelligent-tiering`) | ⚠️ stub | GET answers as AWS does for an unconfigured feature (for example `NoSuchPublicAccessBlockConfiguration`, or an empty list) instead of falling through to another handler |
 | `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | ✅ | `IndexDocument` + `ErrorDocument`. Serves anonymously on public buckets. See [Static website hosting](/operations/website/) |
 | `GetBucketRequestPayment` / `PutBucketRequestPayment` | ⚠️ stub | GET → `BucketOwner` payer. PUT no-op                               |
 | `GetObjectLockConfiguration` / `PutObjectLockConfiguration` | ✅ | Requires versioning. GOVERNANCE / COMPLIANCE modes. See [Object Lock](/operations/object-lock/) |
@@ -51,16 +58,16 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 
 | Operation                                | Status | Notes                                                       |
 |------------------------------------------|--------|-------------------------------------------------------------|
-| `PutObject`                              | ✅     | Including `aws-chunked` streaming. SSE-S3 + SSE-C honored. `If-Match` and `If-None-Match: *` preconditions |
+| `PutObject`                              | ✅     | Including `aws-chunked` streaming. SSE-S3 + SSE-C honored. `If-Match` and `If-None-Match: *` preconditions, checked atomically with the write. User metadata and content headers stored |
 | `GetObject`                              | ✅     | `Range`, `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` |
-| `HeadObject`                             | ✅     | `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` |
-| `DeleteObject`                           | ✅     | Versioning-aware                                            |
+| `HeadObject`                             | ✅     | `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since`. `Range` and `partNumber` return the same `206`, `Content-Length`, `Content-Range` and `x-amz-mp-parts-count` headers as the matching GET |
+| `DeleteObject`                           | ✅     | Versioning-aware (Enabled and Suspended). Deleting the current version or delete marker by `versionId` promotes the newest remaining version |
 | `DeleteObjects` (batch)                  | ✅     | Up to S3 default batch size                                 |
-| `CopyObject`                             | ✅     | Chunk-ref reuse when both sides unencrypted; full re-encrypt across SSE keys |
-| `ListObjectsV2`                          | ✅     | `prefix`, `delimiter`, `start-after`, `continuation-token`, `max-keys` |
+| `CopyObject`                             | ✅     | Chunk-ref reuse when both sides unencrypted; full re-encrypt across SSE keys. Metadata and tagging directives, destination `If-Match` / `If-None-Match`, object lock on the destination |
+| `ListObjectsV2`                          | ✅     | `prefix`, `delimiter`, `start-after`, `continuation-token`, `max-keys`. Continuation tokens are opaque; tokens issued by older versions are rejected |
 | `ListObjects` (v1)                       | ✅     | `marker`, `max-keys`, `prefix`, `delimiter`. `NextMarker` returned when truncated |
 | `ListObjectVersions`                     | ✅     | `GET /:bucket?versions` with `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys` |
-| `GetObjectAcl` / `PutObjectAcl`          | ⚠️ stub | GET → owner-FULL_CONTROL. PUT no-op                                                 |
+| `GetObjectAcl` / `PutObjectAcl`          | ⚠️ stub | GET → owner-FULL_CONTROL. PUT accepts only the `private` canned ACL (no-op), otherwise 501 NotImplemented |
 | `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | ✅ | Versioned objects tagged per-version via `versionId`. Same limits as bucket tagging                                     |
 | `GetObjectAttributes`                    | ✅     | `x-amz-object-attributes` filters: `ETag`, `Checksum`, `ObjectParts`, `StorageClass`, `ObjectSize` |
 | `RestoreObject`                          | ❌     | No tiers                                                    |
@@ -72,13 +79,13 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 
 | Operation                       | Status | Notes                                                         |
 |---------------------------------|--------|---------------------------------------------------------------|
-| `CreateMultipartUpload`         | ✅     | SSE config captured at init, inherited by every part          |
+| `CreateMultipartUpload`         | ✅     | SSE config, user metadata, content headers, `x-amz-tagging`, object lock headers and `x-amz-checksum-algorithm` captured at init and applied at completion |
 | `UploadPart`                    | ✅     | SSE-C requires the customer key headers on every part         |
 | `UploadPartCopy`                | ✅     | `x-amz-copy-source` with optional `x-amz-copy-source-range`. Re-encrypts when destination upload has SSE configured |
-| `CompleteMultipartUpload`       | ✅     | Writes a single `Metadatas` entry; for SSE objects, part boundaries are recorded so the reader can derive per-chunk nonces |
+| `CompleteMultipartUpload`       | ✅     | Every part except the last must be at least 5 MiB, otherwise `400 EntityTooSmall`. Writes a single `Metadatas` entry; for SSE objects, part boundaries and per-part key salts are recorded so the reader can derive per-part keys and per-chunk nonces. `If-Match` / `If-None-Match` honored. Bucket default retention applied. Composite checksum (`<digest>-<parts>`) when every part sent a checksum of the declared algorithm (CRC32, CRC32C, SHA1, SHA256) |
 | `AbortMultipartUpload`          | ✅     | Lifecycle `AbortIncompleteMultipartUpload` triggers this automatically |
-| `ListMultipartUploads`          | ✅     |                                                               |
-| `ListParts`                     | ✅     |                                                               |
+| `ListMultipartUploads`          | ✅     | `prefix`, `delimiter`, `key-marker`, `upload-id-marker`, `max-uploads`, `encoding-type=url` |
+| `ListParts`                     | ✅     | `max-parts` (default and max 1000), `part-number-marker`; returns `IsTruncated` and `NextPartNumberMarker` |
 
 ## Presigned URLs
 
@@ -114,25 +121,36 @@ Configure SDKs with `UsePathStyle: true` (Go SDK v2), `s3={"addressing_style":"p
 | `x-amz-checksum-crc64nvme`            | ✅                                                    |
 | `x-amz-checksum-sha1`                 | ✅                                                    |
 | `x-amz-checksum-sha256`               | ✅                                                    |
-| `x-amz-checksum-type: FULL_OBJECT`    | ✅ echoed                                             |
+| `x-amz-checksum-type`                 | ✅ `FULL_OBJECT`, or `COMPOSITE` for multipart composite checksums |
 | `x-amz-tagging` (PutObject)           | ✅ URL-encoded `k=v&k2=v2`, persisted alongside metadata |
 | `x-amz-tagging-count` (GET/HEAD)      | ✅ emitted when object has tags                       |
 
-Hangar trusts the client-provided value and echoes it. It does not recompute, so SDKs that compute and send checksums for integrity will see them round-trip; SDKs that expect Hangar to compute on its own do not get one.
+Checksum headers and trailers sent by the client are verified against the body; a mismatch is rejected. Hangar does not compute a checksum on its own when the client sends none.
 
 ### CopyObject
 
 | Header                            | Status |
 |-----------------------------------|--------|
 | `x-amz-copy-source`               | ✅     |
-| `x-amz-metadata-directive`        | ⚠️ accepted, content-type/encoding semantics best-effort |
-| `x-amz-copy-source-if-match` / `-if-none-match` / `-if-modified-since` / `-if-unmodified-since` | ✅ Source preconditions, mismatch → 412 PreconditionFailed |
+| `x-amz-metadata-directive`        | ✅ `COPY` (default) keeps the source content type, content headers and user metadata; `REPLACE` takes them from the request. Other values → 400 |
+| `x-amz-tagging-directive`         | ✅ `COPY` (default) keeps the source tags; `REPLACE` takes `x-amz-tagging` from the request |
+| `If-Match` / `If-None-Match`      | ✅ Destination preconditions, checked before any data is copied and again atomically at commit |
+| `x-amz-copy-source-if-match` / `-if-none-match` / `-if-modified-since` / `-if-unmodified-since` | ✅ Source preconditions, compared at second precision, mismatch → 412 PreconditionFailed |
+
+### Object metadata
+
+| Header                                    | Status |
+|-------------------------------------------|--------|
+| `x-amz-meta-*`                            | ✅ Stored on PutObject, CreateMultipartUpload, POST policy and CopyObject (`REPLACE`); returned on GET / HEAD. Names are lower-cased. Total size of names and values is limited to 2 KB, larger requests get `400 MetadataTooLarge` |
+| `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires` | ✅ Stored and returned on GET / HEAD |
+| `Cache-Control`                           | ✅ Stored. Returned as-is on public buckets (instead of the default `public, max-age=3600`). Private buckets always return `private, no-store` so a CDN never caches private data |
+| `response-*` query overrides              | ✅ Always win over stored values |
 
 ### Range / conditional GET
 
 | Header              | Status |
 |---------------------|--------|
-| `Range: bytes=…`    | ✅ single range, returns `206 Partial Content`, multipart ranges not supported |
+| `Range: bytes=…`    | ✅ single range, returns `206 Partial Content`, multipart ranges not supported. A malformed `Range` is ignored and the full object is returned |
 | `If-Modified-Since` | ✅     |
 | `If-None-Match`     | ✅     |
 | `If-Match`          | ✅     |
@@ -142,9 +160,9 @@ Hangar trusts the client-provided value and echoes it. It does not recompute, so
 
 | Header                                       | On      |
 |----------------------------------------------|---------|
-| `x-amz-object-lock-mode`                     | PUT object / GET / HEAD (echoed) |
-| `x-amz-object-lock-retain-until-date`        | PUT object (RFC3339) / GET / HEAD (echoed) |
-| `x-amz-object-lock-legal-hold`               | PUT object (`ON`/`OFF`) / GET / HEAD (echoed when `ON`) |
+| `x-amz-object-lock-mode`                     | PUT object / CopyObject / CreateMultipartUpload / GET / HEAD (echoed) |
+| `x-amz-object-lock-retain-until-date`        | PUT object / CopyObject / CreateMultipartUpload (RFC3339) / GET / HEAD (echoed) |
+| `x-amz-object-lock-legal-hold`               | PUT object / CopyObject / CreateMultipartUpload (`ON`/`OFF`) / GET / HEAD (echoed when `ON`) |
 | `x-amz-bypass-governance-retention`          | DELETE object / DeleteObjects — requires admin key; never bypasses COMPLIANCE |
 
 ### Bucket encryption XML
@@ -221,7 +239,7 @@ Errors are XML in the standard S3 envelope:
 </Error>
 ```
 
-Codes commonly seen: `AccessDenied`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `RequestTimeTooSkewed`, `NoSuchBucket`, `NoSuchKey`, `BucketAlreadyOwnedByYou`, `BucketNotEmpty`, `InvalidArgument`, `InvalidRequest`, `MalformedXML`, `NotImplemented`, `ServerSideEncryptionConfigurationNotFoundError`.
+Codes commonly seen: `AccessDenied`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `RequestTimeTooSkewed`, `NoSuchBucket`, `NoSuchKey`, `BucketAlreadyOwnedByYou`, `BucketNotEmpty`, `InvalidArgument`, `InvalidRequest`, `InvalidURI`, `EntityTooSmall`, `MalformedXML`, `NotImplemented`, `ServerSideEncryptionConfigurationNotFoundError`.
 
 ## Interop test harness
 

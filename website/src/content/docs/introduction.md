@@ -5,7 +5,7 @@ description: What Hangar is, who it's for, and the design choices behind it.
 
 Hangar is a single-binary, self-hosted object storage server written in Go. It exposes both a small native HTTP API and an S3-compatible API on top of the same storage layer.
 
-It runs as a single node by default. Cluster mode (HRW chunk placement, RF=2 or opt-in Reed-Solomon `k+m` erasure coding, zone-aware shard spread, key-sharded metadata with WAL catchup, replicated system state, anti-entropy with EC reconstruction, deep-scrub, eager rebalancer, dynamic seed-based membership, optional dRPC TLS, secret rotation) is built and beta-tested via the `tools/clusterinterop/` end-to-end harness. The goal is to be S3 for your homelab or a small production cluster without the operational complexity of MinIO/Ceph/Garage at small scale, and with cluster-wide BLAKE3 dedup nobody else does.
+It runs as a single node by default. Cluster mode (HRW chunk placement, RF=2 or opt-in Reed-Solomon `k+m` erasure coding, zone-aware shard spread, key-sharded metadata with WAL catchup, replicated system state, anti-entropy with EC reconstruction, deep-scrub, eager rebalancer, dynamic seed-based membership, optional dRPC TLS, secret rotation) is built and beta-tested via the `tools/clusterinterop/` end-to-end harness. The goal is to be S3 for your homelab or a small production cluster without the operational complexity of MinIO/Ceph/Garage at small scale, and with cluster-wide content-addressed dedup nobody else does.
 
 ## When Hangar fits
 
@@ -27,11 +27,11 @@ It runs as a single node by default. Cluster mode (HRW chunk placement, RF=2 or 
 
 ### Content-addressed chunks
 
-Every uploaded object is split into fixed-size chunks (default 4 MiB). Each chunk is hashed with [blake3](https://github.com/zeebo/blake3). The hash becomes the chunk's filename on disk under `data/chunks/<aa>/<bb>/<hex>`. If the same chunk already exists, the second upload writes nothing new — only the reference count is bumped.
+Every uploaded object is split into fixed-size chunks (default 4 MiB). Each chunk is hashed with SHA-256. The hash becomes the chunk's filename on disk under `data/chunks/<aa>/<bb>/<hex>.v2`. Objects of at most 128 KiB skip chunk files and are stored inline in the metadata store. If the same chunk already exists, the second upload writes nothing new — only the reference count is bumped.
 
 This means:
 
-- Two uploads of the same file consume the same disk as one upload.
+- Two uploads of the same file larger than 128 KiB consume the same disk as one upload.
 - Two files that happen to share a 4 MiB region (think VM images, archives, repeated headers) share the underlying bytes for that region.
 - Encrypted objects break **cross-object** dedup because the ciphertext depends on the key and nonce. Intra-object dedup still works.
 
@@ -41,7 +41,7 @@ All metadata (buckets, objects, versions, multipart uploads, tokens, S3 keys, ch
 
 ### zstd + AEAD pipeline
 
-Chunks are compressed with zstd (level `SpeedBetterCompression`) before being written. When SSE is in use, they are encrypted with AES-256-GCM after compression. Read path reverses the pipeline: open file → AEAD-open (if SSE) → zstd-decode → emit.
+Chunks are compressed with zstd (level `SpeedFastest`) before being written, and stored raw when compression saves less than 1/8 of the chunk. The choice is recorded in each chunk's header, so `enable_compression` can be flipped at any time. When SSE is in use, they are encrypted with AES-256-GCM after compression. Read path reverses the pipeline: open file → AEAD-open (if SSE) → zstd-decode → emit.
 
 ### Two APIs, same storage
 

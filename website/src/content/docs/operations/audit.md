@@ -16,7 +16,7 @@ max_backups     = 5
 retention_days  = 30
 ```
 
-The file is created with `0600`. On every write, Hangar `fsync`s. Rotation happens when the active file would exceed `max_size_mb`; rotated files are named `<path>.<unix-nano>`, kept up to `max_backups`, and pruned by `retention_days`.
+The file is created with `0600`. An event is fsynced before the call that records it returns; events recorded concurrently share one `fsync` (group commit), so a slow disk does not serialize every writer behind its own sync. Write, sync and rotation failures are logged as errors with the action and path; after a failure, the next event reopens the file, so auditing resumes once the disk or directory is back. Rotation happens when the active file would exceed `max_size_mb`; rotated files are named `<path>.<unix-nano>`, kept up to `max_backups`, and pruned by `retention_days`.
 
 ## Event shape
 
@@ -49,7 +49,7 @@ One JSON object per line:
 curl 'http://localhost:8080/admin/audit?limit=200'
 ```
 
-Returns the last N events (max `1000`, default `100`). Disabled audit returns `503`.
+Returns the last N events (max `1000`, default `100`). Disabled audit returns `503`. The tail is read backwards from the end of the active file, so its cost depends on N, not on the file size.
 
 The raw file is also fair game — JSONL plays well with `jq`, `lnav`, and friends:
 

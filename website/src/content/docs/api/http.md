@@ -65,7 +65,7 @@ Response:
 }
 ```
 
-The full `token` value is shown **only once** and stored argon2id-hashed. Permissions: `read`, `write`, `delete`, `admin`.
+The full `token` value is shown **only once** and stored as a SHA-256 hash. Tokens created by older versions stay argon2id-hashed and are re-hashed to SHA-256 on first use. Permissions: `read`, `write`, `delete`, `admin`.
 
 ## Admin — S3 keys
 
@@ -124,7 +124,9 @@ Returns the last N events from the audit JSONL (`limit` ≤ 1000, default 100). 
 | `HEAD`   | `/:bucket/*`   | Object metadata                          |
 | `DELETE` | `/:bucket/*`   | Delete object                            |
 
-Auth: `Authorization: Bearer <id>.<secret>`. Public-read buckets allow `GET` without a token.
+Auth: `Authorization: Bearer <id>.<secret>`. Public-read buckets allow anonymous plain `GET` / `HEAD` of the current object; version listings, `versionId` and `uploadId` requests still need a token.
+
+Object keys longer than 1024 bytes or containing control characters are rejected. Admin JSON bodies and `POST /:bucket/*` bodies are limited to 1 MiB (`413` above that). Responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`; JSON responses also carry `Content-Security-Policy: default-src 'none'`.
 
 ### Upload
 

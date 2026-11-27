@@ -90,4 +90,4 @@ Lifecycle runs in two ways:
 
 - Expirations call the same delete path as `DELETE /:bucket/<key>`, which is versioning-aware: enabled buckets get a delete marker rather than a physical purge.
 - Aborted multiparts are removed atomically: header + every part record, and the chunks they held reference become eligible for GC.
-- Lifecycle does not free disk space directly — chunks come back into the GC sweep once their refcount reaches 0.
+- Lifecycle does not free disk space directly — chunks come back into the GC sweep once no object metadata references them.

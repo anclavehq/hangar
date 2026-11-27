@@ -4,7 +4,10 @@ Self-hosted object storage in Go. Content-addressed chunks (blake3 + zstd) on Pe
 
 > Full documentation: **[hangar.mth.lc](https://hangar.mth.lc)**
 
-Single-node or cluster mode. Cluster mode (HRW chunk placement RF=2 or Reed-Solomon `k+m`, key-sharded metadata, replicated system state, WAL catchup, anti-entropy, seed-based dynamic membership, zone-aware placement, deep-scrub, secret rotation, optional dRPC TLS) is beta — see [hangar.mth.lc](https://hangar.mth.lc).
+Single-node or cluster mode. Cluster mode (HRW chunk placement RF=2 or Reed-Solomon `k+m`, key-sharded metadata, replicated system state, WAL catchup, anti-entropy, seed-based dynamic membership, zone-aware placement, deep-scrub, secret rotation, optional dRPC TLS) is experimental — see [hangar.mth.lc](https://hangar.mth.lc).
+
+> [!CAUTION]
+> Cluster mode is experimental and not recommended for production data yet. Metadata and listing are per-node, writes are acknowledged before full replication, and garbage collection does not sweep in cluster mode.
 
 ## Quickstart
 
@@ -41,7 +44,11 @@ make test        # tests
 make test-race   # race detector
 make vet         # static analysis
 make fmt         # format
+make interop     # S3 interop suite against a throwaway local server
+make check       # vet, race tests and S3 interop
 ```
+
+`tools/bench/run.sh` benchmarks Hangar against RustFS with [warp](https://github.com/minio/warp) (needs Docker and `warp`). Set `WORKLOADS_FILTER="put-1MiB list-1KiB"` and `DURATION=10s` for a quick partial run.
 
 ## License
 

@@ -9,7 +9,7 @@ Hangar is configured through a single `config.toml`. The path is passed via `-c`
 ./bin/hangar server -c config.toml
 ```
 
-A minimal default is written on first start if the file is missing.
+If the file is missing, it is created with defaults on first start. A file that cannot be parsed makes the server refuse to start and is left untouched. Keys that are absent from a partial file keep their default values.
 
 ## Full reference
 
@@ -17,7 +17,7 @@ A minimal default is written on first start if the file is missing.
 # Where chunks, Pebble DB, metadata, and (optionally) the audit log live.
 data_directory = "data"
 
-# Enables /debug/pprof endpoints. Localhost only — never expose.
+# Serves /debug/pprof on 127.0.0.1:6060 (loopback only).
 pprof = false
 
 [api]
@@ -25,7 +25,7 @@ pprof = false
 bind_addr = ":8080"
 
 # Bearer token protecting every /admin/* endpoint.
-# Empty = unauthenticated (a warning is logged at startup).
+# Empty = the admin API is disabled, unless allow_unauthenticated_admin = true.
 # Override with the HANGAR_ADMIN_TOKEN env var (wins over this file).
 admin_token = ""
 
@@ -40,7 +40,8 @@ key_file  = ""
 # Target chunk size before compression / encryption.
 chunk_size = 4194304        # 4 MiB
 
-# zstd compression for stored chunks.
+# zstd compression for new chunks. Each chunk records its own encoding,
+# so changing this never affects data already written.
 enable_compression = true
 
 # Disk safeguards — refuse PUT once any of these would be violated.
@@ -55,7 +56,7 @@ node_max_bytes  = 0         # cap on bytes used by this node's data directory
 sync_writes = true
 
 [garbage_collection]
-# How often the GC sweeps unreferenced chunks (refcount == 0).
+# How often the GC sweeps chunks no object references (mark-and-sweep).
 interval_hours = 24
 
 [scrub]
@@ -86,7 +87,7 @@ virtual_host_base = ""
 # Server master key for SSE-S3. Base64-encoded, must decode to 32 bytes.
 # Empty disables SSE-S3 — PUT with `x-amz-server-side-encryption: AES256` returns 503.
 # Override with the HANGAR_MASTER_KEY env var (wins over this file).
-master_key_b64 = ""
+master_key_b64 = ""  # must be base64 of 32 bytes; an invalid value aborts startup
 
 [metrics]
 # Prometheus endpoint on its own port (so you can firewall it separately).
@@ -116,13 +117,19 @@ interval_hours = 24
 openssl rand -base64 32
 ```
 
-Set it via `[security] master_key_b64` or `HANGAR_MASTER_KEY`. The env var wins if both are set. SSE-C does not require the master key.
+Set it via `[security] master_key_b64` or `HANGAR_MASTER_KEY`. The env var wins if both are set. An invalid value (not base64, or not 32 bytes once decoded) aborts startup. SSE-C does not require the master key.
 
 The first server boot with a master key configured seeds a default entry in the SSE keyring under id `default`. Rotate later with `POST /admin/sse/keys/rotate` — see [SSE key rotation](/operations/sse-key-rotation/).
 
 ## Disk safeguards
 
 When any of `min_free_bytes`, `min_free_pct`, or `node_max_bytes` is set, every `PutObject` (native + S3) checks the data filesystem before accepting the body and returns a 507-style error if the request would push past the threshold. Set them on production deployments — a full Pebble store can corrupt on the next write.
+
+## Memory limit
+
+When the server runs in a container with a memory limit (cgroup v2 `memory.max` or cgroup v1 `memory.limit_in_bytes`) and the `GOMEMLIMIT` environment variable is not set, Hangar sets the Go soft memory limit to 75% of the container limit at startup and logs both values. `GOMEMLIMIT` always wins when it is set, and nothing changes when no limit is found (`max`, or no cgroup files).
+
+The effective soft limit also sizes two internal pools: the Pebble block cache gets 1% of it (between 8 MiB and 64 MiB, 64 MiB without a limit) and the in-flight chunk buffers of PUT and UploadPart requests get 4% of it, counted in `chunk_size` slots (between 2 and 64 slots, 256 MiB worth without a limit). A request waits for a free slot instead of allocating past that budget. Idle buffers and free heap are returned to the OS one second after the server goes idle.
 
 ## Admin API authentication
 
@@ -132,7 +139,7 @@ Set `[api] admin_token` (or `HANGAR_ADMIN_TOKEN`) to require `Authorization: Bea
 openssl rand -hex 32
 ```
 
-The CLI picks the token up automatically from the `HANGAR_ADMIN_TOKEN` env var. With no token configured the admin API stays open (previous behaviour) and the server logs a warning at startup.
+The CLI picks the token up automatically from the `HANGAR_ADMIN_TOKEN` env var. With no token configured the admin API is disabled and every `/admin/*` request is refused. Setting `[api] allow_unauthenticated_admin = true` opens it without a token; the server logs a warning at startup, so use it only on a trusted loopback setup.
 
 ## Health check
 
