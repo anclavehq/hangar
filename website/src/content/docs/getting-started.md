@@ -84,7 +84,7 @@ docker run --rm -p 8080:8080 -v $(pwd)/data:/data ghcr.io/sowahq/hangar:latest
 docker run --rm -p 8080:8080 -v $(pwd)/data:/data ghcr.io/sowahq/hangar:v0.9.0
 ```
 
-The container runs as `uid 10001` — the bind-mounted directory must belong to it, or startup fails with `permission denied`:
+The image is a minimal `scratch` image (static binary, CA certificates, no shell) with a built-in `HEALTHCHECK` (`hangar healthcheck`). The container runs as `uid 10001` — the bind-mounted directory must belong to it, or startup fails with `permission denied`:
 
 ```sh
 sudo chown -R 10001:10001 ./data

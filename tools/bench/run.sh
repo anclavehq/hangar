@@ -6,6 +6,7 @@ OUT="${OUT:-$ROOT/docs/bench/$(date +%Y%m%d-%H%M%S)}"
 WARP="${WARP:-warp}"
 RUSTFS_IMAGE="${RUSTFS_IMAGE:-rustfs/rustfs:1.0.7}"
 HANGAR_IMAGE="${HANGAR_IMAGE:-hangar:bench}"
+BUSYBOX_IMAGE="${BUSYBOX_IMAGE:-busybox:1.37.0-musl}"
 DURATION="${DURATION:-5s}"
 ROUNDS="${ROUNDS:-3}"
 CPUS="${CPUS:-2}"
@@ -59,7 +60,12 @@ warn_noisy_host() {
 cleanup() {
   docker unpause bench-hangar bench-rustfs >/dev/null 2>&1 || true
   docker rm -f bench-hangar bench-rustfs >/dev/null 2>&1 || true
-  docker volume rm -f bench-hangar-data bench-rustfs-data >/dev/null 2>&1 || true
+  docker volume rm -f bench-hangar-data bench-rustfs-data bench-tools >/dev/null 2>&1 || true
+}
+
+prepare_bench_tools() {
+  docker volume create bench-tools >/dev/null
+  docker run --rm -v bench-tools:/tools "$BUSYBOX_IMAGE" cp /bin/busybox /tools/busybox
 }
 
 HANGAR_IMAGE_BUILT=""
@@ -90,7 +96,7 @@ print(round(float(m.group(1)) * units[m.group(2)], 1) if m else "n/a")'
 }
 
 anon_memory_mib() {
-  docker exec "$1" cat /sys/fs/cgroup/memory.stat | LC_ALL=C awk '$1 == "anon" { printf "%.1f\n", $2 / 1048576 }'
+  docker exec "$1" /bench-tools/busybox cat /sys/fs/cgroup/memory.stat | LC_ALL=C awk '$1 == "anon" { printf "%.1f\n", $2 / 1048576 }'
 }
 
 workload_selected() {
@@ -130,12 +136,13 @@ bind_addr = "0.0.0.0:9000"
 region = "us-east-1"
 EOF
 )
-  docker run -i --rm -v bench-hangar-data:/data --entrypoint sh "$HANGAR_IMAGE" -c "cat > /data/config.toml" <<<"$config"
+  docker run -i --rm -v bench-hangar-data:/data "$BUSYBOX_IMAGE" \
+    sh -c "cat > /data/config.toml && chown 10001:10001 /data /data/config.toml" <<<"$config"
 
   docker run -d --name bench-hangar --cpus "$CPUS" --memory "$MEMORY" \
     ${HANGAR_GOMEMLIMIT:+-e GOMEMLIMIT="$HANGAR_GOMEMLIMIT"} \
     -p "127.0.0.1:${S3_PORTS[hangar]}:9000" -p "127.0.0.1:$API_PORT:8080" \
-    -v bench-hangar-data:/data "$HANGAR_IMAGE" server -c /data/config.toml >/dev/null
+    -v bench-hangar-data:/data -v bench-tools:/bench-tools:ro "$HANGAR_IMAGE" server -c /data/config.toml >/dev/null
   wait_for_port "http://127.0.0.1:$API_PORT/healthz" >"$TARGET_OUT/hangar.startup"
 
   local key_json
@@ -151,7 +158,7 @@ start_rustfs() {
   docker run -d --name bench-rustfs --cpus "$CPUS" --memory "$MEMORY" \
     -p "127.0.0.1:${S3_PORTS[rustfs]}:9000" \
     -e RUSTFS_ACCESS_KEY="$ACCESS_KEY" -e RUSTFS_SECRET_KEY="$SECRET_KEY" \
-    -v bench-rustfs-data:/data "$RUSTFS_IMAGE" >/dev/null
+    -v bench-rustfs-data:/data -v bench-tools:/bench-tools:ro "$RUSTFS_IMAGE" >/dev/null
   wait_for_port "http://127.0.0.1:${S3_PORTS[rustfs]}/" >"$TARGET_OUT/rustfs.startup"
   ACCESS_KEYS[rustfs]="$ACCESS_KEY"
   SECRET_KEYS[rustfs]="$SECRET_KEY"
@@ -244,6 +251,7 @@ for round in $(seq 1 "$ROUNDS"); do
   mkdir -p "$ROUND_OUT"
 
   cleanup
+  prepare_bench_tools
   PREPARED=()
   for target in $TARGETS; do
     start_target "$target"

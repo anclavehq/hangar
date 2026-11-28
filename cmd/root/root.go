@@ -16,6 +16,7 @@ import (
 	"github.com/sowahq/hangar/cmd/backup"
 	"github.com/sowahq/hangar/cmd/bucket"
 	clusterCmd "github.com/sowahq/hangar/cmd/cluster"
+	"github.com/sowahq/hangar/cmd/healthcheck"
 	"github.com/sowahq/hangar/cmd/s3keys"
 	scrubcmd "github.com/sowahq/hangar/cmd/scrub"
 	sseCmd "github.com/sowahq/hangar/cmd/sse"
@@ -92,6 +93,7 @@ func Execute() {
 				Subcommands: auditCmd.Commands(),
 			},
 			statusCmd.Command(),
+			healthcheck.Command(),
 			{
 				Name:        "backup",
 				Usage:       "Create and restore data backups",

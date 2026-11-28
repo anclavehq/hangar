@@ -58,7 +58,9 @@ echo "HANGAR_ADMIN_TOKEN=$(openssl rand -hex 32)" >> .env
 chmod 600 .env
 ```
 
-The container image ships a built-in `HEALTHCHECK` against `GET /healthz`, so `docker ps` (and tools like Dokploy) report real container health out of the box.
+The container image ships a built-in `HEALTHCHECK` that runs `hangar healthcheck -c /data/config.toml`: it reads `[api] bind_addr` (and `[tls]`) from the config and probes `GET /healthz` on loopback, so `docker ps` (and tools like Dokploy) report real container health out of the box, even when you change the API port.
+
+The image is built `FROM scratch`: it holds only the static `hangar` binary, CA certificates, `/tmp` and `/data`. There is no shell, so `docker exec hangar sh` does not work; run the CLI directly (`docker exec hangar hangar …`) and inspect the volume from another container (`docker run --rm -v /home/docker/hangar/data:/data alpine ls -l /data`). Hangar handles `SIGTERM` itself as PID 1, so `docker stop` shuts it down gracefully without an init process.
 
 ## 3. Recommended config.toml
 

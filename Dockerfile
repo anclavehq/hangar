@@ -1,10 +1,14 @@
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25.14-alpine3.24@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS builder
 
 ARG VERSION=docker
 ARG TARGETOS
 ARG TARGETARCH
 
-RUN apk add --no-cache git ca-certificates && update-ca-certificates
+RUN apk add --no-cache ca-certificates && \
+    mkdir -p /rootfs/etc/ssl/certs /rootfs/tmp /rootfs/data && \
+    cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/ca-certificates.crt && \
+    chmod 1777 /rootfs/tmp && \
+    chown 10001:10001 /rootfs/data
 
 WORKDIR /src
 
@@ -15,19 +19,16 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -trimpath \
+    -tags urfave_cli_no_docs \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /out/hangar .
 
-FROM alpine:3.20
+FROM scratch
 
-RUN apk add --no-cache ca-certificates tini && \
-    addgroup -S -g 10001 appgroup && \
-    adduser  -S -u 10001 -G appgroup appuser && \
-    mkdir -p /data && chown -R appuser:appgroup /data
-
+COPY --from=builder /rootfs/ /
 COPY --from=builder /out/hangar /usr/local/bin/hangar
 
-USER appuser
+USER 10001:10001
 WORKDIR /data
 
 EXPOSE 8080
@@ -35,7 +36,7 @@ EXPOSE 8080
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["wget","-q","--spider","http://127.0.0.1:8080/healthz"]
+    CMD ["/usr/local/bin/hangar","healthcheck","-c","/data/config.toml"]
 
-ENTRYPOINT ["/sbin/tini","--","/usr/local/bin/hangar"]
+ENTRYPOINT ["/usr/local/bin/hangar"]
 CMD ["server","-c","/data/config.toml"]

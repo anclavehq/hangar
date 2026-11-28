@@ -26,6 +26,8 @@ Pre-built multi-arch image on GHCR:
 docker run --rm -p 8080:8080 -v $(pwd)/data:/data ghcr.io/sowahq/hangar:latest
 ```
 
+The image is built `FROM scratch` (static binary, CA certificates, no shell) and runs as `uid 10001`, so the mounted directory must belong to that uid. Its `HEALTHCHECK` runs `hangar healthcheck`, which probes `GET /healthz` on the `[api] bind_addr` from the config.
+
 Or build locally:
 
 ```sh
