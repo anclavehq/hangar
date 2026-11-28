@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 func newMD5ETagReader(r io.Reader, precomputed func() []byte) (io.Reader, func() string) {
@@ -16,7 +18,7 @@ func newMD5ETagReader(r io.Reader, precomputed func() []byte) (io.Reader, func()
 
 	h := md5.New()
 
-	return io.TeeReader(r, h), func() string {
+	return storage.NewDigestReader(r, h), func() string {
 		return quotedETag(h.Sum(nil))
 	}
 }

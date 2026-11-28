@@ -86,17 +86,23 @@ func ingestObject(r io.Reader, enc *EncryptParams, hasher *blake3.Hasher, guard 
 	bp := inlineProbePool.Get().(*[]byte)
 	defer inlineProbePool.Put(bp)
 
+	src, digest := splitDigest(r)
 	probe := *bp
-	n, err := io.ReadFull(r, probe)
+	n, err := io.ReadFull(src, probe)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return nil, fmt.Errorf("read object body: %w", err)
 	}
 
 	if n == 0 || n > InlineMaxBytes {
-		return ingestChunked(io.MultiReader(bytes.NewReader(probe[:n]), r), enc, hasher, guard)
+		rest := withDigest(io.MultiReader(bytes.NewReader(probe[:n]), src), digest)
+		return ingestChunked(rest, enc, hasher, guard)
 	}
 
 	plain := probe[:n]
+	if digest != nil {
+		_, _ = digest.Write(plain)
+	}
+
 	payload, err := encodeInline(plain, enc)
 	if err != nil {
 		return nil, err

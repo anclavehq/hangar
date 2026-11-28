@@ -90,15 +90,6 @@ func (p *ingestBufferPool) acquire(ctx context.Context) (*ingestBuffers, error) 
 	}
 }
 
-func (p *ingestBufferPool) tryAcquire() (*ingestBuffers, bool) {
-	select {
-	case p.tokens <- struct{}{}:
-		return p.take(), true
-	default:
-		return nil, false
-	}
-}
-
 func (p *ingestBufferPool) take() *ingestBuffers {
 	select {
 	case b := <-p.idle:

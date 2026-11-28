@@ -133,20 +133,12 @@ func TestIngestBufferPoolNeverExceedsBudget(t *testing.T) {
 			seen := map[*ingestBuffers]struct{}{}
 
 			var wg sync.WaitGroup
-			for w := 0; w < tc.workers; w++ {
+			for range tc.workers {
 				wg.Add(1)
-				go func(worker int) {
+				go func() {
 					defer wg.Done()
 					for i := 0; i < 200; i++ {
-						var b *ingestBuffers
-						if (worker+i)%2 == 0 {
-							b = mustAcquire(t, pool)
-						} else {
-							var ok bool
-							if b, ok = pool.tryAcquire(); !ok {
-								continue
-							}
-						}
+						b := mustAcquire(t, pool)
 
 						now := held.Add(1)
 						for {
@@ -163,7 +155,7 @@ func TestIngestBufferPoolNeverExceedsBudget(t *testing.T) {
 						held.Add(-1)
 						pool.release(b)
 					}
-				}(w)
+				}()
 			}
 			wg.Wait()
 
@@ -192,16 +184,13 @@ func TestIngestBufferPoolReuseAndDrain(t *testing.T) {
 	}
 	pool.release(again)
 
-	held := make([]*ingestBuffers, 0, 2)
-	for i := 0; i < 2; i++ {
-		b, ok := pool.tryAcquire()
-		if !ok {
-			t.Fatalf("tryAcquire %d failed with free budget", i)
-		}
-		held = append(held, b)
-	}
-	if _, ok := pool.tryAcquire(); ok {
-		t.Fatal("tryAcquire succeeded beyond the budget")
+	held := []*ingestBuffers{mustAcquire(t, pool), mustAcquire(t, pool)}
+
+	exhausted, cancel := context.WithCancel(context.Background())
+	cancel()
+	if b, err := pool.acquire(exhausted); err == nil {
+		pool.release(b)
+		t.Fatal("acquire succeeded beyond the budget")
 	}
 	for _, b := range held {
 		pool.release(b)

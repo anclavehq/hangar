@@ -80,16 +80,30 @@ func (f *frameBuffer) payload() []byte {
 	return (*f.buf)[chunkHeaderLen:]
 }
 
-func (f *frameBuffer) fill(r io.Reader) (int, error) {
+func (f *frameBuffer) fill(r io.Reader, observe func([]byte)) (int, error) {
 	filled := 0
 	for {
-		n, err := io.ReadFull(r, f.payload()[filled:])
+		window := f.payload()[filled:]
+		n, err := io.ReadAtLeast(r, window, fillStep(len(window), observe))
+		if observe != nil {
+			observe(window[:n])
+		}
+
 		filled += n
 		if err != nil || filled == f.chunkSize {
 			return filled, err
 		}
-		f.grow(filled)
+		if filled == len(f.payload()) {
+			f.grow(filled)
+		}
 	}
+}
+
+func fillStep(window int, observe func([]byte)) int {
+	if observe == nil {
+		return window
+	}
+	return min(window, digestSegmentBytes)
 }
 
 func (f *frameBuffer) grow(filled int) {

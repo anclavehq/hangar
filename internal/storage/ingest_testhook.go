@@ -1,10 +1,13 @@
 package storage
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 func SaturateIngestBuffersForTest(wait time.Duration) (restore func()) {
 	pool := newIngestBufferPool(1)
-	held, _ := pool.tryAcquire()
+	held, _ := pool.acquire(context.Background())
 
 	previousPool, previousWait := activeIngestBuffers, ingestAcquireTimeout
 	activeIngestBuffers = func() *ingestBufferPool { return pool }

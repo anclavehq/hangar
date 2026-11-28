@@ -40,7 +40,7 @@ func TestFrameBufferSplitsStreamIntoChunks(t *testing.T) {
 			count := 0
 			src := bytes.NewReader(input)
 			for {
-				n, err := frames.fill(src)
+				n, err := frames.fill(src, nil)
 				if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 					t.Fatalf("fill: %v", err)
 				}
