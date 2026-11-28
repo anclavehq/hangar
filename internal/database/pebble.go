@@ -57,6 +57,8 @@ const (
 	bloomBitsPerKey    = 10
 	pebbleLevelCount   = 7
 
+	l0StopWritesSublevels = 32
+
 	storeFormat = pebble.FormatPrePebblev1MarkedCompacted
 )
 
@@ -83,12 +85,13 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	listener := stalls.eventListener()
 
 	db, err := pebble.Open(path, &pebble.Options{
-		Logger:             nopLogger{},
-		Cache:              cache,
-		Levels:             pebbleLevelOptions(),
-		EventListener:      &listener,
-		FormatMajorVersion: storeFormat,
-		FS:                 vfs.Default,
+		Logger:                nopLogger{},
+		Cache:                 cache,
+		Levels:                pebbleLevelOptions(),
+		EventListener:         &listener,
+		FormatMajorVersion:    storeFormat,
+		FS:                    vfs.Default,
+		L0StopWritesThreshold: l0StopWritesSublevels,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)
