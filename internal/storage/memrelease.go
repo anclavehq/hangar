@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
+
+	"github.com/sowahq/hangar/internal/idleticker"
 )
 
 const memoryReleaseIdle = time.Second
@@ -16,11 +18,13 @@ type activityTracker struct {
 	active          atomic.Int64
 	busy            atomic.Bool
 	lastFinishNanos atomic.Int64
+	onBusy          func()
 }
 
 var (
-	serverActivity = &activityTracker{}
-	writeActivity  = &activityTracker{}
+	memoryReleaseTicker = idleticker.New(memoryReleaseIdle)
+	serverActivity      = &activityTracker{onBusy: memoryReleaseTicker.Notify}
+	writeActivity       = &activityTracker{}
 )
 
 const writeIdlePoll = 50 * time.Millisecond
@@ -33,7 +37,9 @@ func (t *activityTracker) begin() func() {
 	t.active.Add(1)
 	return func() {
 		t.lastFinishNanos.Store(time.Now().UnixNano())
-		t.busy.Store(true)
+		if !t.busy.Swap(true) && t.onBusy != nil {
+			t.onBusy()
+		}
 		t.active.Add(-1)
 	}
 }
@@ -73,14 +79,14 @@ func (t *activityTracker) shouldRelease(now time.Time) bool {
 func StartIdleMemoryRelease(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	ticker := time.NewTicker(memoryReleaseIdle)
-	defer ticker.Stop()
+	defer memoryReleaseTicker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case <-memoryReleaseTicker.Woken():
+		case now := <-memoryReleaseTicker.C(serverActivity.busy.Load()):
 			if !serverActivity.shouldRelease(now) {
 				continue
 			}

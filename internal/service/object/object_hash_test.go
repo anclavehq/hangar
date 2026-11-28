@@ -377,7 +377,7 @@ func TestBackfillScanHashesDroppedObjects(t *testing.T) {
 		}
 	}
 
-	backfill := &objectHashBackfill{queue: make(chan objectHashTarget, 1)}
+	backfill := newObjectHashBackfill(1)
 	backfill.scanPending(context.Background())
 
 	for key, body := range bodies {
@@ -404,7 +404,7 @@ func TestEnqueueFlagsScanWhenDropped(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			backfill := &objectHashBackfill{queue: make(chan objectHashTarget, tc.capacity)}
+			backfill := newObjectHashBackfill(tc.capacity)
 			backfill.running.Store(tc.running)
 			if tc.overflowFull {
 				for i := 0; i < objectHashOverflowCap; i++ {
@@ -433,7 +433,7 @@ func TestOverflowedTargetsAreHashedWithoutFullScan(t *testing.T) {
 		t.Fatalf("PutObject: %v", err)
 	}
 
-	backfill := &objectHashBackfill{queue: make(chan objectHashTarget)}
+	backfill := newObjectHashBackfill(0)
 	backfill.running.Store(true)
 	backfill.enqueue("hashes", metadataOf(t, "hashes", "parked"))
 	backfill.catchUp(context.Background(), time.Now())
@@ -459,7 +459,7 @@ func TestFailedBackfillIsRetriedBounded(t *testing.T) {
 		t.Fatalf("remove chunk: %v", err)
 	}
 
-	backfill := &objectHashBackfill{queue: make(chan objectHashTarget, 1)}
+	backfill := newObjectHashBackfill(1)
 	target := objectHashTarget{bucket: "hashes", key: "broken"}
 	now := time.Now()
 
@@ -525,5 +525,58 @@ func TestIdlePacedWriterYieldsToForegroundWrites(t *testing.T) {
 	}
 	if sink.String() != "abcdefgh" {
 		t.Fatalf("hashed bytes=%q", sink.String())
+	}
+}
+
+func TestBackfillLoopWakesForOverflowAfterIdle(t *testing.T) {
+	testutil.SetupServer(t)
+	setupMpuBucket(t, "hashes")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go StartObjectHashBackfill(ctx, done)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	deadline := time.Now().Add(objectHashScanInterval + 5*time.Second)
+	for hashBackfill.hasDeferredWork() {
+		if time.Now().After(deadline) {
+			t.Fatal("backfill never went idle after its startup scan")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	tests := []struct {
+		name string
+		key  string
+		size int
+	}{
+		{name: "inline object parked while idle", key: "parked-inline", size: 300},
+		{name: "chunked object parked while idle", key: "parked-chunked", size: storage.InlineMaxBytes + 300},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := hashTestBody(tt.size)
+			hashBackfill.running.Store(false)
+			_, err := PutObject(&PutObjectRequest{Bucket: "hashes", Key: tt.key, Body: bytes.NewReader(body), DeferObjectHash: true})
+			hashBackfill.running.Store(true)
+			hashBackfill.needsScan.Store(false)
+			if err != nil {
+				t.Fatalf("PutObject: %v", err)
+			}
+
+			hashBackfill.addOverflow(objectHashTarget{bucket: "hashes", key: tt.key})
+
+			deadline := time.Now().Add(objectHashScanInterval + 5*time.Second)
+			for metadataOf(t, "hashes", tt.key).ObjectHash != blake3Hex(body) {
+				if time.Now().After(deadline) {
+					t.Fatal("parked target not hashed by the idle loop")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
 	}
 }

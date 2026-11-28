@@ -6,6 +6,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"github.com/cockroachdb/pebble/bloom"
+	"github.com/cockroachdb/pebble/vfs"
 
 	"github.com/sowahq/hangar/internal/memlimit"
 )
@@ -55,6 +56,8 @@ const (
 	blockCachePct      = 1
 	bloomBitsPerKey    = 10
 	pebbleLevelCount   = 7
+
+	storeFormat = pebble.FormatPrePebblev1MarkedCompacted
 )
 
 func blockCacheSize(memoryLimit int64) int64 {
@@ -80,10 +83,12 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	listener := stalls.eventListener()
 
 	db, err := pebble.Open(path, &pebble.Options{
-		Logger:        nopLogger{},
-		Cache:         cache,
-		Levels:        pebbleLevelOptions(),
-		EventListener: &listener,
+		Logger:             nopLogger{},
+		Cache:              cache,
+		Levels:             pebbleLevelOptions(),
+		EventListener:      &listener,
+		FormatMajorVersion: storeFormat,
+		FS:                 vfs.Default,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)

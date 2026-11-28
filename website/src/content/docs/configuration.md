@@ -180,7 +180,9 @@ The CLI picks the token up automatically from the `HANGAR_ADMIN_TOKEN` env var. 
 
 ## Health check
 
-`GET /healthz` on the native HTTP port returns `200 {"status":"ok"}` without auth or rate limiting — point Docker `HEALTHCHECK`, Kubernetes probes, or your uptime monitor at it.
+`GET /healthz` on the native HTTP port returns `200 {"status":"ok"}` without auth or rate limiting — point Kubernetes probes or your uptime monitor at it.
+
+`hangar healthcheck -c config.toml` probes that endpoint on loopback, using `[api] bind_addr` and `[tls]` from the given config (defaults when the file is missing), with a 2 s timeout. It exits `0` when the server answers `200` and `1` otherwise, so it works as an exec probe in images without `curl` or `wget`; the Docker image uses it for its `HEALTHCHECK`.
 
 ## Security notes
 

@@ -15,6 +15,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/idleticker"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/ioutils"
 )
@@ -47,13 +48,21 @@ type objectHashBackfill struct {
 	running       atomic.Bool
 	needsScan     atomic.Bool
 	pendingWrites atomic.Int64
+	scanTicker    *idleticker.Ticker
 
 	mu       sync.Mutex
 	overflow map[objectHashTarget]struct{}
 	retries  map[objectHashTarget]objectHashRetry
 }
 
-var hashBackfill = &objectHashBackfill{queue: make(chan objectHashTarget, objectHashQueueSize)}
+var hashBackfill = newObjectHashBackfill(objectHashQueueSize)
+
+func newObjectHashBackfill(queueSize int) *objectHashBackfill {
+	return &objectHashBackfill{
+		queue:      make(chan objectHashTarget, queueSize),
+		scanTicker: idleticker.New(objectHashScanInterval),
+	}
+}
 
 func objectHashDeferrable(sse *ssePutCtx) bool {
 	return sse.encParams == nil && storage.InlineSupported()
@@ -79,6 +88,8 @@ func (b *objectHashBackfill) enqueue(bucketName string, m *storage.Metadatas) {
 }
 
 func (b *objectHashBackfill) addOverflow(target objectHashTarget) {
+	defer b.scanTicker.Notify()
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -90,6 +101,17 @@ func (b *objectHashBackfill) addOverflow(target objectHashTarget) {
 		b.overflow = make(map[objectHashTarget]struct{})
 	}
 	b.overflow[target] = struct{}{}
+}
+
+func (b *objectHashBackfill) hasDeferredWork() bool {
+	if b.needsScan.Load() {
+		return true
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return len(b.overflow) > 0 || len(b.retries) > 0
 }
 
 func (b *objectHashBackfill) takeOverflow() []objectHashTarget {
@@ -155,8 +177,7 @@ func StartObjectHashBackfill(ctx context.Context, done chan<- struct{}) {
 	defer hashBackfill.running.Store(false)
 	hashBackfill.needsScan.Store(true)
 
-	scanTicker := time.NewTicker(objectHashScanInterval)
-	defer scanTicker.Stop()
+	defer hashBackfill.scanTicker.Stop()
 
 	for {
 		select {
@@ -164,7 +185,8 @@ func StartObjectHashBackfill(ctx context.Context, done chan<- struct{}) {
 			return
 		case target := <-hashBackfill.queue:
 			hashBackfill.process(ctx, target)
-		case <-scanTicker.C:
+		case <-hashBackfill.scanTicker.Woken():
+		case <-hashBackfill.scanTicker.C(hashBackfill.hasDeferredWork()):
 			if len(hashBackfill.queue) == 0 {
 				hashBackfill.catchUp(ctx, time.Now())
 			}

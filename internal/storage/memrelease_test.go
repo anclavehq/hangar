@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -55,5 +56,37 @@ func TestActivityTrackerAccountsFinishedWork(t *testing.T) {
 	}
 	if tracker.lastFinishNanos.Load() == 0 {
 		t.Fatal("finish time not recorded")
+	}
+}
+
+func TestIdleMemoryReleaseLoopWakesOnActivity(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	serverActivity.busy.Store(false)
+	go StartIdleMemoryRelease(ctx, done)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	tests := []struct {
+		name string
+	}{
+		{name: "first activity after start"},
+		{name: "activity after a release"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			BeginActivity()()
+
+			deadline := time.Now().Add(5 * memoryReleaseIdle)
+			for serverActivity.busy.Load() {
+				if time.Now().After(deadline) {
+					t.Fatal("idle memory was not released after activity")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
 	}
 }

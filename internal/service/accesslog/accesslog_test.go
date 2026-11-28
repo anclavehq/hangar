@@ -94,6 +94,33 @@ func TestEnqueueBatchesRecords(t *testing.T) {
 	}
 }
 
+func TestLoopFlushesAfterIdleWithinInterval(t *testing.T) {
+	setupLogging(t, "src", "tgt")
+	Start()
+	t.Cleanup(Stop)
+
+	tests := []struct {
+		name string
+	}{
+		{name: "first record after start"},
+		{name: "record after an idle flush"},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			Enqueue(Record{When: time.Now(), SourceBucket: "src", Method: "GET", Path: "/src/k", Key: "k", Status: 200})
+
+			deadline := time.Now().Add(flushInterval + 2*time.Second)
+			for len(logObjects(t, "tgt")) < i+1 {
+				if time.Now().After(deadline) {
+					t.Fatalf("record not flushed within %v", flushInterval)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
+}
+
 func TestFailedBatchIsRetried(t *testing.T) {
 	setupLogging(t, "rsrc", "rtgt")
 

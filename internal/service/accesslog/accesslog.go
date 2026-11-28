@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
+	"github.com/sowahq/hangar/internal/idleticker"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
 )
@@ -65,6 +66,7 @@ type writer struct {
 	mu      sync.Mutex
 	buf     map[string][]Record
 	flushCh chan struct{}
+	ticker  *idleticker.Ticker
 	stop    chan struct{}
 	wg      sync.WaitGroup
 }
@@ -88,6 +90,7 @@ func newWriter() *writer {
 	return &writer{
 		buf:     map[string][]Record{},
 		flushCh: make(chan struct{}, 1),
+		ticker:  idleticker.New(flushInterval),
 		stop:    make(chan struct{}),
 	}
 }
@@ -128,11 +131,15 @@ func Enqueue(r Record) {
 	}
 
 	w.mu.Lock()
+	wasEmpty := len(w.buf) == 0
 	pending := capPending(r.SourceBucket, append(w.buf[r.SourceBucket], r))
 	w.buf[r.SourceBucket] = pending
 	full := len(pending) >= maxBatchRecords
 	w.mu.Unlock()
 
+	if wasEmpty {
+		w.ticker.Notify()
+	}
 	if !full {
 		return
 	}
@@ -145,19 +152,26 @@ func Enqueue(r Record) {
 
 func (w *writer) loop() {
 	defer w.wg.Done()
-	ticker := time.NewTicker(flushInterval)
-	defer ticker.Stop()
+	defer w.ticker.Stop()
 	for {
 		select {
 		case <-w.stop:
 			w.flush()
 			return
-		case <-ticker.C:
+		case <-w.ticker.Woken():
+		case <-w.ticker.C(w.hasPending()):
 			w.flush()
 		case <-w.flushCh:
 			w.flush()
 		}
 	}
+}
+
+func (w *writer) hasPending() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return len(w.buf) > 0
 }
 
 func (w *writer) flush() {
