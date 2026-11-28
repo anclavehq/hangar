@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"strconv"
 	"strings"
-
-	"github.com/go-playground/validator/v10"
 )
 
 const (
 	defaultMetaShards  = 256
 	defaultHeartbeatMS = 500
+
+	minChunkSize = 1024
+	maxChunkSize = 64 << 20
 
 	maxErasureShards      = 256
 	maxClusterSecrets     = 2
@@ -33,7 +35,7 @@ type loadedSecrets struct {
 }
 
 func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
-	if err := validator.New().Struct(cfg); err != nil {
+	if err := validateBounds(cfg); err != nil {
 		return loadedSecrets{}, err
 	}
 
@@ -79,6 +81,49 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 
 	return secrets, nil
+}
+
+type boundCheck struct {
+	field string
+	value int64
+	min   int64
+	max   int64
+}
+
+func validateBounds(cfg *serverConfig) error {
+	if cfg.DataDirectory == "" {
+		return errors.New("data_directory is required")
+	}
+	if cfg.API.BindAddr == "" {
+		return errors.New("api.bind_addr is required")
+	}
+
+	checks := []boundCheck{
+		{field: "storage.chunk_size", value: int64(cfg.Storage.ChunkSize), min: minChunkSize, max: maxChunkSize},
+		{field: "storage.min_free_bytes", value: cfg.Storage.MinFreeBytes, max: math.MaxInt64},
+		{field: "storage.min_free_pct", value: int64(cfg.Storage.MinFreePct), max: 100},
+		{field: "storage.node_max_bytes", value: cfg.Storage.NodeMaxBytes, max: math.MaxInt64},
+		{field: "garbage_collection.interval_hours", value: int64(cfg.GarbageCollection.Interval), min: 1, max: math.MaxInt64},
+		{field: "scrub.interval_hours", value: int64(cfg.Scrub.IntervalHours), max: math.MaxInt64},
+		{field: "scrub.rate_bytes_per_sec", value: cfg.Scrub.RateBytesPerSec, max: math.MaxInt64},
+		{field: "audit.max_size_mb", value: int64(cfg.Audit.MaxSizeMB), max: math.MaxInt64},
+		{field: "audit.max_backups", value: int64(cfg.Audit.MaxBackups), max: math.MaxInt64},
+		{field: "audit.retention_days", value: int64(cfg.Audit.RetentionDays), max: math.MaxInt64},
+		{field: "lifecycle.interval_hours", value: int64(cfg.Lifecycle.IntervalHours), max: math.MaxInt64},
+		{field: "cluster.capacity", value: cfg.Cluster.Capacity, max: math.MaxInt64},
+		{field: "cluster.ec_data_shards", value: int64(cfg.Cluster.ECDataShards), max: math.MaxInt64},
+		{field: "cluster.ec_parity_shards", value: int64(cfg.Cluster.ECParityShards), max: math.MaxInt64},
+		{field: "cluster.meta_shards", value: int64(cfg.Cluster.MetaShards), max: math.MaxInt64},
+		{field: "cluster.heartbeat_ms", value: int64(cfg.Cluster.HeartbeatMS), max: math.MaxInt64},
+	}
+
+	for _, check := range checks {
+		if check.value < check.min || check.value > check.max {
+			return fmt.Errorf("%s must be between %d and %d (got %d)", check.field, check.min, check.max, check.value)
+		}
+	}
+
+	return nil
 }
 
 func validateListeners(cfg *serverConfig) error {

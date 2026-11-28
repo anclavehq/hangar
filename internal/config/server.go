@@ -14,12 +14,12 @@ import (
 )
 
 type serverConfig struct {
-	DataDirectory string `toml:"data_directory" validate:"required"`
+	DataDirectory string `toml:"data_directory"`
 
 	Pprof bool `toml:"pprof"`
 
 	API struct {
-		BindAddr                  string `toml:"bind_addr" validate:"required"`
+		BindAddr                  string `toml:"bind_addr"`
 		AdminToken                string `toml:"admin_token"`
 		AllowUnauthenticatedAdmin bool   `toml:"allow_unauthenticated_admin"`
 	} `toml:"api"`
@@ -30,23 +30,23 @@ type serverConfig struct {
 	} `toml:"tls"`
 
 	Storage struct {
-		ChunkSize         int  `toml:"chunk_size" validate:"min=1024,max=67108864"`
+		ChunkSize         int  `toml:"chunk_size"`
 		EnableCompression bool `toml:"enable_compression"`
 
-		MinFreeBytes int64 `toml:"min_free_bytes" validate:"min=0"`
-		MinFreePct   int   `toml:"min_free_pct" validate:"min=0,max=100"`
-		NodeMaxBytes int64 `toml:"node_max_bytes" validate:"min=0"`
+		MinFreeBytes int64 `toml:"min_free_bytes"`
+		MinFreePct   int   `toml:"min_free_pct"`
+		NodeMaxBytes int64 `toml:"node_max_bytes"`
 
 		SyncWrites *bool `toml:"sync_writes"`
 	} `toml:"storage"`
 
 	GarbageCollection struct {
-		Interval int `toml:"interval_hours" validate:"min=1"` // Hours between GC runs
+		Interval int `toml:"interval_hours"` // Hours between GC runs
 	} `toml:"garbage_collection"`
 
 	Scrub struct {
-		IntervalHours   int   `toml:"interval_hours" validate:"min=0"`
-		RateBytesPerSec int64 `toml:"rate_bytes_per_sec" validate:"min=0"`
+		IntervalHours   int   `toml:"interval_hours"`
+		RateBytesPerSec int64 `toml:"rate_bytes_per_sec"`
 	} `toml:"scrub"`
 
 	RateLimit struct {
@@ -56,10 +56,10 @@ type serverConfig struct {
 	} `toml:"rate_limit"`
 
 	S3 struct {
-		Enabled           bool   `toml:"enabled"`
-		BindAddr          string `toml:"bind_addr"`
-		Region            string `toml:"region"`
-		VirtualHostBase   string `toml:"virtual_host_base"`
+		Enabled         bool   `toml:"enabled"`
+		BindAddr        string `toml:"bind_addr"`
+		Region          string `toml:"region"`
+		VirtualHostBase string `toml:"virtual_host_base"`
 	} `toml:"s3"`
 
 	Security struct {
@@ -74,14 +74,14 @@ type serverConfig struct {
 	Audit struct {
 		Enabled       bool   `toml:"enabled"`
 		Path          string `toml:"path"`
-		MaxSizeMB     int    `toml:"max_size_mb" validate:"min=0"`
-		MaxBackups    int    `toml:"max_backups" validate:"min=0"`
-		RetentionDays int    `toml:"retention_days" validate:"min=0"`
+		MaxSizeMB     int    `toml:"max_size_mb"`
+		MaxBackups    int    `toml:"max_backups"`
+		RetentionDays int    `toml:"retention_days"`
 	} `toml:"audit"`
 
 	Lifecycle struct {
 		Enabled       bool `toml:"enabled"`
-		IntervalHours int  `toml:"interval_hours" validate:"min=0"`
+		IntervalHours int  `toml:"interval_hours"`
 	} `toml:"lifecycle"`
 
 	Cluster struct {
@@ -91,12 +91,12 @@ type serverConfig struct {
 		SharedSecretB64    string   `toml:"shared_secret_b64"`
 		Seeds              []string `toml:"seeds"`
 		Zone               string   `toml:"zone"`
-		Capacity           int64    `toml:"capacity" validate:"min=0"`
+		Capacity           int64    `toml:"capacity"`
 		Tags               []string `toml:"tags"`
-		ECDataShards       int      `toml:"ec_data_shards" validate:"min=0"`
-		ECParityShards     int      `toml:"ec_parity_shards" validate:"min=0"`
-		MetaShards         int      `toml:"meta_shards" validate:"min=0"`
-		HeartbeatMS        int      `toml:"heartbeat_ms" validate:"min=0"`
+		ECDataShards       int      `toml:"ec_data_shards"`
+		ECParityShards     int      `toml:"ec_parity_shards"`
+		MetaShards         int      `toml:"meta_shards"`
+		HeartbeatMS        int      `toml:"heartbeat_ms"`
 		MetadataSyncQuorum bool     `toml:"metadata_sync_quorum"`
 		TLSCert            string   `toml:"tls_cert"`
 		TLSKey             string   `toml:"tls_key"`
@@ -643,4 +643,22 @@ func ClusterTLSServerName() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Cluster.TLSServerName
+}
+
+type APIListener struct {
+	BindAddr   string
+	TLSEnabled bool
+}
+
+func ReadAPIListener(path string) (APIListener, error) {
+	cfg := DefaultServerConfig()
+
+	if _, err := toml.DecodeFile(path, cfg); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return APIListener{}, fmt.Errorf("load config %q: %w", path, err)
+	}
+
+	return APIListener{
+		BindAddr:   cfg.API.BindAddr,
+		TLSEnabled: cfg.TLS.CertFile != "" && cfg.TLS.KeyFile != "",
+	}, nil
 }
