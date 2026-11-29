@@ -80,13 +80,19 @@ func generateSecretKey() (string, error) {
 }
 
 func validatePerms(perms []string) error {
+	return validatePermsAmong(perms, PermRead, PermWrite, PermDelete, PermAdmin)
+}
+
+func validateS3KeyPerms(perms []string) error {
+	return validatePermsAmong(perms, PermRead, PermWrite, PermDelete, PermAdmin, PermReplication)
+}
+
+func validatePermsAmong(perms []string, allowed ...string) error {
 	if len(perms) == 0 {
 		return ErrPermissionRequired
 	}
 	for _, p := range perms {
-		switch p {
-		case PermRead, PermWrite, PermDelete, PermAdmin, PermReplication:
-		default:
+		if !slices.Contains(allowed, p) {
 			return fmt.Errorf("%w: %s", ErrInvalidPermission, p)
 		}
 	}
@@ -94,7 +100,7 @@ func validatePerms(perms []string) error {
 }
 
 func CreateS3Key(perms, buckets []string) (*S3Key, error) {
-	if err := validatePerms(perms); err != nil {
+	if err := validateS3KeyPerms(perms); err != nil {
 		return nil, err
 	}
 	db := database.LocalStore()
@@ -128,7 +134,7 @@ func CreateS3Key(perms, buckets []string) (*S3Key, error) {
 }
 
 func UpdateS3Key(id string, perms, buckets []string) (*S3Key, error) {
-	if err := validatePerms(perms); err != nil {
+	if err := validateS3KeyPerms(perms); err != nil {
 		return nil, err
 	}
 
