@@ -1,0 +1,176 @@
+package replication
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/sowahq/hangar/internal/service/bucket"
+)
+
+var (
+	ErrTargetInvalid      = errors.New("invalid remote target")
+	ErrTargetNotVersioned = errors.New("the target bucket must have versioning enabled")
+	ErrTargetUnreachable  = errors.New("the target bucket could not be reached with these credentials")
+)
+
+const (
+	targetCheckTimeout     = 15 * time.Second
+	targetIDBytes          = 8
+	versioningEnabledState = "Enabled"
+)
+
+type TargetInput struct {
+	Endpoint     string `json:"endpoint"`
+	TargetBucket string `json:"target_bucket"`
+	Region       string `json:"region,omitempty"`
+	AccessKeyID  string `json:"access_key_id"`
+	SecretKey    string `json:"secret_key"`
+}
+
+type TargetView struct {
+	ID           string `json:"id"`
+	ARN          string `json:"arn"`
+	Endpoint     string `json:"endpoint"`
+	TargetBucket string `json:"target_bucket"`
+	Region       string `json:"region"`
+	AccessKeyID  string `json:"access_key_id"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+func viewOf(t bucket.RemoteTarget) TargetView {
+	return TargetView{
+		ID:           t.ID,
+		ARN:          t.ARN(),
+		Endpoint:     t.Endpoint,
+		TargetBucket: t.TargetBucket,
+		Region:       t.Region,
+		AccessKeyID:  t.AccessKeyID,
+		CreatedAt:    t.CreatedAt,
+	}
+}
+
+func (in TargetInput) validate() error {
+	if _, err := parseEndpoint(in.Endpoint); err != nil {
+		return fmt.Errorf("%w: %w", ErrTargetInvalid, err)
+	}
+	if err := bucket.BucketName(in.TargetBucket); err != nil {
+		return fmt.Errorf("%w: target bucket: %w", ErrTargetInvalid, err)
+	}
+	if strings.TrimSpace(in.AccessKeyID) == "" || in.SecretKey == "" {
+		return fmt.Errorf("%w: access key id and secret key are required", ErrTargetInvalid)
+	}
+	return nil
+}
+
+func AddTarget(ctx context.Context, bucketName string, in TargetInput) (TargetView, error) {
+	if err := in.validate(); err != nil {
+		return TargetView{}, err
+	}
+	if in.Region == "" {
+		in.Region = defaultRegion
+	}
+
+	id, err := newTargetID()
+	if err != nil {
+		return TargetView{}, err
+	}
+
+	sealed, err := sealSecret(bucketName, id, in.SecretKey)
+	if err != nil {
+		return TargetView{}, err
+	}
+
+	target := bucket.RemoteTarget{
+		ID:           id,
+		Endpoint:     in.Endpoint,
+		TargetBucket: in.TargetBucket,
+		Region:       in.Region,
+		AccessKeyID:  in.AccessKeyID,
+		SealedSecret: sealed,
+		CreatedAt:    time.Now().UnixMilli(),
+	}
+
+	client, err := clientFor(bucketName, target, http.DefaultClient)
+	if err != nil {
+		return TargetView{}, err
+	}
+	if err := checkTargetVersioning(ctx, client); err != nil {
+		return TargetView{}, err
+	}
+
+	if err := bucket.AddRemoteTarget(bucketName, target); err != nil {
+		return TargetView{}, err
+	}
+	return viewOf(target), nil
+}
+
+func ListTargets(bucketName string) ([]TargetView, error) {
+	if _, err := bucket.GetBucket(bucketName); err != nil {
+		return nil, err
+	}
+
+	targets, err := bucket.ListRemoteTargets(bucketName)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]TargetView, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, viewOf(t))
+	}
+	return out, nil
+}
+
+func RemoveTarget(bucketName, id string) error {
+	return bucket.RemoveRemoteTarget(bucketName, id)
+}
+
+func clientFor(bucketName string, target bucket.RemoteTarget, httpClient *http.Client) (*s3Client, error) {
+	endpoint, err := parseEndpoint(target.Endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("target %s: %w", target.ID, err)
+	}
+
+	secret, err := openSecret(bucketName, target.ID, target.SealedSecret)
+	if err != nil {
+		return nil, err
+	}
+
+	return &s3Client{
+		endpoint:  endpoint,
+		bucket:    target.TargetBucket,
+		region:    target.Region,
+		accessKey: target.AccessKeyID,
+		secretKey: secret,
+		http:      httpClient,
+		now:       time.Now,
+	}, nil
+}
+
+func checkTargetVersioning(ctx context.Context, client *s3Client) error {
+	ctx, cancel := context.WithTimeout(ctx, targetCheckTimeout)
+	defer cancel()
+
+	status, err := client.bucketVersioning(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrTargetUnreachable, client.bucket, err)
+	}
+	if status != versioningEnabledState {
+		return fmt.Errorf("%w: %s", ErrTargetNotVersioned, client.bucket)
+	}
+	return nil
+}
+
+func newTargetID() (string, error) {
+	buf := make([]byte, targetIDBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate target id: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}

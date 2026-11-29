@@ -136,6 +136,9 @@ func Router() *fiber.App {
 	adminGroup.Put("/buckets/:bucket/public-access-block", admin.PutPublicAccessBlock)
 	adminGroup.Get("/buckets/:bucket/public-access-block", admin.GetPublicAccessBlock)
 	adminGroup.Delete("/buckets/:bucket/public-access-block", admin.DeletePublicAccessBlock)
+	adminGroup.Post("/buckets/:bucket/remote-targets", admin.AddRemoteTarget)
+	adminGroup.Get("/buckets/:bucket/remote-targets", admin.ListRemoteTargets)
+	adminGroup.Delete("/buckets/:bucket/remote-targets/:id", admin.RemoveRemoteTarget)
 
 	router.Get("/:bucket", middleware.RequireAuth(auth.PermRead), handlers.ListObjects)
 	router.Get("/:bucket/*", middleware.RequireAuth(auth.PermRead), handlers.Download)

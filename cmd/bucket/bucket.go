@@ -95,6 +95,7 @@ func Commands() []*cli.Command {
 		corsCommand(),
 		lifecycleCommand(),
 		versioningCommand(),
+		remoteCommand(),
 	}
 }
 
