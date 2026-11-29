@@ -9,6 +9,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 - Fix: CORS matches AWS S3: rejected preflights return S3 XML errors (`400 BadRequest`, `403 AccessForbidden`), `Access-Control-Allow-Credentials: true` is sent for non-wildcard origins, and `Vary` lists the CORS request headers.
 - Fix: browser POST uploads honour SSE-S3, SSE-C, `tagging` and Object Lock form fields, support `success_action_redirect`, and reject an `x-amz-date` whose date differs from the credential date.
+- Fix: deleting a bucket deletes its tokens and removes it from S3 key bucket lists, so a bucket created later with the same name does not inherit that access; a key left with no bucket works on none.
 - Change: the native `GET /:bucket` listing is paginated (1000 objects per page) and accepts `prefix`, `max_keys` and `continuation_token`.
 - Fix: bucket access log records carry the object size.
 - Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.

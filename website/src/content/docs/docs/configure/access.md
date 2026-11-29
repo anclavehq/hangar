@@ -133,6 +133,16 @@ Revoke a key:
 hangar s3keys delete <access_key_id>
 ```
 
+## Deleting a bucket
+
+Deleting a bucket, with or without `--force`, revokes the access granted to it:
+
+- Every token of the bucket is deleted.
+- The bucket is removed from the `buckets` list of every S3 key restricted to it. The key keeps its other buckets.
+- A key whose last bucket was removed keeps an empty list and works on no bucket. `hangar s3keys list` shows it with `"buckets_revoked": true`. Give it buckets again with `hangar s3keys update`, or delete it.
+
+A bucket created later with the same name starts with no tokens, and restricted keys do not regain it. Keys for all buckets are not changed and work on the new bucket.
+
 Changes and revocations apply to the next request.
 
 ### Public buckets
@@ -169,7 +179,6 @@ Every create, update and delete is recorded in the [audit log](/docs/operate/aud
 - There are no users, groups, ACLs or bucket policies. Access is the permission list of a token or key, plus the bucket list of an S3 key. S3 ACL and policy requests are covered in [S3 compatibility](/docs/reference/s3-compatibility/).
 - There is one admin token per server, with full control.
 - A bucket token covers exactly one bucket. Use an S3 key for access to several buckets.
-- Deleting a bucket does not delete its tokens or remove it from S3 key bucket lists. If you create a bucket with the same name later, those credentials work on it again. Revoke them before you delete the bucket.
 - When a master key is configured, Hangar encrypts the S3 key secrets it stores with it. Keys stored that way stop working if you remove or replace the master key.
 - An S3 secret key cannot be rotated in place. Create a new key, move your clients, then delete the old one.
 

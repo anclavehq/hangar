@@ -127,7 +127,7 @@ curl -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:808
   -d '{"permissions": ["read", "write"], "buckets": ["photos"]}'
 ```
 
-The response holds `access_key_id`, `secret_key`, `permissions`, `buckets` and `created_at`. The `secret_key` appears only in the create response.
+The response holds `access_key_id`, `secret_key`, `permissions`, `buckets` and `created_at`. The `secret_key` appears only in the create response. In the list response, a key whose last bucket was deleted carries `"buckets_revoked": true` and works on no bucket; a `PATCH` clears it.
 
 ## Admin: SSE keys
 
