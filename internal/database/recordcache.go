@@ -1,8 +1,11 @@
 package database
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
+
+	"github.com/cockroachdb/pebble"
 )
 
 const recordCacheMaxEntries = 4096
@@ -42,6 +45,7 @@ type cachedRecord[T any] struct {
 	db      *PebbleDB
 	version uint64
 	valid   bool
+	absent  bool
 	value   T
 }
 
@@ -58,7 +62,10 @@ func NewRecordCache[T any]() *RecordCache[T] {
 }
 
 func (c *RecordCache[T]) Get(db *PebbleDB, key []byte, decode func([]byte) (T, error)) (T, error) {
-	if value, ok := c.lookup(db, key); ok {
+	if value, absent, ok := c.lookup(db, key); ok {
+		if absent {
+			return value, pebble.ErrNotFound
+		}
 		return value, nil
 	}
 
@@ -66,6 +73,10 @@ func (c *RecordCache[T]) Get(db *PebbleDB, key []byte, decode func([]byte) (T, e
 
 	var value T
 	raw, err := db.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		c.fillAbsent(key, entry, version)
+		return value, err
+	}
 	if err != nil {
 		return value, err
 	}
@@ -77,16 +88,19 @@ func (c *RecordCache[T]) Get(db *PebbleDB, key []byte, decode func([]byte) (T, e
 	return value, nil
 }
 
-func (c *RecordCache[T]) lookup(db *PebbleDB, key []byte) (T, bool) {
+func (c *RecordCache[T]) lookup(db *PebbleDB, key []byte) (T, bool, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	var zero T
 	entry := c.records[string(key)]
 	if entry == nil || !entry.valid || entry.db != db {
-		var zero T
-		return zero, false
+		return zero, false, false
 	}
-	return entry.value, true
+	if entry.absent {
+		return zero, true, true
+	}
+	return entry.value, false, true
 }
 
 func (c *RecordCache[T]) reserve(db *PebbleDB, key []byte) (*cachedRecord[T], uint64) {
@@ -125,6 +139,20 @@ func (c *RecordCache[T]) fill(key []byte, entry *cachedRecord[T], version uint64
 		return
 	}
 	entry.value = value
+	entry.absent = false
+	entry.valid = true
+}
+
+func (c *RecordCache[T]) fillAbsent(key []byte, entry *cachedRecord[T], version uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.records[string(key)] != entry || entry.version != version {
+		return
+	}
+	var zero T
+	entry.value = zero
+	entry.absent = true
 	entry.valid = true
 }
 

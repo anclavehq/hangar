@@ -301,3 +301,50 @@ func TestRecordCacheNeverServesStaleAfterConcurrentWrites(t *testing.T) {
 		t.Fatalf("read after writes = %q, %v; want %q", got, err, want)
 	}
 }
+
+func TestRecordCacheRemembersAbsentRecords(t *testing.T) {
+	key := []byte("record:missing")
+
+	tests := []struct {
+		name  string
+		write func(db *PebbleDB) error
+		want  string
+		found bool
+	}{
+		{name: "bypassed write stays unseen", write: func(db *PebbleDB) error {
+			return db.db.Set(key, []byte("bypassed"), pebble.NoSync)
+		}},
+		{name: "put is seen", write: func(db *PebbleDB) error { return db.Put(key, []byte("v1")) }, want: "v1", found: true},
+		{name: "silent put is seen", write: func(db *PebbleDB) error { return db.PutSilent(key, []byte("v1")) }, want: "v1", found: true},
+		{name: "batch put is seen", write: func(db *PebbleDB) error {
+			return db.ApplyBatch([]BatchOp{{Key: key, Value: []byte("v1")}})
+		}, want: "v1", found: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openTestDB(t)
+			cache := NewRecordCache[string]()
+			decoder := &countingDecoder{}
+
+			if _, err := cache.Get(db, key, decoder.decode); !errors.Is(err, pebble.ErrNotFound) {
+				t.Fatalf("first read = %v, want ErrNotFound", err)
+			}
+
+			if err := tc.write(db); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+
+			got, err := cache.Get(db, key, decoder.decode)
+			if !tc.found {
+				if !errors.Is(err, pebble.ErrNotFound) {
+					t.Fatalf("read = %q, %v; want the cached absence", got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("read after write = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
