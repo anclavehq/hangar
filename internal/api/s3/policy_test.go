@@ -212,6 +212,16 @@ func TestS3PublicAccessBlock(t *testing.T) {
 			},
 		},
 		{
+			name:  "block public policy refuses a policy open to every address",
+			block: bucket.PublicAccessBlock{BlockPublicPolicy: true},
+			check: func(t *testing.T, s *s3TestServer) {
+				everyAddress := `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::polpab/*","Condition":{"IpAddress":{"aws:SourceIp":"0.0.0.0/0"}}}}`
+				if status, body := statusOf(t, s.putPolicy(t, "polpab", everyAddress)); status != http.StatusForbidden {
+					t.Fatalf("put policy status=%d want 403 body=%s", status, body)
+				}
+			},
+		},
+		{
 			name:  "restrict public buckets ignores a public policy for anonymous reads",
 			block: bucket.PublicAccessBlock{RestrictPublicBuckets: true},
 			check: func(t *testing.T, s *s3TestServer) {

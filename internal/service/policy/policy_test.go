@@ -214,6 +214,71 @@ func TestIsPublic(t *testing.T) {
 			want:   false,
 		},
 		{
+			name:   "anyone from every IPv4 address",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"0.0.0.0/0"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from every IPv6 address",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"::/0"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from an IPv4 block broader than /8",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"10.0.0.0/7"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from one narrow and one broad block",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":["192.168.1.0/24","0.0.0.0/1"]}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from every IPv4-mapped IPv6 address",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"::ffff:0.0.0.0/96"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from an IPv6 /32",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"2001:db8::/32"}}`),
+			want:   false,
+		},
+		{
+			name:   "anyone from an IPv6 block broader than /32",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"2001:db8::/31"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from a single address",
+			policy: publicWithCondition(`{"IpAddress":{"aws:SourceIp":"203.0.113.7"}}`),
+			want:   false,
+		},
+		{
+			name:   "anyone outside a network",
+			policy: publicWithCondition(`{"NotIpAddress":{"aws:SourceIp":"10.0.0.0/8"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone with a wildcard principal ARN",
+			policy: publicWithCondition(`{"ArnLike":{"aws:PrincipalArn":"*"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone with a partial wildcard source account",
+			policy: publicWithCondition(`{"StringLike":{"aws:SourceAccount":"1234?"}}`),
+			want:   true,
+		},
+		{
+			name:   "anyone from a named source account",
+			policy: publicWithCondition(`{"StringEquals":{"aws:SourceAccount":"123456789012"}}`),
+			want:   false,
+		},
+		{
+			name:   "anyone with an optional source VPC",
+			policy: publicWithCondition(`{"StringEqualsIfExists":{"aws:SourceVpc":"vpc-1"}}`),
+			want:   true,
+		},
+		{
 			name:   "named principal only",
 			policy: `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":{"AWS":"AKID"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::site/*"}}`,
 			want:   false,
@@ -232,6 +297,10 @@ func TestIsPublic(t *testing.T) {
 			}
 		})
 	}
+}
+
+func publicWithCondition(condition string) string {
+	return `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::site/*","Condition":` + condition + `}}`
 }
 
 func TestWildcardMatch(t *testing.T) {

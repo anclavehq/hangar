@@ -108,18 +108,65 @@ func (d *Document) IsPublic() bool {
 	return false
 }
 
+const (
+	minNonPublicIPv4Bits = 8
+	minNonPublicIPv6Bits = 32
+	ipv4MappedPrefixBits = 96
+)
+
 func restrictedToKnownCallers(conditions []condition) bool {
 	for _, c := range conditions {
-		if _, ok := restrictingConditionKeys[c.key]; !ok {
-			continue
-		}
-
-		_, negated := positiveOperator(c.operator)
-		if !negated && c.operator != "Null" {
+		if conditionRestrictsCallers(c) {
 			return true
 		}
 	}
 	return false
+}
+
+func conditionRestrictsCallers(c condition) bool {
+	if _, ok := restrictingConditionKeys[c.key]; !ok {
+		return false
+	}
+
+	_, negated := positiveOperator(c.operator)
+	if negated || c.operator == "Null" || len(c.values) == 0 {
+		return false
+	}
+
+	if c.key == "aws:sourceip" {
+		return c.operator == "IpAddress" && everyBlockIsNarrow(c.values)
+	}
+
+	if c.ifExists || c.qualifier == forAllValues {
+		return false
+	}
+	for _, v := range c.values {
+		if strings.ContainsAny(v, "*?") {
+			return false
+		}
+	}
+	return true
+}
+
+func everyBlockIsNarrow(values []string) bool {
+	for _, v := range values {
+		prefix, err := parsePrefix(v)
+		if err != nil {
+			return false
+		}
+
+		bits, minBits := prefix.Bits(), minNonPublicIPv6Bits
+		switch {
+		case prefix.Addr().Is4():
+			minBits = minNonPublicIPv4Bits
+		case prefix.Addr().Is4In6():
+			bits, minBits = bits-ipv4MappedPrefixBits, minNonPublicIPv4Bits
+		}
+		if bits < minBits {
+			return false
+		}
+	}
+	return true
 }
 
 func wildcardMatch(pattern, value string) bool {

@@ -94,6 +94,8 @@ aws --endpoint-url https://s3.example.com s3api put-public-access-block --bucket
 
 or `hangar bucket public-access-block set --block-public-policy --restrict-public-buckets site`. Omitted flags are `false`.
 
+A policy is public when an `Allow` statement applies to everyone (`"*"` or `NotPrincipal`) and none of its conditions limits callers to known sources, as on AWS. An `IpAddress` condition on `aws:SourceIp` limits callers only when every block is at least `/8` for IPv4 and `/32` for IPv6, so `0.0.0.0/0`, `::/0` or `10.0.0.0/7` still make the policy public. `NotIpAddress`, `IfExists` conditions on other keys and values containing `*` or `?` never limit callers.
+
 ## Limits
 
 - Principals are S3 access keys. There are no users, roles or accounts, so IAM identity policies, `aws:PrincipalArn`-based account checks and cross-account grants do not apply.
