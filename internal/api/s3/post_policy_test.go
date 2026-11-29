@@ -137,3 +137,33 @@ func TestS3PostPolicyExpired(t *testing.T) {
 		t.Fatalf("expected 403 for expired policy, got %d", resp.StatusCode)
 	}
 }
+
+func TestS3PostPolicyAppliesBucketDefaultEncryption(t *testing.T) {
+	s := newS3TestServer(t)
+	enableMasterKey(t)
+
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "ppenc"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+	if err := bucket.PutEncryption("ppenc", &bucket.EncryptionConfig{Algorithm: "AES256"}); err != nil {
+		t.Fatalf("put encryption: %v", err)
+	}
+
+	body, ct := buildPostPolicyForm(t, s.key.AccessKeyID, s.key.SecretKey, "ppenc", "secret.bin", []byte("hello"))
+	req, _ := http.NewRequest(http.MethodPost, s.url+"/ppenc", body)
+	req.Header.Set("Content-Type", ct)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("post status=%d", resp.StatusCode)
+	}
+
+	resp = s.do(t, http.MethodHead, "/ppenc/secret.bin", "", nil)
+	resp.Body.Close()
+	if got := resp.Header.Get("x-amz-server-side-encryption"); got != "AES256" {
+		t.Fatalf("x-amz-server-side-encryption=%q want AES256", got)
+	}
+}

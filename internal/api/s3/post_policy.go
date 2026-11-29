@@ -148,9 +148,13 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		ContentType:     contentType,
 		Headers:         headers,
 		DeferObjectHash: true,
+		SSE:             applyBucketDefaultSSE(bucketName, nil),
 		Ctx:             c.Context(),
 	})
 	if putErr != nil {
+		if ok, r := sseErrorResponse(c, putErr, "/"+bucketName+"/"+objectKey); ok {
+			return r
+		}
 		if errors.Is(putErr, object.ErrObjectLockHeld) {
 			return writeError(c, fiber.StatusForbidden, "AccessDenied", putErr.Error(), "/"+bucketName+"/"+objectKey)
 		}
