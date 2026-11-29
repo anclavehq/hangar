@@ -154,6 +154,7 @@ export default defineConfig({
         {
           label: "Project",
           items: [
+            page("Benchmarks", "project/benchmarks"),
             page("Changelog", "project/changelog"),
           ],
         },

@@ -1,0 +1,107 @@
+---
+import { footprint, targetLabels, targets, workloads, type Target } from "../lib/benchmarks";
+
+interface Props {
+	table: "throughput" | "footprint";
+}
+
+interface Cell {
+	text: string;
+	detail?: string;
+	isBest: boolean;
+}
+
+interface Row {
+	name: string;
+	detail?: string;
+	cells: Cell[];
+}
+
+const { table } = Astro.props;
+
+const format = (value: number): string => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+const bestTarget = (value: (target: Target) => number, lowerIsBetter: boolean): Target | undefined => {
+	const best = targets.reduce((current, target) => {
+		const isBetter = lowerIsBetter ? value(target) < value(current) : value(target) > value(current);
+		return isBetter ? target : current;
+	});
+	const isTied = targets.some((target) => target !== best && value(target) === value(best));
+
+	return isTied ? undefined : best;
+};
+
+const throughputRows: Row[] = workloads.map((workload) => {
+	const best = bestTarget((target) => workload.results[target].value, false);
+
+	return {
+		name: workload.name,
+		detail: `${workload.concurrency} clients`,
+		cells: targets.map((target) => {
+			const result = workload.results[target];
+			return {
+				text: `${format(result.value)} ${workload.unit}`,
+				detail: `p50 ${format(result.p50)} ms · p99 ${format(result.p99)} ms`,
+				isBest: target === best,
+			};
+		}),
+	};
+});
+
+const footprintRows: Row[] = footprint.map((row) => {
+	const best = bestTarget((target) => row.values[target], true);
+
+	return {
+		name: row.name,
+		cells: targets.map((target) => ({
+			text: `${format(row.values[target])} ${row.unit}`,
+			isBest: target === best,
+		})),
+	};
+});
+
+const rows = table === "throughput" ? throughputRows : footprintRows;
+const firstColumn = table === "throughput" ? "Workload" : "Measure";
+---
+
+<table>
+	<thead>
+		<tr>
+			<th>{firstColumn}</th>
+			{targets.map((target) => <th>{targetLabels[target]}</th>)}
+		</tr>
+	</thead>
+	<tbody>
+		{rows.map((row) => (
+			<tr>
+				<td>
+					{row.name}
+					{row.detail && <small>{row.detail}</small>}
+				</td>
+				{row.cells.map((cell) => (
+					<td class:list={{ best: cell.isBest }}>
+						{cell.text}
+						{cell.detail && <small>{cell.detail}</small>}
+					</td>
+				))}
+			</tr>
+		))}
+	</tbody>
+</table>
+
+<style>
+	td {
+		font-variant-numeric: tabular-nums;
+		vertical-align: top;
+	}
+
+	small {
+		display: block;
+		color: var(--h-muted);
+	}
+
+	.best {
+		color: var(--h-accent-ink);
+		font-weight: 600;
+	}
+</style>

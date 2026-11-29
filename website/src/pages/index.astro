@@ -4,8 +4,10 @@ import "../styles/landing.css";
 import ThemeProvider from "../components/ThemeProvider.astro";
 import ThemeSelect from "../components/ThemeSelect.astro";
 import Logo from "../components/Logo.astro";
+import BenchHighlights from "../components/BenchHighlights.astro";
 import { latestRelease, repositoryUrl } from "../lib/release";
 import { quickstartCommands } from "../lib/quickstart";
+import { run } from "../lib/benchmarks";
 
 const title = "Hangar · S3-compatible object storage, stored once";
 const description =
@@ -70,6 +72,7 @@ const compatibility = [
 				<span class="version">{latestRelease}</span>
 				<nav class="nav" aria-label="Primary">
 					<a href="/docs/start/introduction/">Docs</a>
+					<a href="/#benchmarks">Benchmarks</a>
 					<a href="/docs/reference/s3-compatibility/">S3 compatibility</a>
 					<a href="/docs/project/changelog/">Changelog</a>
 					<a href={repositoryUrl}>GitHub</a>
@@ -111,6 +114,16 @@ const compatibility = [
 
 			<div class="hazard" aria-hidden="true"></div>
 
+			<section class="bay" id="benchmarks">
+				<div class="wrap bay-body">
+					<div class="bay-head">
+						<h2>Less disk. Less memory. Faster writes.</h2>
+						<p>Measured against RustFS and MinIO on the same machine, each server capped at 2 CPUs and 2 GiB of memory. Run on {run.date}.</p>
+					</div>
+					<BenchHighlights />
+					<a class="more" href="/docs/project/benchmarks/">All results and methodology →</a>
+				</div>
+			</section>
 
 			<section class="bay">
 				<div class="wrap bay-body">

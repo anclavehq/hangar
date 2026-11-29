@@ -1,0 +1,40 @@
+---
+title: Benchmarks
+description: Throughput, latency, memory and disk use of Hangar, RustFS and MinIO on the same machine, with the method to reproduce them.
+---
+
+import BenchTables from "../../../../components/BenchTables.astro";
+
+This page gives every number from the latest comparison run, and the conditions to reproduce it. The best value in each row is highlighted.
+
+## Setup
+
+- **Date:** 2026-11-29.
+- **Versions:** Hangar from `main` at `44c8363`, RustFS 1.0.7 and MinIO `RELEASE.2025-10-15T17-29-55Z` (built from source, since MinIO no longer publishes images).
+- **Host:** Apple M4 with 24 GB of memory, running Docker 29.5 in a Colima VM with 6 vCPUs and 8 GiB.
+- **Limits:** each server runs in its own container, capped at 2 CPUs and 2 GiB of memory, with a fresh volume and default durability settings.
+- **Client:** MinIO warp 1.8.2 on the host. Every workload runs 3 rounds of 5 seconds per server, and servers take turns so none always runs first. Each figure is the median of the 3 rounds.
+
+## Throughput and latency
+
+<BenchTables table="throughput" />
+
+Differences under about 10% are within the run-to-run spread of this setup: GET throughput is effectively a tie between the three servers.
+
+## Memory, disk and footprint
+
+<BenchTables table="footprint" />
+
+The disk test uploads 16 random 16 MiB files four times each under different keys, with the AWS CLI: 1 GiB uploaded, 256 MiB unique. The figure is the growth of the data volume. Random data does not compress, so the gap comes from deduplication alone. Memory is the container's resident set size, sampled every 2 seconds.
+
+## Reproduce
+
+The harness is in the repository. It needs Docker and `warp` on the `PATH`, and takes about 40 minutes:
+
+```sh
+tools/bench/run.sh
+```
+
+Set `ROUNDS`, `DURATION`, `CPUS` and `MEMORY` to change the run, `TARGETS` to pick servers, and `SKIP_DISK=1` to skip the disk test. Results and a summary land under `docs/bench/`.
+
+Next: [Changelog](/docs/project/changelog/).
