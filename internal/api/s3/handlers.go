@@ -751,13 +751,22 @@ func handleBucketPost(c *fiber.Ctx) error {
 
 func handleDeleteObjects(c *fiber.Ctx) error {
 	name := c.Params("bucket")
+	keyAllowed := keyHasPerm(c, auth.PermDelete) && keyScopeAllows(c, name)
 
-	if !hasPerm(c, auth.PermDelete) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	info, err := bucket.GetBucket(name)
+	if err != nil {
+		if !keyAllowed {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+		}
+		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
+	access, err := newObjectAccess(c, info, currentKey(c), keyAllowed)
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+	}
+	if !keyAllowed && !access.hasPolicy() {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
 	}
 
 	body, err := readControlBody(c)
@@ -783,6 +792,11 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 	bypass := bypassGovernance(c)
 	out := DeleteResult{Xmlns: xmlNamespace}
 	for _, obj := range req.Objects {
+		if !access.allows(versionedAction("s3:DeleteObject", "s3:DeleteObjectVersion", obj.VersionID), obj.Key) {
+			out.Errors = append(out.Errors, DeleteErrorObject{Key: obj.Key, Code: "AccessDenied", Message: "Access Denied"})
+			continue
+		}
+
 		res, err := object.DeleteObject(&object.DeleteObjectRequest{
 			Bucket:           name,
 			Key:              obj.Key,

@@ -126,15 +126,22 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Invalid according to Policy: Extra input fields: "+redirectField, "/"+bucketName+"/"+objectKey)
 	}
 
-	if !k.HasPermission(auth.PermAdmin) && !k.HasPermission(auth.PermWrite) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName)
-	}
-	if !k.AllowsBucket(bucketName) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName)
+	keyAllowed := (k.HasPermission(auth.PermAdmin) || k.HasPermission(auth.PermWrite)) && k.AllowsBucket(bucketName)
+
+	info, err := bucket.GetBucket(bucketName)
+	if err != nil {
+		if !keyAllowed {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName)
+		}
+		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+bucketName)
 	}
 
-	if _, err := bucket.GetBucket(bucketName); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+bucketName)
+	access, err := newObjectAccess(c, info, k.AccessKeyID, keyAllowed)
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName)
+	}
+	if !access.allows("s3:PutObject", objectKey) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+objectKey)
 	}
 
 	fields, fieldsResp := parsePostObjectFields(c, get, bucketName, objectKey)
