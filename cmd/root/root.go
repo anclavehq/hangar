@@ -37,6 +37,7 @@ import (
 	gcService "github.com/sowahq/hangar/internal/service/gc"
 	lifecycleService "github.com/sowahq/hangar/internal/service/lifecycle"
 	metricsService "github.com/sowahq/hangar/internal/service/metrics"
+	"github.com/sowahq/hangar/internal/service/notify"
 	"github.com/sowahq/hangar/internal/service/object"
 	scrubService "github.com/sowahq/hangar/internal/service/scrub"
 	"github.com/sowahq/hangar/internal/service/sse"
@@ -44,7 +45,14 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-const shutdownTimeout = 25 * time.Second
+const (
+	shutdownTimeout       = 25 * time.Second
+	notifyMetricsInterval = 15 * time.Second
+)
+
+func observeNotify(st notify.TargetStatus) {
+	metricsService.ObserveNotify(st.ID, st.Backlog, st.OldestPendingSeconds)
+}
 
 func applyMemoryLimit() {
 	memlimit.ApplyGCPercent()
@@ -181,6 +189,22 @@ func Execute() {
 					}
 					events.Install(outbox)
 
+					notifier, err := notify.New(outbox, notify.Config{
+						Webhooks:    config.NotifyWebhooks(),
+						Concurrency: config.NotifyConcurrency(),
+						Region:      config.S3Region(),
+						Saturated:   storage.IngestSaturated,
+					})
+					if err != nil {
+						log.Error().Err(err).Msg("Failed to start event notifications.")
+						return err
+					}
+					if err := outbox.RetainConsumers(notifier.ConsumerNames()); err != nil {
+						log.Error().Err(err).Msg("Failed to drop stale event consumers.")
+						return err
+					}
+					notify.Install(notifier)
+
 					if err := sse.Bootstrap(config.MasterKey()); err != nil {
 						log.Error().Err(err).Msg("Failed to bootstrap sse keyring.")
 						return err
@@ -308,6 +332,12 @@ func Execute() {
 					jobs.Schedule(ctx, storage.StartIdleMemoryRelease)
 					if config.MetricsEnabled() {
 						jobs.Schedule(ctx, metricsService.StartDiskSampler)
+					}
+					if notifier.HasTargets() {
+						jobs.Go(func() { notifier.Run(ctx) })
+					}
+					if notifier.HasTargets() && config.MetricsEnabled() {
+						jobs.Go(func() { notifier.SampleMetrics(ctx, notifyMetricsInterval, observeNotify) })
 					}
 
 					signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

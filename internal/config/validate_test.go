@@ -49,6 +49,13 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "ec data without parity", extra: cluster + "ec_data_shards = 4\n", wantErr: "must both be 0 or both be positive"},
 		{name: "ec too many shards", extra: cluster + "ec_data_shards = 200\nec_parity_shards = 100\n", wantErr: "must be <= 256"},
 		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.listen"},
+		{name: "notify concurrency too high", extra: "\n[notify]\nconcurrency = 1000\n", wantErr: "notify.concurrency"},
+		{name: "webhook without id", extra: "\n[[notify.webhook]]\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
+		{name: "webhook id with spaces", extra: "\n[[notify.webhook]]\nid = \"a b\"\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
+		{name: "webhook duplicate id", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n", wantErr: "used by another webhook"},
+		{name: "webhook non http endpoint", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"ftp://hook.local/\"\n", wantErr: "must use http or https"},
+		{name: "webhook endpoint without host", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http:///path\"\n", wantErr: "has no host"},
+		{name: "webhook negative queue limit", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\nqueue_limit = -1\n", wantErr: "queue_limit"},
 	}
 
 	for _, tt := range tests {
@@ -81,6 +88,52 @@ func TestLoadServerConfigAcceptsBoundaryValues(t *testing.T) {
 
 			if err := LoadServerConfig(writeConfigFile(t, t.TempDir(), tt.extra)); err != nil {
 				t.Fatalf("LoadServerConfig: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigNotifyWebhooks(t *testing.T) {
+	tests := []struct {
+		name            string
+		extra           string
+		wantConcurrency int
+		wantWebhooks    []NotifyWebhook
+	}{
+		{name: "no webhook", extra: "", wantConcurrency: defaultNotifyConcurrency},
+		{
+			name:            "defaults filled",
+			extra:           "\n[[notify.webhook]]\nid = \"audit\"\nendpoint = \"https://hook.local/events\"\n",
+			wantConcurrency: defaultNotifyConcurrency,
+			wantWebhooks:    []NotifyWebhook{{ID: "audit", Endpoint: "https://hook.local/events", QueueLimit: defaultNotifyQueueLimit}},
+		},
+		{
+			name:            "explicit values kept",
+			extra:           "\n[notify]\nconcurrency = 8\n\n[[notify.webhook]]\nid = \"a-1\"\nendpoint = \"http://10.0.0.5:8080/\"\nauth_token = \"secret\"\nqueue_limit = 50\n",
+			wantConcurrency: 8,
+			wantWebhooks:    []NotifyWebhook{{ID: "a-1", Endpoint: "http://10.0.0.5:8080/", AuthToken: "secret", QueueLimit: 50}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			if err := LoadServerConfig(writeConfigFile(t, t.TempDir(), tt.extra)); err != nil {
+				t.Fatalf("LoadServerConfig: %v", err)
+			}
+
+			if got := NotifyConcurrency(); got != tt.wantConcurrency {
+				t.Errorf("NotifyConcurrency=%d want %d", got, tt.wantConcurrency)
+			}
+			got := NotifyWebhooks()
+			if len(got) != len(tt.wantWebhooks) {
+				t.Fatalf("NotifyWebhooks=%+v want %+v", got, tt.wantWebhooks)
+			}
+			for i := range got {
+				if got[i] != tt.wantWebhooks[i] {
+					t.Errorf("webhook %d = %+v want %+v", i, got[i], tt.wantWebhooks[i])
+				}
 			}
 		})
 	}

@@ -30,7 +30,8 @@ func TestS3StubsBucket(t *testing.T) {
 		{"delete policy", http.MethodDelete, "policy=", nil, http.StatusNoContent},
 		{"delete website", http.MethodDelete, "website=", nil, http.StatusNoContent},
 		{"get notification", http.MethodGet, "notification=", nil, http.StatusOK},
-		{"put notification", http.MethodPut, "notification=", []byte("<x/>"), http.StatusOK},
+		{"put notification malformed", http.MethodPut, "notification=", []byte("<x/>"), http.StatusBadRequest},
+		{"put notification empty", http.MethodPut, "notification=", []byte("<NotificationConfiguration/>"), http.StatusOK},
 		{"get requestPayment", http.MethodGet, "requestPayment=", nil, http.StatusOK},
 		{"put requestPayment", http.MethodPut, "requestPayment=", []byte("<x/>"), http.StatusOK},
 	}

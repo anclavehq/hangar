@@ -39,6 +39,9 @@ var (
 
 	multipartInflight prometheus.Gauge
 
+	notifyBacklog       *prometheus.GaugeVec
+	notifyOldestPending *prometheus.GaugeVec
+
 	clusterViewVersion   prometheus.Gauge
 	clusterLayoutVersion prometheus.Gauge
 	clusterAlivePeers    prometheus.Gauge
@@ -183,6 +186,15 @@ func Init() {
 			Help: "Configured erasure-coding parity shards (m).",
 		})
 
+		notifyBacklog = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "notify", Name: "backlog",
+			Help: "Object events not yet processed by a notification target.",
+		}, []string{"target"})
+		notifyOldestPending = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "notify", Name: "oldest_pending_seconds",
+			Help: "Age of the oldest object event waiting for a notification target.",
+		}, []string{"target"})
+
 		registry.MustRegister(
 			requestsTotal,
 			requestDuration,
@@ -192,6 +204,7 @@ func Init() {
 			scrubMissingFiles, scrubDanglingRefs, scrubBytesScanned,
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
+			notifyBacklog, notifyOldestPending,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
 			clusterGCLeader, clusterECDataShards, clusterECParityShards,
 			collectors.NewGoCollector(),
@@ -295,6 +308,12 @@ func MultipartInflightInc() {
 func MultipartInflightDec() {
 	Init()
 	multipartInflight.Dec()
+}
+
+func ObserveNotify(target string, backlog uint64, oldestPendingSeconds float64) {
+	Init()
+	notifyBacklog.WithLabelValues(target).Set(float64(backlog))
+	notifyOldestPending.WithLabelValues(target).Set(oldestPendingSeconds)
 }
 
 func ObserveCluster(viewVersion, layoutVersion uint64, alivePeers, totalPeers int, gcLeader bool, ecData, ecParity int) {

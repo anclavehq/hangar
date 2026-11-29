@@ -318,6 +318,7 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		loggingKey(name),
 		websiteKey(name),
 		policyKey(name),
+		notificationKey(name),
 		bucketKey(name),
 	}
 

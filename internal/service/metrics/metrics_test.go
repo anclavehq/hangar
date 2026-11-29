@@ -131,6 +131,30 @@ func TestObserveScrubAndDisk(t *testing.T) {
 	}
 }
 
+func TestObserveNotify(t *testing.T) {
+	resetRegistry(t)
+
+	ObserveNotify("audit", 12, 3.5)
+	ObserveNotify("audit", 7, 1.5)
+
+	body := scrapeMetrics(t)
+
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"backlog", `hangar_notify_backlog{target="audit"} 7`},
+		{"oldest pending", `hangar_notify_oldest_pending_seconds{target="audit"} 1.5`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("missing %q\nbody:\n%s", tc.want, body)
+			}
+		})
+	}
+}
+
 func TestMultipartInflight(t *testing.T) {
 	resetRegistry(t)
 

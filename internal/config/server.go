@@ -103,6 +103,18 @@ type serverConfig struct {
 		TLSCA              string   `toml:"tls_ca"`
 		TLSServerName      string   `toml:"tls_server_name"`
 	} `toml:"cluster"`
+
+	Notify struct {
+		Concurrency int             `toml:"concurrency"`
+		Webhooks    []NotifyWebhook `toml:"webhook"`
+	} `toml:"notify"`
+}
+
+type NotifyWebhook struct {
+	ID         string `toml:"id"`
+	Endpoint   string `toml:"endpoint"`
+	AuthToken  string `toml:"auth_token"`
+	QueueLimit int64  `toml:"queue_limit"`
 }
 
 var masterKey []byte
@@ -158,6 +170,8 @@ func DefaultServerConfig() *serverConfig {
 	config.Cluster.MetaShards = 256
 	config.Cluster.HeartbeatMS = 500
 
+	config.Notify.Concurrency = defaultNotifyConcurrency
+
 	return config
 }
 
@@ -170,6 +184,7 @@ func (cfg *serverConfig) clone() *serverConfig {
 	}
 	copied.Cluster.Seeds = slices.Clone(cfg.Cluster.Seeds)
 	copied.Cluster.Tags = slices.Clone(cfg.Cluster.Tags)
+	copied.Notify.Webhooks = slices.Clone(cfg.Notify.Webhooks)
 
 	return &copied
 }
@@ -181,6 +196,18 @@ func SyncWrites() bool {
 		return true
 	}
 	return *c.Storage.SyncWrites
+}
+
+func NotifyWebhooks() []NotifyWebhook {
+	mu.RLock()
+	defer mu.RUnlock()
+	return slices.Clone(c.Notify.Webhooks)
+}
+
+func NotifyConcurrency() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Notify.Concurrency
 }
 
 func LifecycleEnabled() bool {

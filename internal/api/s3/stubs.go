@@ -42,11 +42,6 @@ type BucketLoggingStatusXML struct {
 	LoggingEnabled *LoggingEnabledXML `xml:"LoggingEnabled,omitempty"`
 }
 
-type NotificationConfigurationXML struct {
-	XMLName xml.Name `xml:"NotificationConfiguration"`
-	Xmlns   string   `xml:"xmlns,attr,omitempty"`
-}
-
 type RequestPaymentConfigurationXML struct {
 	XMLName xml.Name `xml:"RequestPaymentConfiguration"`
 	Xmlns   string   `xml:"xmlns,attr,omitempty"`
@@ -256,30 +251,6 @@ func handleDeleteBucketWebsite(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
-}
-
-func handleGetBucketNotification(c *fiber.Ctx) error {
-	name := c.Params("bucket")
-
-	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
-	}
-	return writeXML(c, fiber.StatusOK, NotificationConfigurationXML{Xmlns: xmlNamespace})
-}
-
-func handlePutBucketNotification(c *fiber.Ctx) error {
-	name := c.Params("bucket")
-	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
-	}
-	return sendEmptyOK(c)
 }
 
 func handleGetBucketRequestPayment(c *fiber.Ctx) error {

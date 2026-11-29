@@ -7,7 +7,9 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -25,7 +27,13 @@ const (
 	masterKeyBytes        = 32
 	masterKeyEnvVariable  = "HANGAR_MASTER_KEY"
 	adminTokenEnvVariable = "HANGAR_ADMIN_TOKEN"
+
+	defaultNotifyConcurrency = 4
+	maxNotifyConcurrency     = 256
+	defaultNotifyQueueLimit  = 100000
 )
+
+var notifyTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type loadedSecrets struct {
 	masterKey       []byte
@@ -55,6 +63,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 
 	if err := validateTLS(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
+	if err := validateNotify(cfg); err != nil {
 		return loadedSecrets{}, err
 	}
 
@@ -181,6 +193,54 @@ func validateTLS(cfg *serverConfig) error {
 	}
 	if _, err := os.Stat(cfg.TLS.KeyFile); err != nil {
 		return fmt.Errorf("tls: key_file %q: %w", cfg.TLS.KeyFile, err)
+	}
+	return nil
+}
+
+func validateNotify(cfg *serverConfig) error {
+	if cfg.Notify.Concurrency == 0 {
+		cfg.Notify.Concurrency = defaultNotifyConcurrency
+	}
+	if cfg.Notify.Concurrency < 1 || cfg.Notify.Concurrency > maxNotifyConcurrency {
+		return fmt.Errorf("notify.concurrency must be between 1 and %d (got %d)", maxNotifyConcurrency, cfg.Notify.Concurrency)
+	}
+
+	seen := map[string]bool{}
+	for i := range cfg.Notify.Webhooks {
+		hook := &cfg.Notify.Webhooks[i]
+
+		if !notifyTargetIDPattern.MatchString(hook.ID) {
+			return fmt.Errorf("notify.webhook[%d].id %q must be 1 to 64 letters, digits, '-' or '_'", i, hook.ID)
+		}
+		if seen[hook.ID] {
+			return fmt.Errorf("notify.webhook[%d].id %q is used by another webhook", i, hook.ID)
+		}
+		seen[hook.ID] = true
+
+		if err := validateWebhookEndpoint(hook.Endpoint); err != nil {
+			return fmt.Errorf("notify.webhook[%d].endpoint: %w", i, err)
+		}
+
+		if hook.QueueLimit < 0 {
+			return fmt.Errorf("notify.webhook[%d].queue_limit must be >= 0 (got %d)", i, hook.QueueLimit)
+		}
+		if hook.QueueLimit == 0 {
+			hook.QueueLimit = defaultNotifyQueueLimit
+		}
+	}
+	return nil
+}
+
+func validateWebhookEndpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%q is not a valid URL: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%q must use http or https", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("%q has no host", raw)
 	}
 	return nil
 }
