@@ -172,7 +172,7 @@ An unknown id answers `404`. URL-encode an id that contains `/`. With the local 
 | `POST`   | `/admin/buckets/:bucket/replication/resync` | `{"target"?}` | Start a resync to one target ARN or to all; `202` |
 | `GET`    | `/admin/replication/status`                 | | Progress per bucket and target; `?bucket=` narrows it |
 
-Declaring a target checks the target bucket: an unreachable bucket or wrong credentials answer `502`, a target without versioning `400`. Without a master key, declaring a target answers `503`. Setting rules on an unversioned bucket answers `400`. See [Bucket replication](/docs/s3/replication/) for the rule fields and the status format.
+Declaring a target checks the target bucket: an unreachable bucket or wrong credentials answer `502`, a target without versioning `400`. When the KMS backend cannot seal or open the target secret key (unreachable, or the built-in backend without a master key), declaring a target or setting rules answers `503`. Setting rules on an unversioned bucket answers `400`. See [Bucket replication](/docs/s3/replication/) for the rule fields and the status format.
 
 ## Admin: lifecycle, notifications and audit
 
