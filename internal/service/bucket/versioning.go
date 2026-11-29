@@ -1,5 +1,12 @@
 package bucket
 
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrVersioningLocked = errors.New("versioning cannot be suspended on a bucket with object lock enabled")
+
 type VersioningState int
 
 const (
@@ -21,8 +28,17 @@ func (b *BucketInfo) Versioning() VersioningState {
 }
 
 func UpdateVersioning(name string, enabled bool) (*BucketInfo, error) {
-	return updateBucketInfo(name, func(info *BucketInfo) {
-		info.VersioningEnabled = enabled
-		info.VersioningConfigured = true
+	return updateBucketInfoChecked(name, func(info *BucketInfo) error {
+		if !enabled && info.ObjectLockEnabled {
+			return fmt.Errorf("%w: %s", ErrVersioningLocked, name)
+		}
+
+		setVersioningFields(info, enabled)
+		return nil
 	})
+}
+
+func setVersioningFields(info *BucketInfo, enabled bool) {
+	info.VersioningEnabled = enabled
+	info.VersioningConfigured = true
 }

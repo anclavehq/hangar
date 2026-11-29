@@ -2,6 +2,7 @@ package s3
 
 import (
 	"encoding/xml"
+	"errors"
 
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -63,6 +64,9 @@ func handlePutBucketVersioning(c *fiber.Ctx) error {
 	}
 
 	if _, err := bucket.UpdateVersioning(name, enabled); err != nil {
+		if errors.Is(err, bucket.ErrVersioningLocked) {
+			return writeError(c, fiber.StatusConflict, "InvalidBucketState", "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.", "/"+name)
+		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 

@@ -142,3 +142,29 @@ func TestObjectLockCleanedOnBucketDelete(t *testing.T) {
 		t.Fatalf("expected cleaned, got %v", err)
 	}
 }
+
+func TestSuspendVersioningRefusedWhenObjectLockEnabled(t *testing.T) {
+	testutil.SetupDB(t)
+
+	if _, err := CreateBucket(&CreateBucketRequest{Name: "olsus"}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := UpdateVersioning("olsus", true); err != nil {
+		t.Fatalf("enable versioning: %v", err)
+	}
+	if err := PutObjectLockConfig("olsus", &ObjectLockConfig{Enabled: true}); err != nil {
+		t.Fatalf("enable object lock: %v", err)
+	}
+
+	if _, err := UpdateVersioning("olsus", false); !errors.Is(err, ErrVersioningLocked) {
+		t.Fatalf("suspend versioning: err=%v, want ErrVersioningLocked", err)
+	}
+
+	info, err := GetBucket("olsus")
+	if err != nil {
+		t.Fatalf("get bucket: %v", err)
+	}
+	if !info.VersioningEnabled {
+		t.Fatal("versioning was suspended despite object lock")
+	}
+}

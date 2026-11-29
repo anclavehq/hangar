@@ -138,8 +138,8 @@ func TestS3OverwriteRefusedWhenLockedNoVersioning(t *testing.T) {
 	if err := bucket.PutObjectLockConfig("lknover", &bucket.ObjectLockConfig{Enabled: true}); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	if _, err := bucket.UpdateVersioning("lknover", false); err != nil {
-		t.Fatalf("ver off: %v", err)
+	if err := bucket.SuspendVersioningIgnoringObjectLockForTest("lknover"); err != nil {
+		t.Fatalf("suspend versioning: %v", err)
 	}
 
 	retain := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)

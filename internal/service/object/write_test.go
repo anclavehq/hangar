@@ -19,7 +19,7 @@ func setupSuspendedLockBucket(t *testing.T, name string, defaultRetention *bucke
 	if err := bucketSvc.PutObjectLockConfig(name, &bucketSvc.ObjectLockConfig{Enabled: true, DefaultRetention: defaultRetention}); err != nil {
 		t.Fatalf("PutObjectLockConfig: %v", err)
 	}
-	if _, err := bucketSvc.UpdateVersioning(name, false); err != nil {
+	if err := bucketSvc.SuspendVersioningIgnoringObjectLockForTest(name); err != nil {
 		t.Fatalf("suspend versioning: %v", err)
 	}
 }

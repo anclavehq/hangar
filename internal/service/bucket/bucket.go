@@ -295,6 +295,13 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 }
 
 func updateBucketInfo(name string, mutate func(*BucketInfo)) (*BucketInfo, error) {
+	return updateBucketInfoChecked(name, func(info *BucketInfo) error {
+		mutate(info)
+		return nil
+	})
+}
+
+func updateBucketInfoChecked(name string, mutate func(*BucketInfo) error) (*BucketInfo, error) {
 	unlock := lockBucket(name)
 	defer unlock()
 
@@ -303,7 +310,9 @@ func updateBucketInfo(name string, mutate func(*BucketInfo)) (*BucketInfo, error
 		return nil, err
 	}
 
-	mutate(info)
+	if err := mutate(info); err != nil {
+		return nil, err
+	}
 	info.UpdatedAt = time.Now().UnixMilli()
 
 	if err := putBucketInfo(info); err != nil {
