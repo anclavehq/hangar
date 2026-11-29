@@ -30,6 +30,9 @@ const (
 
 	defaultNotifyConcurrency = 4
 	maxNotifyConcurrency     = 256
+
+	defaultReplicationConcurrency = 4
+	maxReplicationConcurrency     = 256
 	defaultNotifyQueueLimit  = 100000
 )
 
@@ -71,6 +74,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 
 	if err := validateKMS(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
+	if err := validateReplication(cfg); err != nil {
 		return loadedSecrets{}, err
 	}
 
@@ -197,6 +204,16 @@ func validateTLS(cfg *serverConfig) error {
 	}
 	if _, err := os.Stat(cfg.TLS.KeyFile); err != nil {
 		return fmt.Errorf("tls: key_file %q: %w", cfg.TLS.KeyFile, err)
+	}
+	return nil
+}
+
+func validateReplication(cfg *serverConfig) error {
+	if cfg.Replication.Concurrency == 0 {
+		cfg.Replication.Concurrency = defaultReplicationConcurrency
+	}
+	if cfg.Replication.Concurrency < 1 || cfg.Replication.Concurrency > maxReplicationConcurrency {
+		return fmt.Errorf("replication.concurrency must be between 1 and %d (got %d)", maxReplicationConcurrency, cfg.Replication.Concurrency)
 	}
 	return nil
 }

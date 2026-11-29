@@ -69,7 +69,7 @@ func observeReplication(st replication.TargetStatus) {
 }
 
 func replicationConfig() replication.Config {
-	cfg := replication.Config{Saturated: storage.IngestSaturated}
+	cfg := replication.Config{Concurrency: config.ReplicationConcurrency(), Saturated: storage.IngestSaturated}
 	if config.MetricsEnabled() {
 		cfg.MetricsInterval = notifyMetricsInterval
 		cfg.Observe = observeReplication

@@ -50,6 +50,7 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "ec too many shards", extra: cluster + "ec_data_shards = 200\nec_parity_shards = 100\n", wantErr: "must be <= 256"},
 		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.listen"},
 		{name: "notify concurrency too high", extra: "\n[notify]\nconcurrency = 1000\n", wantErr: "notify.concurrency"},
+		{name: "replication concurrency too high", extra: "\n[replication]\nconcurrency = 1000\n", wantErr: "replication.concurrency"},
 		{name: "webhook without id", extra: "\n[[notify.webhook]]\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook id with spaces", extra: "\n[[notify.webhook]]\nid = \"a b\"\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook duplicate id", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n", wantErr: "used by another webhook"},

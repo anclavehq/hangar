@@ -110,6 +110,10 @@ type serverConfig struct {
 		Concurrency int             `toml:"concurrency"`
 		Webhooks    []NotifyWebhook `toml:"webhook"`
 	} `toml:"notify"`
+
+	Replication struct {
+		Concurrency int `toml:"concurrency"`
+	} `toml:"replication"`
 }
 
 type NotifyWebhook struct {
@@ -173,6 +177,7 @@ func DefaultServerConfig() *serverConfig {
 	config.Cluster.HeartbeatMS = 500
 
 	config.Notify.Concurrency = defaultNotifyConcurrency
+	config.Replication.Concurrency = defaultReplicationConcurrency
 
 	config.KMS = defaultKMSConfig()
 
@@ -212,6 +217,12 @@ func NotifyConcurrency() int {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Notify.Concurrency
+}
+
+func ReplicationConcurrency() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Replication.Concurrency
 }
 
 func LifecycleEnabled() bool {
