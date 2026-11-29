@@ -250,7 +250,46 @@ func subresourceAction(actions map[string]string, has func(string) bool) (string
 	return "", false
 }
 
+var requestConditionHeaders = map[string]string{
+	"aws:referer":                 fiber.HeaderReferer,
+	"aws:useragent":               fiber.HeaderUserAgent,
+	"s3:x-amz-content-sha256":     "x-amz-content-sha256",
+	"s3:x-amz-copy-source":        "x-amz-copy-source",
+	"s3:x-amz-metadata-directive": "x-amz-metadata-directive",
+}
+
+var objectConditionFields = map[string]string{
+	"s3:x-amz-server-side-encryption":                "x-amz-server-side-encryption",
+	"s3:x-amz-server-side-encryption-aws-kms-key-id": "x-amz-server-side-encryption-aws-kms-key-id",
+	"s3:x-amz-acl":                     "x-amz-acl",
+	"s3:x-amz-storage-class":           "x-amz-storage-class",
+	"s3:object-lock-mode":              "x-amz-object-lock-mode",
+	"s3:object-lock-retain-until-date": "x-amz-object-lock-retain-until-date",
+	"s3:object-lock-legal-hold":        "x-amz-object-lock-legal-hold",
+}
+
 func conditionContext(c *fiber.Ctx, anonymous bool) map[string][]string {
+	return buildConditionContext(c, anonymous, requestHeaderLookup(c), requestTagKeys(c.Get("x-amz-tagging")))
+}
+
+// postConditionContext reads the object fields of a browser POST upload from its signed form,
+// where they live instead of in headers; a form field wins over a header of the same name.
+func postConditionContext(c *fiber.Ctx, form fieldLookup) map[string][]string {
+	fields := func(name string) string {
+		if v := form(name); v != "" {
+			return v
+		}
+		return c.Get(name)
+	}
+
+	tagKeys := postTagKeys(form("tagging"))
+	if len(tagKeys) == 0 {
+		tagKeys = requestTagKeys(c.Get("x-amz-tagging"))
+	}
+	return buildConditionContext(c, false, fields, tagKeys)
+}
+
+func buildConditionContext(c *fiber.Ctx, anonymous bool, fields fieldLookup, tagKeys []string) map[string][]string {
 	now := time.Now().UTC()
 
 	ctx := map[string][]string{
@@ -261,22 +300,13 @@ func conditionContext(c *fiber.Ctx, anonymous bool) map[string][]string {
 		"aws:principaltype":   {principalType(anonymous)},
 	}
 
-	headers := map[string]string{
-		"aws:referer":   fiber.HeaderReferer,
-		"aws:useragent": fiber.HeaderUserAgent,
-		"s3:x-amz-server-side-encryption":                "x-amz-server-side-encryption",
-		"s3:x-amz-server-side-encryption-aws-kms-key-id": "x-amz-server-side-encryption-aws-kms-key-id",
-		"s3:x-amz-acl":                     "x-amz-acl",
-		"s3:x-amz-content-sha256":          "x-amz-content-sha256",
-		"s3:x-amz-copy-source":             "x-amz-copy-source",
-		"s3:x-amz-metadata-directive":      "x-amz-metadata-directive",
-		"s3:x-amz-storage-class":           "x-amz-storage-class",
-		"s3:object-lock-mode":              "x-amz-object-lock-mode",
-		"s3:object-lock-retain-until-date": "x-amz-object-lock-retain-until-date",
-		"s3:object-lock-legal-hold":        "x-amz-object-lock-legal-hold",
-	}
-	for key, header := range headers {
+	for key, header := range requestConditionHeaders {
 		if v := c.Get(header); v != "" {
+			ctx[key] = []string{v}
+		}
+	}
+	for key, field := range objectConditionFields {
+		if v := fields(field); v != "" {
 			ctx[key] = []string{v}
 		}
 	}
@@ -293,7 +323,7 @@ func conditionContext(c *fiber.Ctx, anonymous bool) map[string][]string {
 		}
 	}
 
-	if tagKeys := requestTagKeys(c.Get("x-amz-tagging")); len(tagKeys) > 0 {
+	if len(tagKeys) > 0 {
 		ctx["s3:requestobjecttagkeys"] = tagKeys
 	}
 
@@ -317,6 +347,19 @@ func authType(c *fiber.Ctx) string {
 		return "REST-QUERY-STRING"
 	}
 	return "REST-HEADER"
+}
+
+func postTagKeys(document string) []string {
+	var in TaggingXML
+	if document == "" || xml.Unmarshal([]byte(document), &in) != nil {
+		return nil
+	}
+
+	var keys []string
+	for _, t := range storageTagsFromXML(&in) {
+		keys = append(keys, t.Key)
+	}
+	return keys
 }
 
 func requestTagKeys(tagging string) []string {

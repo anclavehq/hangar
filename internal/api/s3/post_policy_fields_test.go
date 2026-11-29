@@ -303,3 +303,35 @@ func TestS3PostPolicyDateMatchesCredentialScope(t *testing.T) {
 		})
 	}
 }
+
+func TestS3PostPolicyBucketPolicyReadsFormFields(t *testing.T) {
+	denyUnencrypted := `{"Version":"2012-10-17","Statement":{"Effect":"Deny","Principal":"*","Action":"s3:PutObject","Resource":"arn:aws:s3:::postcond/*",` +
+		`"Condition":{"StringNotEquals":{"s3:x-amz-server-side-encryption":"AES256"}}}}`
+
+	tests := []struct {
+		name       string
+		fields     map[string]string
+		wantStatus int
+	}{
+		{name: "form without the encryption field", wantStatus: http.StatusForbidden},
+		{name: "form with the encryption field", fields: map[string]string{"x-amz-server-side-encryption": "AES256"}, wantStatus: http.StatusNoContent},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newS3TestServer(t)
+			enableMasterKey(t)
+			if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "postcond"}); err != nil {
+				t.Fatalf("create bucket: %v", err)
+			}
+			if status, body := statusOf(t, s.putPolicy(t, "postcond", denyUnencrypted)); status != http.StatusNoContent {
+				t.Fatalf("put policy status=%d body=%s", status, body)
+			}
+
+			resp, body := s.postPolicy(t, "postcond", postPolicyForm{key: "doc.txt", fields: tt.fields})
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status=%d want %d body=%s", resp.StatusCode, tt.wantStatus, body)
+			}
+		})
+	}
+}

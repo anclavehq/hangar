@@ -140,6 +140,9 @@ func handlePostPolicy(c *fiber.Ctx) error {
 	if err != nil {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName)
 	}
+	if access.hasPolicy() {
+		access.context = postConditionContext(c, get)
+	}
 	if !access.allows("s3:PutObject", objectKey) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+objectKey)
 	}
