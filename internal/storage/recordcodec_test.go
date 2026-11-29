@@ -35,6 +35,8 @@ func fullMetadata() *Metadatas {
 	m.ContentLanguage = "fr"
 	m.Expires = "Wed, 21 Oct 2026 07:28:00 GMT"
 	m.WebsiteRedirectLocation = "/moved.html"
+	m.ReplicationStatus = "PENDING"
+	m.ReplicationStates = []ReplicationState{{Target: "arn:hangar:replication::t1:dst", Status: "COMPLETED"}, {Target: "arn:hangar:replication::t2:dst", Status: "PENDING"}}
 	return m
 }
 

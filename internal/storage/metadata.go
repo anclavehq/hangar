@@ -51,7 +51,15 @@ type Metadatas struct {
 
 	Tags []Tag `json:"tags,omitempty"`
 
+	ReplicationStatus string             `json:"replication_status,omitempty"`
+	ReplicationStates []ReplicationState `json:"replication_states,omitempty"`
+
 	ObjectHeaders
+}
+
+type ReplicationState struct {
+	Target string `json:"target"`
+	Status string `json:"status"`
 }
 
 type ObjectHeaders struct {

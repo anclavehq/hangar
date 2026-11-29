@@ -331,7 +331,6 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", sseErr.Error(), "/"+bucketName+"/"+key)
 	}
 
-
 	initReq, errResp := initiateMultipartRequest(c, bucketName, key)
 	if errResp != nil {
 		return errResp()
@@ -1050,6 +1049,9 @@ func setObjectHeaders(c *fiber.Ctx, m *storage.Metadatas) {
 	if m.VersionID != "" {
 		c.Set("x-amz-version-id", m.VersionID)
 	}
+	if m.ReplicationStatus != "" {
+		c.Set("x-amz-replication-status", m.ReplicationStatus)
+	}
 
 	writeSSEHeaders(c, m)
 	writeChecksumHeaders(c, m.ChecksumAlgorithm, m.ChecksumValue)
@@ -1387,7 +1389,6 @@ func handlePutObject(c *fiber.Ctx) error {
 		}
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", sseErr.Error(), "/"+name+"/"+key)
 	}
-
 
 	retention, legalHold, lockResp := objectLockFields(c, name, key)
 	if lockResp != nil {

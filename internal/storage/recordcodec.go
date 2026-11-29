@@ -49,6 +49,10 @@ func metadataSizeHint(m *Metadatas) int {
 	for i := range m.SSEPartKeySalts {
 		size += len(m.SSEPartKeySalts[i]) + fieldOverhead
 	}
+	size += stringsSize(m.ReplicationStatus)
+	for _, st := range m.ReplicationStates {
+		size += len(st.Target) + len(st.Status) + 3*fieldOverhead
+	}
 	return size + chunkHashesSize(m.ChunkHashes) + pairsSize(m.Tags, m.UserMetadata) + headersSize(&m.ObjectHeaders)
 }
 
@@ -91,6 +95,10 @@ func encodeMetadata(m *Metadatas) []byte {
 	w.bool(fieldObjectLockLegalHold, m.ObjectLockLegalHold)
 
 	w.tags(m.Tags)
+	w.string(fieldReplicationStatus, m.ReplicationStatus)
+	for _, st := range m.ReplicationStates {
+		w.pair(fieldReplicationTarget, st.Target, st.Status)
+	}
 	w.headers(&m.ObjectHeaders)
 
 	return w.buf
@@ -171,6 +179,11 @@ func decodeBinaryMetadata(raw []byte, m *Metadatas) error {
 			m.ObjectLockLegalHold = r.bool()
 		case fieldTags:
 			m.Tags = r.tag(m.Tags)
+		case fieldReplicationStatus:
+			m.ReplicationStatus = r.string()
+		case fieldReplicationTarget:
+			target, status := r.pair()
+			m.ReplicationStates = append(m.ReplicationStates, ReplicationState{Target: target, Status: status})
 		default:
 			r.header(&m.ObjectHeaders)
 		}

@@ -66,6 +66,8 @@ const (
 	fieldExpires              protowire.Number = 64
 	fieldUserMetadata         protowire.Number = 65
 	fieldWebsiteRedirect      protowire.Number = 66
+	fieldReplicationStatus    protowire.Number = 70
+	fieldReplicationTarget    protowire.Number = 71
 )
 
 const (
