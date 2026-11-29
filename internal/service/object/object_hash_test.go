@@ -95,7 +95,7 @@ func hashTestBody(size int) []byte {
 func listedObjectHash(t *testing.T, bucketName, key string) string {
 	t.Helper()
 
-	res, err := ListObjectsInBucket(bucketName, "")
+	res, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: bucketName})
 	if err != nil {
 		t.Fatalf("ListObjectsInBucket: %v", err)
 	}

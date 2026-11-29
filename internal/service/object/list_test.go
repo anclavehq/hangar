@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"sort"
 	"testing"
 
@@ -57,7 +58,7 @@ func TestListObjectsInBucket(t *testing.T) {
 				}
 			}
 
-			resp, err := ListObjectsInBucket(tc.bucket, tc.prefix)
+			resp, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: tc.bucket, Prefix: tc.prefix})
 			if err != nil {
 				t.Fatalf("ListObjectsInBucket: %v", err)
 			}
@@ -76,5 +77,42 @@ func TestListObjectsInBucket(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestListObjectsInBucketPaginates(t *testing.T) {
+	testutil.SetupServer(t)
+
+	keys := []string{"a", "b", "c", "d", "e"}
+	for _, k := range keys {
+		if _, err := PutObject(&PutObjectRequest{Bucket: "pages", Key: k, Body: bytes.NewReader([]byte("p"))}); err != nil {
+			t.Fatalf("PutObject(%s): %v", k, err)
+		}
+	}
+
+	var got []string
+	token := ""
+	pages := 0
+	for {
+		resp, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: "pages", MaxKeys: 2, ContinuationToken: token})
+		if err != nil {
+			t.Fatalf("ListObjectsInBucket page %d: %v", pages, err)
+		}
+		pages++
+
+		for _, o := range resp.Objects {
+			got = append(got, o.Key)
+		}
+		if !resp.IsTruncated {
+			break
+		}
+		token = resp.NextContinuationToken
+	}
+
+	if pages != 3 {
+		t.Fatalf("pages=%d want 3", pages)
+	}
+	if len(got) != len(keys) {
+		t.Fatalf("listed %v want %v", got, keys)
 	}
 }

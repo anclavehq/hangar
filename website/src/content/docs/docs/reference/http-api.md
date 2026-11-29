@@ -171,7 +171,7 @@ The native object API addresses objects as `/:bucket/:key` and authenticates wit
 
 | Method   | Path                                     | Permission | Purpose |
 |----------|------------------------------------------|------------|---------|
-| `GET`    | `/:bucket`                               | `read`   | List every object in the bucket as `{"objects": [...], "count": N}` |
+| `GET`    | `/:bucket`                               | `read`   | List objects, 1000 per page at most. Query: `prefix`, `max_keys` (1 to 1000), `continuation_token`. Returns `{"objects": [...], "count": N, "is_truncated": bool, "next_continuation_token": "..."}`; send the token back to get the next page |
 | `PUT`    | `/:bucket/:key`                          | `write`  | Upload an object (raw body) |
 | `GET`    | `/:bucket/:key`                          | `read`   | Download an object |
 | `HEAD`   | `/:bucket/:key`                          | `read`   | Same headers as `GET`, no body |

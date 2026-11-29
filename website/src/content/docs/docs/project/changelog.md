@@ -7,6 +7,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Change: the native `GET /:bucket` listing is paginated (1000 objects per page) and accepts `prefix`, `max_keys` and `continuation_token`.
 - Fix: bucket access log records carry the object size.
 - Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.
 - Fix: dropping the previous cluster secret after a rotation no longer stops nodes from starting.

@@ -12,7 +12,6 @@ import (
 
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
-	dbutils "github.com/sowahq/hangar/pkg/database"
 	"github.com/sowahq/hangar/pkg/pathutil"
 )
 
@@ -27,75 +26,64 @@ type ObjectInfo struct {
 }
 
 type ListObjectsResponse struct {
-	Objects []ObjectInfo `json:"objects"`
-	Count   int          `json:"count"`
+	Objects               []ObjectInfo `json:"objects"`
+	Count                 int          `json:"count"`
+	IsTruncated           bool         `json:"is_truncated"`
+	NextContinuationToken string       `json:"next_continuation_token,omitempty"`
 }
 
-// ListObjectsInBucket returns a list of objects in a specific bucket
-func ListObjectsInBucket(bucket, prefix string) (*ListObjectsResponse, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
+type ListObjectsRequest struct {
+	Bucket            string
+	Prefix            string
+	MaxKeys           int
+	ContinuationToken string
+}
 
-	var searchPrefix string
-	if bucket != "" {
-		searchPrefix = fmt.Sprintf("metadata:%s/", bucket)
-	} else {
-		searchPrefix = "metadata:"
-	}
-
-	iter, err := db.NewIteratorWithPrefix([]byte(searchPrefix))
+func ListObjectsInBucket(ctx context.Context, req ListObjectsRequest) (*ListObjectsResponse, error) {
+	page, err := ListObjectsV2(&ListObjectsV2Request{
+		Bucket:            req.Bucket,
+		Prefix:            req.Prefix,
+		MaxKeys:           req.MaxKeys,
+		ContinuationToken: req.ContinuationToken,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create iterator: %w", err)
+		return nil, err
 	}
-	defer iter.Close()
 
-	var objects []ObjectInfo
-
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := string(iter.Key())
-		objectKey := dbutils.ExtractFilenameFromKey(key)
-
-		// Remove bucket prefix from object key for display
-		if bucket != "" {
-			if strings.HasPrefix(objectKey, bucket+"/") {
-				objectKey = objectKey[len(bucket)+1:]
+	objects := make([]ObjectInfo, 0, len(page.Objects))
+	for _, info := range page.Objects {
+		if info.ObjectHash == "" {
+			resolved, ok := resolveListedObjectHash(ctx, req.Bucket, info.Key)
+			if !ok {
+				continue
 			}
+			info.ObjectHash = resolved
 		}
 
-		if prefix != "" && !strings.HasPrefix(objectKey, prefix) {
-			continue
-		}
-
-		metadata, err := storage.GetMetadataFromBucket(bucket, objectKey)
-		if err != nil {
-			continue // Skip corrupted metadata
-		}
-		if metadata.IsDeleteMarker {
-			continue
-		}
-
-		if _, err := ResolveObjectHash(context.Background(), bucket, metadata); err != nil {
-			log.Warn().Err(err).Str("bucket", bucket).Str("key", objectKey).Msg("Skipping object whose hash could not be computed")
-			continue
-		}
-
-		objects = append(objects, ObjectInfo{
-			Key:         objectKey,
-			Filename:    pathutil.ExtractFilename(objectKey),
-			ETag:        metadata.ETag,
-			Size:        metadata.Size,
-			ContentType: metadata.ContentType,
-			CreatedAt:   metadata.CreatedAt,
-			ObjectHash:  metadata.ObjectHash,
-		})
+		info.Filename = pathutil.ExtractFilename(info.Key)
+		objects = append(objects, info)
 	}
 
 	return &ListObjectsResponse{
-		Objects: objects,
-		Count:   len(objects),
+		Objects:               objects,
+		Count:                 len(objects),
+		IsTruncated:           page.IsTruncated,
+		NextContinuationToken: page.NextContinuationToken,
 	}, nil
+}
+
+func resolveListedObjectHash(ctx context.Context, bucket, key string) (string, bool) {
+	metadata, err := storage.GetMetadataFromBucket(bucket, key)
+	if err != nil {
+		return "", false
+	}
+
+	hash, err := ResolveObjectHash(ctx, bucket, metadata)
+	if err != nil {
+		log.Warn().Err(err).Str("bucket", bucket).Str("key", key).Msg("Skipping object whose hash could not be computed")
+		return "", false
+	}
+	return hash, true
 }
 
 type ListObjectsV2Request struct {
