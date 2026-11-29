@@ -130,34 +130,66 @@ func handleDeleteBucketCORS(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-const corsVary = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method"
+const (
+	corsVary                  = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method"
+	corsMissingOriginMessage  = "Insufficient information. Origin request header needed."
+	corsInvalidMethodMessage  = "Invalid Access-Control-Request-Method: "
+	corsBucketNotFoundMessage = "CORSResponse: Bucket not found"
+	corsNotEnabledMessage     = "CORSResponse: CORS is not enabled for this bucket."
+	corsNotAllowedMessage     = "CORSResponse: This CORS request is not allowed. This is usually because the evalution of Origin, request method / Access-Control-Request-Method or Access-Control-Request-Headers are not whitelisted by the resource's CORS spec."
+)
 
 func handleCORSPreflight(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if name == "" {
-		return c.SendStatus(fiber.StatusForbidden)
-	}
+	resource := c.Path()
 
 	origin := c.Get("Origin")
+	if origin == "" {
+		return writeError(c, fiber.StatusBadRequest, "BadRequest", corsMissingOriginMessage, resource)
+	}
+
 	method := c.Get("Access-Control-Request-Method")
-	if origin == "" || method == "" {
-		return c.SendStatus(fiber.StatusBadRequest)
+	if !isCORSMethod(method) {
+		if method == "" {
+			method = "null"
+		}
+		return writeError(c, fiber.StatusBadRequest, "BadRequest", corsInvalidMethodMessage+method, resource)
 	}
 
 	cfg, err := bucket.GetCORS(name)
 	if err != nil {
-		return c.SendStatus(fiber.StatusForbidden)
+		return corsConfigError(c, name, resource, err)
 	}
 
 	headers := splitCSV(c.Get("Access-Control-Request-Headers"))
 
 	rule, ok := bucket.MatchCORS(cfg, origin, method, headers)
 	if !ok {
-		return c.SendStatus(fiber.StatusForbidden)
+		return writeError(c, fiber.StatusForbidden, "AccessForbidden", corsNotAllowedMessage, resource)
 	}
 
 	applyCORSResponse(c, rule, origin, headers)
 	return sendEmptyOK(c)
+}
+
+func corsConfigError(c *fiber.Ctx, name, resource string, err error) error {
+	if !errors.Is(err, bucket.ErrCORSNotFound) {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), resource)
+	}
+
+	if _, err := bucket.GetBucket(name); err != nil {
+		return writeError(c, fiber.StatusForbidden, "AccessForbidden", corsBucketNotFoundMessage, resource)
+	}
+
+	return writeError(c, fiber.StatusForbidden, "AccessForbidden", corsNotEnabledMessage, resource)
+}
+
+func isCORSMethod(method string) bool {
+	switch strings.ToUpper(method) {
+	case fiber.MethodGet, fiber.MethodPut, fiber.MethodPost, fiber.MethodDelete, fiber.MethodHead:
+		return true
+	}
+	return false
 }
 
 func corsResponseMiddleware(c *fiber.Ctx) error {

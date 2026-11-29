@@ -76,64 +76,185 @@ func putTestCORS(t *testing.T, s *s3TestServer, name string, rules ...CORSRuleXM
 	}
 }
 
+func sendPreflight(t *testing.T, s *s3TestServer, path string, headers map[string]string) (*http.Response, []byte) {
+	t.Helper()
+
+	req, err := http.NewRequest(http.MethodOptions, s.url+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp, body
+}
+
 func TestS3CORSPreflight(t *testing.T) {
 	s := newS3TestServer(t)
 
-	if r := s.do(t, http.MethodPut, "/corsp", "", nil); r.StatusCode != http.StatusOK {
-		t.Fatalf("create: %d", r.StatusCode)
-	}
-
-	cfg := CORSConfigurationXML{Rules: []CORSRuleXML{{
+	putTestCORS(t, s, "corsp", CORSRuleXML{
 		AllowedOrigins: []string{"https://app.example.com"},
 		AllowedMethods: []string{"PUT"},
 		AllowedHeaders: []string{"x-amz-*"},
-	}}}
-	body, _ := xml.Marshal(cfg)
-	if r := s.do(t, http.MethodPut, "/corsp", "cors=", body); r.StatusCode != http.StatusOK {
-		t.Fatalf("put cors: %d", r.StatusCode)
+		ExposeHeaders:  []string{"ETag", "x-amz-request-id"},
+		MaxAgeSeconds:  600,
+	})
+	putTestCORS(t, s, "corsw", CORSRuleXML{
+		AllowedOrigins: []string{"*"},
+		AllowedMethods: []string{"GET"},
+	})
+	if r := s.do(t, http.MethodPut, "/corsnone", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create bucket: %d", r.StatusCode)
 	}
 
+	const appOrigin = "https://app.example.com"
+
 	tests := []struct {
-		name   string
-		origin string
-		method string
-		hdrs   string
-		want   int
+		name        string
+		path        string
+		headers     map[string]string
+		wantStatus  int
+		wantCode    string
+		wantMessage string
+		wantHeaders map[string]string
 	}{
-		{name: "allowed", origin: "https://app.example.com", method: "PUT", hdrs: "x-amz-meta-foo", want: http.StatusOK},
-		{name: "wrong-origin", origin: "https://evil.com", method: "PUT", want: http.StatusForbidden},
-		{name: "wrong-method", origin: "https://app.example.com", method: "DELETE", want: http.StatusForbidden},
-		{name: "missing-origin", origin: "", method: "PUT", want: http.StatusBadRequest},
+		{
+			name:       "allowed-specific-origin",
+			path:       "/corsp/obj",
+			headers:    map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PUT", "Access-Control-Request-Headers": "x-amz-meta-foo"},
+			wantStatus: http.StatusOK,
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":      appOrigin,
+				"Access-Control-Allow-Credentials": "true",
+				"Access-Control-Allow-Methods":     "PUT",
+				"Access-Control-Allow-Headers":     "x-amz-meta-foo",
+				"Access-Control-Expose-Headers":    "ETag, x-amz-request-id",
+				"Access-Control-Max-Age":           "600",
+				"Vary":                             corsVary,
+			},
+		},
+		{
+			name:       "allowed-without-request-headers",
+			path:       "/corsp",
+			headers:    map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PUT"},
+			wantStatus: http.StatusOK,
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":  appOrigin,
+				"Access-Control-Allow-Headers": "",
+			},
+		},
+		{
+			name:       "allowed-wildcard-origin",
+			path:       "/corsw/obj",
+			headers:    map[string]string{"Origin": "https://foo.bar", "Access-Control-Request-Method": "GET"},
+			wantStatus: http.StatusOK,
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":      "*",
+				"Access-Control-Allow-Credentials": "",
+				"Vary":                             corsVary,
+			},
+		},
+		{
+			name:        "wrong-origin",
+			path:        "/corsp",
+			headers:     map[string]string{"Origin": "https://evil.com", "Access-Control-Request-Method": "PUT"},
+			wantStatus:  http.StatusForbidden,
+			wantCode:    "AccessForbidden",
+			wantMessage: corsNotAllowedMessage,
+		},
+		{
+			name:        "wrong-method",
+			path:        "/corsp",
+			headers:     map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "DELETE"},
+			wantStatus:  http.StatusForbidden,
+			wantCode:    "AccessForbidden",
+			wantMessage: corsNotAllowedMessage,
+		},
+		{
+			name:        "header-not-allowed",
+			path:        "/corsp",
+			headers:     map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PUT", "Access-Control-Request-Headers": "authorization"},
+			wantStatus:  http.StatusForbidden,
+			wantCode:    "AccessForbidden",
+			wantMessage: corsNotAllowedMessage,
+		},
+		{
+			name:        "cors-not-enabled",
+			path:        "/corsnone",
+			headers:     map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PUT"},
+			wantStatus:  http.StatusForbidden,
+			wantCode:    "AccessForbidden",
+			wantMessage: corsNotEnabledMessage,
+		},
+		{
+			name:        "bucket-not-found",
+			path:        "/corsmissing",
+			headers:     map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PUT"},
+			wantStatus:  http.StatusForbidden,
+			wantCode:    "AccessForbidden",
+			wantMessage: corsBucketNotFoundMessage,
+		},
+		{
+			name:        "missing-origin",
+			path:        "/corsp",
+			headers:     map[string]string{"Access-Control-Request-Method": "PUT"},
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    "BadRequest",
+			wantMessage: corsMissingOriginMessage,
+		},
+		{
+			name:        "missing-method",
+			path:        "/corsp",
+			headers:     map[string]string{"Origin": appOrigin},
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    "BadRequest",
+			wantMessage: corsInvalidMethodMessage + "null",
+		},
+		{
+			name:        "invalid-method",
+			path:        "/corsp",
+			headers:     map[string]string{"Origin": appOrigin, "Access-Control-Request-Method": "PATCH"},
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    "BadRequest",
+			wantMessage: corsInvalidMethodMessage + "PATCH",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodOptions, s.url+"/corsp", nil)
-			if err != nil {
-				t.Fatal(err)
+			resp, body := sendPreflight(t, s, tt.path, tt.headers)
+
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status=%d want=%d body=%s", resp.StatusCode, tt.wantStatus, body)
 			}
-			if tt.origin != "" {
-				req.Header.Set("Origin", tt.origin)
-			}
-			req.Header.Set("Access-Control-Request-Method", tt.method)
-			if tt.hdrs != "" {
-				req.Header.Set("Access-Control-Request-Headers", tt.hdrs)
-			}
-			resp, err := s.client.Do(req)
-			if err != nil {
-				t.Fatalf("do: %v", err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode != tt.want {
-				t.Fatalf("status=%d want=%d", resp.StatusCode, tt.want)
-			}
-			if tt.want == http.StatusOK {
-				if got := resp.Header.Get("Access-Control-Allow-Origin"); got != tt.origin {
-					t.Fatalf("allow-origin=%q", got)
+
+			for k, want := range tt.wantHeaders {
+				if got := resp.Header.Get(k); got != want {
+					t.Fatalf("%s=%q want %q", k, got, want)
 				}
-				if got := resp.Header.Get("Access-Control-Allow-Methods"); got == "" {
-					t.Fatalf("missing allow-methods")
-				}
+			}
+
+			if tt.wantCode == "" {
+				return
+			}
+
+			var got ErrorXML
+			if err := xml.Unmarshal(body, &got); err != nil {
+				t.Fatalf("decode error body %q: %v", body, err)
+			}
+			if got.Code != tt.wantCode || got.Message != tt.wantMessage {
+				t.Fatalf("error=%s %q want %s %q", got.Code, got.Message, tt.wantCode, tt.wantMessage)
 			}
 		})
 	}
