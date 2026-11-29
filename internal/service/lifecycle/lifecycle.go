@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -17,10 +18,11 @@ import (
 )
 
 type Stats struct {
-	BucketsScanned       int
-	ObjectsExpired       int
-	DeleteMarkersRemoved int
-	MultipartsAborted    int
+	BucketsScanned            int
+	ObjectsExpired            int
+	DeleteMarkersRemoved      int
+	NoncurrentVersionsExpired int
+	MultipartsAborted         int
 }
 
 var (
@@ -58,6 +60,10 @@ func Run(ctx context.Context) (*Stats, error) {
 
 		if err := expireObjects(ctx, b.Name, cfg, stats); err != nil {
 			log.Error().Err(err).Str("bucket", b.Name).Msg("lifecycle expire failed")
+		}
+
+		if err := expireNoncurrentVersions(ctx, b.Name, cfg, stats); err != nil {
+			log.Error().Err(err).Str("bucket", b.Name).Msg("lifecycle noncurrent expire failed")
 		}
 
 		if err := abortStaleMultiparts(b.Name, cfg, stats); err != nil {
@@ -255,6 +261,139 @@ func deleteMarkerDue(r *bucket.LifecycleRule, age time.Duration) bool {
 		return true
 	}
 	return r.ExpirationDays > 0 && age >= daysToDuration(r.ExpirationDays)
+}
+
+type noncurrentCandidate struct {
+	key              string
+	versionID        string
+	currentVersionID string
+}
+
+func expireNoncurrentVersions(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
+	if !hasEnabledRule(cfg, (*bucket.LifecycleRule).HasNoncurrentExpiration) {
+		return nil
+	}
+
+	var cursor []byte
+	for {
+		candidates, next, err := scanNoncurrentCandidates(bucketName, cfg, cursor, expiryPageSize)
+		if err != nil {
+			return err
+		}
+
+		for _, c := range candidates {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			expired, err := expireNoncurrentIfStillDue(bucketName, c)
+			if err != nil {
+				log.Warn().Err(err).Str("bucket", bucketName).Str("key", c.key).Str("version_id", c.versionID).Msg("lifecycle noncurrent delete failed")
+				continue
+			}
+			if expired {
+				stats.NoncurrentVersionsExpired++
+			}
+		}
+
+		if next == nil {
+			return nil
+		}
+		cursor = next
+	}
+}
+
+func scanNoncurrentCandidates(bucketName string, cfg *bucket.LifecycleConfiguration, cursor []byte, limit int) ([]noncurrentCandidate, []byte, error) {
+	at := now()
+	var candidates []noncurrentCandidate
+	var lookupErr error
+
+	next, err := storage.ScanObjectVersionGroups(bucketName, cursor, limit, func(versions []*storage.Metadatas) {
+		if lookupErr != nil {
+			return
+		}
+
+		current, err := storage.GetMetadataFromBucket(bucketName, versions[0].Key)
+		if errors.Is(err, storage.ErrMetadataNotFound) {
+			return
+		}
+		if err != nil {
+			lookupErr = fmt.Errorf("load current %s/%s: %w", bucketName, versions[0].Key, err)
+			return
+		}
+
+		candidates = append(candidates, dueNoncurrentVersions(cfg, current, versions, at)...)
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan noncurrent versions in %s: %w", bucketName, err)
+	}
+	if lookupErr != nil {
+		return nil, nil, lookupErr
+	}
+	return candidates, next, nil
+}
+
+func dueNoncurrentVersions(cfg *bucket.LifecycleConfiguration, current *storage.Metadatas, versions []*storage.Metadatas, at time.Time) []noncurrentCandidate {
+	noncurrent := make([]*storage.Metadatas, 0, len(versions))
+	for _, v := range versions {
+		if v.VersionID == current.VersionID {
+			continue
+		}
+		if current.VersionID == "" && v.VersionID == object.NullVersionID {
+			continue
+		}
+		noncurrent = append(noncurrent, v)
+	}
+
+	sort.SliceStable(noncurrent, func(i, j int) bool {
+		if noncurrent[i].CreatedAt != noncurrent[j].CreatedAt {
+			return noncurrent[i].CreatedAt > noncurrent[j].CreatedAt
+		}
+		return noncurrent[i].VersionID > noncurrent[j].VersionID
+	})
+
+	var due []noncurrentCandidate
+	successorCreatedAt := current.CreatedAt
+	for rank, v := range noncurrent {
+		noncurrentFor := at.Sub(time.UnixMilli(successorCreatedAt))
+		successorCreatedAt = v.CreatedAt
+
+		if noncurrentVersionDue(cfg, v, rank, noncurrentFor) {
+			due = append(due, noncurrentCandidate{key: v.Key, versionID: v.VersionID, currentVersionID: current.VersionID})
+		}
+	}
+	return due
+}
+
+func noncurrentVersionDue(cfg *bucket.LifecycleConfiguration, v *storage.Metadatas, rank int, noncurrentFor time.Duration) bool {
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		if !r.Enabled || !r.HasNoncurrentExpiration() || !r.MatchesObject(v) {
+			continue
+		}
+		if rank >= r.NewerNoncurrentVersions && noncurrentFor >= daysToDuration(r.NoncurrentDays) {
+			return true
+		}
+	}
+	return false
+}
+
+func expireNoncurrentIfStillDue(bucketName string, c noncurrentCandidate) (bool, error) {
+	currentUnchanged := func(m *storage.Metadatas) bool { return m != nil && m.VersionID == c.currentVersionID }
+
+	_, err := object.DeleteObject(&object.DeleteObjectRequest{
+		Bucket:    bucketName,
+		Key:       c.key,
+		VersionID: c.versionID,
+		OnlyIf:    currentUnchanged,
+	})
+	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) || errors.Is(err, object.ErrObjectLockHeld) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("expire noncurrent %s/%s@%s: %w", bucketName, c.key, c.versionID, err)
+	}
+	return true, nil
 }
 
 func hasEnabledRule(cfg *bucket.LifecycleConfiguration, wants func(*bucket.LifecycleRule) bool) bool {

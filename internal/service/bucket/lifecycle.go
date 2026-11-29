@@ -19,7 +19,8 @@ const (
 	LifecycleCodeMalformedXML    = "MalformedXML"
 	LifecycleCodeInvalidArgument = "InvalidArgument"
 
-	maxLifecycleRuleIDLength = 255
+	maxLifecycleRuleIDLength   = 255
+	maxNewerNoncurrentVersions = 100
 )
 
 type LifecycleConfigError struct {
@@ -49,6 +50,8 @@ type LifecycleRule struct {
 	ExpirationDays            int        `json:"expiration_days,omitempty"`
 	ExpirationDate            *time.Time `json:"expiration_date,omitempty"`
 	ExpiredObjectDeleteMarker bool       `json:"expired_object_delete_marker,omitempty"`
+	NoncurrentDays            int        `json:"noncurrent_days,omitempty"`
+	NewerNoncurrentVersions   int        `json:"newer_noncurrent_versions,omitempty"`
 	AbortMultipartAfterDays   int        `json:"abort_multipart_after_days,omitempty"`
 }
 
@@ -150,7 +153,7 @@ func (r *LifecycleRule) HasExpiration() bool {
 }
 
 func validateLifecycleActions(r *LifecycleRule) error {
-	if !r.HasExpiration() && r.AbortMultipartAfterDays == 0 {
+	if !r.HasExpiration() && !r.HasNoncurrentExpiration() && r.AbortMultipartAfterDays == 0 {
 		return malformedLifecycle("Rule must have at least one action")
 	}
 	if r.ExpirationDays < 0 {
@@ -162,7 +165,27 @@ func validateLifecycleActions(r *LifecycleRule) error {
 	if r.AbortMultipartAfterDays > 0 && r.hasObjectFilter() {
 		return invalidLifecycle("AbortIncompleteMultipartUpload cannot be specified with Tags or object size filters")
 	}
+	if err := validateLifecycleNoncurrent(r); err != nil {
+		return err
+	}
 	return validateLifecycleExpiration(r)
+}
+
+func (r *LifecycleRule) HasNoncurrentExpiration() bool {
+	return r.NoncurrentDays > 0
+}
+
+func validateLifecycleNoncurrent(r *LifecycleRule) error {
+	if r.NoncurrentDays < 0 {
+		return invalidLifecycle("'NoncurrentDays' for NoncurrentVersionExpiration action must be a positive integer")
+	}
+	if r.NewerNoncurrentVersions < 0 || r.NewerNoncurrentVersions > maxNewerNoncurrentVersions {
+		return invalidLifecycle("'NewerNoncurrentVersions' for NoncurrentVersionExpiration action must be a positive integer up to 100")
+	}
+	if r.NewerNoncurrentVersions > 0 && r.NoncurrentDays == 0 {
+		return invalidLifecycle("'NoncurrentDays' for NoncurrentVersionExpiration action must be a positive integer")
+	}
+	return nil
 }
 
 func validateLifecycleExpiration(r *LifecycleRule) error {

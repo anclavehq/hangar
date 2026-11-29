@@ -164,6 +164,10 @@ func TestS3LifecycleRejectsInvalid(t *testing.T) {
 		{name: "unparsable date", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Date>tomorrow</Date></Expiration>`), wantCode: "InvalidArgument"},
 		{name: "delete marker with days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>`), wantCode: "InvalidArgument"},
 		{name: "delete marker with tag filter", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key>a</Key><Value>1</Value></Tag></Filter><Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "noncurrent without days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
+		{name: "noncurrent zero days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>0</NoncurrentDays></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
+		{name: "zero newer noncurrent versions", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays><NewerNoncurrentVersions>0</NewerNoncurrentVersions></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
+		{name: "too many newer noncurrent versions", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays><NewerNoncurrentVersions>101</NewerNoncurrentVersions></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
 		{name: "rule id too long", body: lifecycleBody(`<ID>` + strings.Repeat("a", 256) + `</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
 	}
 
@@ -230,6 +234,45 @@ func TestS3LifecycleExpirationRoundTrip(t *testing.T) {
 			got := getLifecycleXML(t, s, "/lce")
 			if len(got.Rules) != 1 || !reflect.DeepEqual(got.Rules[0].Expiration, tt.want) {
 				t.Fatalf("expiration=%+v want=%+v", got.Rules[0].Expiration, tt.want)
+			}
+		})
+	}
+}
+
+func TestS3LifecycleNoncurrentRoundTrip(t *testing.T) {
+	tests := []struct {
+		name string
+		rule string
+		want *lifecycleNoncurrentExpirationXML
+	}{
+		{
+			name: "days only",
+			rule: `<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration>`,
+			want: &lifecycleNoncurrentExpirationXML{NoncurrentDays: intPtr(30)},
+		},
+		{
+			name: "days and newer versions",
+			rule: `<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays><NewerNoncurrentVersions>3</NewerNoncurrentVersions></NoncurrentVersionExpiration>`,
+			want: &lifecycleNoncurrentExpirationXML{NoncurrentDays: intPtr(7), NewerNoncurrentVersions: intPtr(3)},
+		},
+	}
+
+	s := newS3TestServer(t)
+	if r := s.do(t, http.MethodPut, "/lcnv", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create: %d", r.StatusCode)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := s.do(t, http.MethodPut, "/lcnv", "lifecycle=", lifecycleBody(tt.rule))
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("put: %d", r.StatusCode)
+			}
+
+			got := getLifecycleXML(t, s, "/lcnv")
+			if len(got.Rules) != 1 || !reflect.DeepEqual(got.Rules[0].NoncurrentVersionExpiration, tt.want) {
+				t.Fatalf("noncurrent=%+v want=%+v", got.Rules[0].NoncurrentVersionExpiration, tt.want)
 			}
 		})
 	}

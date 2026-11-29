@@ -19,6 +19,11 @@ type lifecycleExpirationXML struct {
 
 const lifecycleDateLayout = "2006-01-02T15:04:05.000Z"
 
+type lifecycleNoncurrentExpirationXML struct {
+	NoncurrentDays          *int `xml:"NoncurrentDays,omitempty"`
+	NewerNoncurrentVersions *int `xml:"NewerNoncurrentVersions,omitempty"`
+}
+
 type lifecycleAbortMultipartXML struct {
 	DaysAfterInitiation *int `xml:"DaysAfterInitiation,omitempty"`
 }
@@ -44,12 +49,13 @@ type lifecycleFilterXML struct {
 }
 
 type lifecycleRuleXML struct {
-	ID                             string                      `xml:"ID,omitempty"`
-	Status                         string                      `xml:"Status"`
-	Prefix                         *string                     `xml:"Prefix,omitempty"`
-	Filter                         *lifecycleFilterXML         `xml:"Filter,omitempty"`
-	Expiration                     *lifecycleExpirationXML     `xml:"Expiration,omitempty"`
-	AbortIncompleteMultipartUpload *lifecycleAbortMultipartXML `xml:"AbortIncompleteMultipartUpload,omitempty"`
+	ID                             string                            `xml:"ID,omitempty"`
+	Status                         string                            `xml:"Status"`
+	Prefix                         *string                           `xml:"Prefix,omitempty"`
+	Filter                         *lifecycleFilterXML               `xml:"Filter,omitempty"`
+	Expiration                     *lifecycleExpirationXML           `xml:"Expiration,omitempty"`
+	NoncurrentVersionExpiration    *lifecycleNoncurrentExpirationXML `xml:"NoncurrentVersionExpiration,omitempty"`
+	AbortIncompleteMultipartUpload *lifecycleAbortMultipartXML       `xml:"AbortIncompleteMultipartUpload,omitempty"`
 }
 
 type lifecycleConfigurationXML struct {
@@ -77,6 +83,12 @@ func toLifecycleXML(cfg *bucket.LifecycleConfiguration) lifecycleConfigurationXM
 		}
 
 		rx.Expiration = toLifecycleExpirationXML(r)
+		if r.NoncurrentDays > 0 {
+			rx.NoncurrentVersionExpiration = &lifecycleNoncurrentExpirationXML{NoncurrentDays: intPtr(r.NoncurrentDays)}
+			if r.NewerNoncurrentVersions > 0 {
+				rx.NoncurrentVersionExpiration.NewerNoncurrentVersions = intPtr(r.NewerNoncurrentVersions)
+			}
+		}
 		if r.AbortMultipartAfterDays > 0 {
 			rx.AbortIncompleteMultipartUpload = &lifecycleAbortMultipartXML{DaysAfterInitiation: intPtr(r.AbortMultipartAfterDays)}
 		}
@@ -216,13 +228,27 @@ func setLifecycleConditions(rule *bucket.LifecycleRule, prefix *string, tags []l
 }
 
 func applyLifecycleActionsXML(rule *bucket.LifecycleRule, r *lifecycleRuleXML) error {
-	if r.Expiration == nil && r.AbortIncompleteMultipartUpload == nil {
+	if r.Expiration == nil && r.NoncurrentVersionExpiration == nil && r.AbortIncompleteMultipartUpload == nil {
 		return malformedLifecycleXML("Rule must have at least one action")
 	}
 
 	if r.Expiration != nil {
 		if err := applyLifecycleExpirationXML(rule, r.Expiration); err != nil {
 			return err
+		}
+	}
+
+	if n := r.NoncurrentVersionExpiration; n != nil {
+		if n.NoncurrentDays == nil || *n.NoncurrentDays <= 0 {
+			return invalidLifecycleXML("'NoncurrentDays' for NoncurrentVersionExpiration action must be a positive integer")
+		}
+		if n.NewerNoncurrentVersions != nil && *n.NewerNoncurrentVersions <= 0 {
+			return invalidLifecycleXML("'NewerNoncurrentVersions' for NoncurrentVersionExpiration action must be a positive integer up to 100")
+		}
+
+		rule.NoncurrentDays = *n.NoncurrentDays
+		if n.NewerNoncurrentVersions != nil {
+			rule.NewerNoncurrentVersions = *n.NewerNoncurrentVersions
 		}
 	}
 

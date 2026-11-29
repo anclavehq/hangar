@@ -136,6 +136,55 @@ func DeleteObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 	return m, nil
 }
 
+func ScanObjectVersionGroups(bucket string, cursor []byte, limit int, visit func(versions []*Metadatas)) ([]byte, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	prefix := versionBucketPrefix(bucket)
+	iter, err := db.NewIteratorWithPrefix(prefix)
+	if err != nil {
+		return nil, fmt.Errorf("iterate versions of %s: %w", bucket, err)
+	}
+	defer iter.Close()
+
+	start := prefix
+	if cursor != nil {
+		start = cursor
+	}
+
+	var group []*Metadatas
+	scanned := 0
+	for iter.SeekGE(start); iter.Valid(); iter.Next() {
+		k := iter.Key()
+		if !bytes.HasPrefix(k, prefix) {
+			break
+		}
+
+		m, err := DecodeMetadata(iter.Value())
+		if err != nil {
+			continue
+		}
+
+		if len(group) > 0 && m.Key != group[0].Key {
+			visit(group)
+			if scanned >= limit {
+				return bytes.Clone(k), nil
+			}
+			group = nil
+		}
+
+		group = append(group, m)
+		scanned++
+	}
+
+	if len(group) > 0 {
+		visit(group)
+	}
+	return nil, nil
+}
+
 func ScanBucketVersions(bucket string) ([]*Metadatas, [][]byte, error) {
 	db := database.LocalStore()
 	if db == nil {
