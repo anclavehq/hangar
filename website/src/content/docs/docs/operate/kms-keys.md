@@ -132,7 +132,7 @@ hangar kms rewrap status
 
 `rewrap` re-seals the data key of every SSE-S3 and SSE-KMS object, including noncurrent versions, under the latest version of its key. Object data is not re-encrypted, so the job is fast and needs no extra space. It runs in the background and survives a restart: an interrupted run continues where it stopped, at the next start or the next `hangar kms rewrap` with the same `--bucket`.
 
-`rewrap status` prints the job state (`idle`, `running`, `done` or `failed`), the objects scanned, re-sealed and failed, and the last error. HTTP equivalents: `POST /admin/kms/rewrap` with an optional `{"bucket": "<name>"}`, which answers `202`, and `GET /admin/kms/rewrap`. A second start while a job runs answers `409`. With KES, which has no key versions, it answers `501`.
+`rewrap status` prints the job state (`idle`, `running`, `done` or `failed`), the objects scanned, re-sealed and failed, and the last error. When the KMS becomes unreachable, the job stops in `failed` before the object it could not re-seal, and the next `hangar kms rewrap` with the same `--bucket` continues from there. An object that cannot be re-sealed for another reason is counted in `failed` and the job moves on; a run that ends with failed objects ends in `failed`, and the next `hangar kms rewrap` starts a new pass over every object. HTTP equivalents: `POST /admin/kms/rewrap` with an optional `{"bucket": "<name>"}`, which answers `202`, and `GET /admin/kms/rewrap`. A second start while a job runs answers `409`. With KES, which has no key versions, it answers `501`.
 
 ### Disable and enable a key
 

@@ -139,7 +139,7 @@ func (r *Rewrapper) Start(ctx context.Context, bucketName string) (RewrapStatus,
 		return RewrapStatus{}, err
 	}
 
-	resumable := (status.State == RewrapRunning || status.State == RewrapFailed) && status.Bucket == bucketName
+	resumable := (status.State == RewrapRunning || status.State == RewrapFailed) && status.Bucket == bucketName && status.Cursor.Bucket != ""
 	if !resumable {
 		status = RewrapStatus{Bucket: bucketName}
 	}
@@ -197,8 +197,12 @@ func runRewrap(ctx context.Context, status RewrapStatus) RewrapStatus {
 	case err != nil:
 		job.status.State = RewrapFailed
 		job.status.LastError = err.Error()
+	case job.status.Failed > 0:
+		job.status.State = RewrapFailed
+		job.status.Cursor = RewrapCursor{}
 	default:
 		job.status.State = RewrapDone
+		job.status.Cursor = RewrapCursor{}
 	}
 	job.status.FinishedAt = time.Now().UnixMilli()
 
@@ -281,14 +285,23 @@ func (j *rewrapJob) rewrapCurrent(ctx context.Context, bucketName string) error 
 		}
 
 		for _, m := range batch {
-			j.rewrapRecord(ctx, bucketName, m, "")
+			if err := j.rewrapRecord(ctx, bucketName, m, ""); err != nil {
+				return j.stop(err)
+			}
+			j.status.Cursor.AfterKey = m.Key
 		}
 
-		j.status.Cursor.AfterKey = batch[len(batch)-1].Key
 		if err := saveRewrapStatus(j.status); err != nil {
 			return err
 		}
 	}
+}
+
+func (j *rewrapJob) stop(cause error) error {
+	if err := saveRewrapStatus(j.status); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 
 func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error {
@@ -297,13 +310,20 @@ func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error
 			return err
 		}
 
+		var halted error
 		next, err := storage.ScanObjectVersionGroups(bucketName, j.status.Cursor.VersionCursor, rewrapBatchSize, func(versions []*storage.Metadatas) {
 			for _, m := range versions {
-				j.rewrapRecord(ctx, bucketName, m, m.VersionID)
+				if halted != nil {
+					return
+				}
+				halted = j.rewrapRecord(ctx, bucketName, m, m.VersionID)
 			}
 		})
 		if err != nil {
 			return fmt.Errorf("kms rewrap: scan versions of %s: %w", bucketName, err)
+		}
+		if halted != nil {
+			return j.stop(halted)
 		}
 
 		j.status.Cursor.VersionCursor = next
@@ -316,10 +336,29 @@ func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error
 	}
 }
 
-func (j *rewrapJob) rewrapRecord(ctx context.Context, bucketName string, m *storage.Metadatas, versionID string) {
+func (j *rewrapJob) rewrapRecord(ctx context.Context, bucketName string, m *storage.Metadatas, versionID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	err := j.resealRecord(ctx, bucketName, m, versionID)
+	switch {
+	case err == nil:
+		j.status.Scanned++
+		return nil
+	case retryableRewrapError(err):
+		return fmt.Errorf("kms rewrap %s/%s: %w", bucketName, m.Key, err)
+	}
+
 	j.status.Scanned++
+	j.status.Failed++
+	j.status.LastError = fmt.Sprintf("%s/%s: %v", bucketName, m.Key, err)
+	return nil
+}
+
+func (j *rewrapJob) resealRecord(ctx context.Context, bucketName string, m *storage.Metadatas, versionID string) error {
 	if len(m.SSESealedKey) == 0 {
-		return
+		return nil
 	}
 
 	_, err := mutateMetadata(bucketName, m.Key, versionID, func(cur *storage.Metadatas) error {
@@ -328,12 +367,17 @@ func (j *rewrapJob) rewrapRecord(ctx context.Context, bucketName string, m *stor
 	switch {
 	case err == nil:
 		j.status.Rewrapped++
+		return nil
 	case errors.Is(err, errRewrapNoNewerVersion), errors.Is(err, errRewrapNotEnvelopeKeyed),
 		errors.Is(err, storage.ErrMetadataNotFound), errors.Is(err, storage.ErrVersionNotFound):
-	default:
-		j.status.Failed++
-		j.status.LastError = fmt.Sprintf("%s/%s: %v", bucketName, m.Key, err)
+		return nil
 	}
+	return err
+}
+
+func retryableRewrapError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, sse.ErrKMSUnavailable) || errors.Is(err, storage.ErrDatabaseClosed)
 }
 
 func (j *rewrapJob) reseal(ctx context.Context, bucketName string, m *storage.Metadatas) error {

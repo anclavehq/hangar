@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/service/sse"
@@ -215,4 +216,156 @@ func readAll(resp *GetObjectResponse) ([]byte, error) {
 	var buf bytes.Buffer
 	_, err := buf.ReadFrom(resp.Reader)
 	return buf.Bytes(), err
+}
+
+type faultyRewrapBackend struct {
+	sse.LocalBackend
+
+	mu    sync.Mutex
+	calls int
+	fail  func(call int, ctx context.Context) error
+}
+
+func (b *faultyRewrapBackend) Rewrap(ctx context.Context, keyID string, sealed, encCtx []byte) (sse.SealedKey, error) {
+	b.mu.Lock()
+	b.calls++
+	call, fail := b.calls, b.fail
+	b.mu.Unlock()
+
+	if fail != nil {
+		if err := fail(call, ctx); err != nil {
+			return sse.SealedKey{}, err
+		}
+	}
+	return b.LocalBackend.Rewrap(ctx, keyID, sealed, encCtx)
+}
+
+func (b *faultyRewrapBackend) heal() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fail = nil
+}
+
+func setupFaultyRewrap(t *testing.T, fail func(call int, ctx context.Context) error, keys ...string) *faultyRewrapBackend {
+	t.Helper()
+
+	backend := &faultyRewrapBackend{fail: fail}
+	setupEnvelope(t, kmsBackendCase{name: "faulty", install: func(t *testing.T) sse.Backend {
+		setMaster(t)
+		return backend
+	}}, "bkt")
+	for _, key := range keys {
+		putKMS(t, "bkt", key, randBytes(t, 100))
+	}
+	rotateDefault(t)
+	return backend
+}
+
+func runRewrapToEnd(t *testing.T, r *Rewrapper) RewrapStatus {
+	t.Helper()
+
+	if _, err := r.Start(context.Background(), "bkt"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	r.Wait()
+
+	status, err := KMSRewrapStatus()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	return status
+}
+
+func TestKMSRewrapStopsAtAnUnreachableBackendAndResumes(t *testing.T) {
+	keys := []string{"k1", "k2", "k3", "k4"}
+	backend := setupFaultyRewrap(t, func(call int, _ context.Context) error {
+		if call == 2 {
+			return sse.ErrKMSUnavailable
+		}
+		return nil
+	}, keys...)
+
+	r := startRewrapper(t)
+	status := runRewrapToEnd(t, r)
+	if status.State != RewrapFailed || status.Cursor.AfterKey != "k1" || status.LastError == "" {
+		t.Fatalf("status=%+v want failed with the cursor after k1", status)
+	}
+	for _, key := range []string{"k2", "k3", "k4"} {
+		if v := versionOf(t, "bkt", key); v != 1 {
+			t.Fatalf("%s version=%d want 1: the job went past the unreachable backend", key, v)
+		}
+	}
+
+	backend.heal()
+	status = runRewrapToEnd(t, r)
+	if status.State != RewrapDone || status.Failed != 0 {
+		t.Fatalf("resumed status=%+v want done without failures", status)
+	}
+	for _, key := range keys {
+		if v := versionOf(t, "bkt", key); v != 2 {
+			t.Fatalf("%s version=%d want 2 after resume", key, v)
+		}
+	}
+}
+
+func TestKMSRewrapCancelKeepsTheCursorBeforeUnfinishedRecords(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	backend := setupFaultyRewrap(t, func(call int, ctx context.Context) error {
+		if call != 1 {
+			return nil
+		}
+		entered <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}, "k1", "k2", "k3")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	first, err := StartKMSRewrapper(ctx)
+	if err != nil {
+		t.Fatalf("start rewrapper: %v", err)
+	}
+	if _, err := first.Start(context.Background(), "bkt"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	<-entered
+	cancel()
+	first.Wait()
+
+	status, err := KMSRewrapStatus()
+	if err != nil || status.State != RewrapRunning || status.Cursor.AfterKey != "" {
+		t.Fatalf("status=%+v err=%v want running with the cursor before k1", status, err)
+	}
+
+	backend.heal()
+	startRewrapper(t).Wait()
+
+	for _, key := range []string{"k1", "k2", "k3"} {
+		if v := versionOf(t, "bkt", key); v != 2 {
+			t.Fatalf("%s version=%d want 2 after the restart", key, v)
+		}
+	}
+}
+
+func TestKMSRewrapWithFailedRecordsEndsFailed(t *testing.T) {
+	backend := setupFaultyRewrap(t, func(call int, _ context.Context) error {
+		if call == 2 {
+			return sse.ErrKMSDecryptFailed
+		}
+		return nil
+	}, "k1", "k2", "k3")
+
+	r := startRewrapper(t)
+	status := runRewrapToEnd(t, r)
+	if status.State != RewrapFailed || status.Failed != 1 || status.Rewrapped != 2 || status.LastError == "" {
+		t.Fatalf("status=%+v want failed with one failed record", status)
+	}
+
+	backend.heal()
+	status = runRewrapToEnd(t, r)
+	if status.State != RewrapDone || status.Failed != 0 {
+		t.Fatalf("rerun status=%+v want done without failures", status)
+	}
+	if v := versionOf(t, "bkt", "k2"); v != 2 {
+		t.Fatalf("k2 version=%d want 2 after the rerun", v)
+	}
 }
