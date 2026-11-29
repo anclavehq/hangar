@@ -410,25 +410,18 @@ func daysToDuration(days int) time.Duration {
 }
 
 func abortStaleMultiparts(bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
-	maxDays := 0
-	for _, r := range cfg.Rules {
-		if r.Enabled && r.AbortMultipartAfterDays > maxDays {
-			maxDays = r.AbortMultipartAfterDays
-		}
-	}
-	if maxDays <= 0 {
+	if !hasEnabledRule(cfg, hasAbortMultipart) {
 		return nil
 	}
 
-	cutoff := now().Add(-time.Duration(maxDays) * 24 * time.Hour).UnixMilli()
-
 	headers, err := storage.ScanBucketMultiparts(bucketName)
 	if err != nil {
-		return err
+		return fmt.Errorf("scan multipart uploads in %s: %w", bucketName, err)
 	}
 
+	at := now()
 	for _, h := range headers {
-		if h.CreatedAt >= cutoff {
+		if !multipartDue(cfg, h, at) {
 			continue
 		}
 		if err := object.AbortMultipart(&object.AbortMultipartRequest{Bucket: h.Bucket, Key: h.Key, UploadID: h.UploadID}); err != nil {
@@ -439,6 +432,25 @@ func abortStaleMultiparts(bucketName string, cfg *bucket.LifecycleConfiguration,
 	}
 
 	return nil
+}
+
+func hasAbortMultipart(r *bucket.LifecycleRule) bool {
+	return r.AbortMultipartAfterDays > 0
+}
+
+func multipartDue(cfg *bucket.LifecycleConfiguration, h *storage.MultipartHeader, at time.Time) bool {
+	age := at.Sub(time.UnixMilli(h.CreatedAt))
+
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		if !r.Enabled || !hasAbortMultipart(r) || !r.MatchesKey(h.Key) {
+			continue
+		}
+		if age >= daysToDuration(r.AbortMultipartAfterDays) {
+			return true
+		}
+	}
+	return false
 }
 
 func StartScheduled(ctx context.Context, done chan<- struct{}) {
