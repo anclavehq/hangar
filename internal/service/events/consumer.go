@@ -9,7 +9,10 @@ import (
 	"github.com/phuslu/log"
 )
 
-var ErrSkip = errors.New("event not relevant to this consumer")
+var (
+	ErrSkip = errors.New("event not relevant to this consumer")
+	ErrDrop = errors.New("event rejected by the consumer target")
+)
 
 type Handler interface {
 	Deliver(ctx context.Context, rec Record) error
@@ -97,14 +100,8 @@ func consumeBatch(ctx context.Context, sub *Subscription, h Handler, opts Consum
 		return ctx.Err()
 	}
 
-	if opts.MaxBacklog > 0 {
-		dropped, err := sub.trimBacklog(opts.MaxBacklog)
-		if err != nil {
-			return err
-		}
-		if dropped > 0 {
-			log.Warn().Str("consumer", sub.name).Uint64("dropped", dropped).Msg("event backlog over its limit, oldest events dropped")
-		}
+	if err := enforceMaxBacklog(sub, opts); err != nil {
+		return err
 	}
 
 	records, err := sub.Next(ctx, opts.BatchSize)
@@ -116,6 +113,21 @@ func consumeBatch(ctx context.Context, sub *Subscription, h Handler, opts Consum
 		return err
 	}
 	return sub.Ack(records[len(records)-1].Sequence)
+}
+
+func enforceMaxBacklog(sub *Subscription, opts ConsumerOptions) error {
+	if opts.MaxBacklog == 0 {
+		return nil
+	}
+
+	dropped, err := sub.trimBacklog(opts.MaxBacklog)
+	if err != nil {
+		return err
+	}
+	if dropped > 0 {
+		log.Warn().Str("consumer", sub.name).Uint64("dropped", dropped).Msg("event backlog over its limit, oldest events dropped")
+	}
+	return nil
 }
 
 func waitWhileSaturated(ctx context.Context, opts ConsumerOptions) bool {
@@ -155,6 +167,9 @@ func deliverInLanes(ctx context.Context, sub *Subscription, h Handler, opts Cons
 
 func deliverLane(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, lane []Record) {
 	for _, rec := range lane {
+		if sub.passed(rec.Sequence) {
+			continue
+		}
 		if !deliverWithRetry(ctx, sub, h, opts, rec) {
 			return
 		}
@@ -164,14 +179,17 @@ func deliverLane(ctx context.Context, sub *Subscription, h Handler, opts Consume
 func deliverWithRetry(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, rec Record) bool {
 	for attempt := 0; ; attempt++ {
 		err := h.Deliver(ctx, rec)
-		if errors.Is(err, ErrSkip) {
-			return true
-		}
-		if err == nil {
+		switch {
+		case err == nil:
 			sub.recordSuccess()
 			return true
-		}
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		case errors.Is(err, ErrSkip):
+			return true
+		case errors.Is(err, ErrDrop):
+			sub.recordDrop(err)
+			log.Warn().Err(err).Str("consumer", sub.name).Uint64("seq", rec.Sequence).Str("bucket", rec.Bucket).Msg("event rejected by its target, dropped")
+			return true
+		case errors.Is(err, context.Canceled) && ctx.Err() != nil:
 			return false
 		}
 
@@ -179,6 +197,13 @@ func deliverWithRetry(ctx context.Context, sub *Subscription, h Handler, opts Co
 		log.Warn().Err(err).Str("consumer", sub.name).Uint64("seq", rec.Sequence).Str("bucket", rec.Bucket).Msg("event delivery failed, retrying")
 		if !sleep(ctx, opts.backoff(attempt)) {
 			return false
+		}
+
+		if err := enforceMaxBacklog(sub, opts); err != nil {
+			log.Warn().Err(err).Str("consumer", sub.name).Msg("enforce event backlog limit")
+		}
+		if sub.passed(rec.Sequence) {
+			return true
 		}
 	}
 }

@@ -3,6 +3,8 @@ package events
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -255,5 +257,94 @@ func TestBackoffDoublesUpToTheCap(t *testing.T) {
 				t.Fatalf("backoff(%d)=%v want %v", tt.attempt, got, tt.want)
 			}
 		})
+	}
+}
+
+func waitForStatus(t *testing.T, sub *Subscription, done func(ConsumerStatus) bool) ConsumerStatus {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := sub.Status()
+		if err != nil {
+			t.Fatalf("Status: %v", err)
+		}
+		if done(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status never settled: %+v", st)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestConsumeDropsRejectedRecordsAndMovesOn(t *testing.T) {
+	o := openTestOutbox(t)
+	sub, err := o.Subscribe("rejecting")
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	var last uint64
+	for _, k := range []string{"a", "b", "c"} {
+		last = appendRecord(t, o, Record{Bucket: "b", Key: k, Name: ObjectCreatedPut})
+	}
+
+	h := newRecordingHandler(2, 0)
+	rejecting := HandlerFunc(func(ctx context.Context, rec Record) error {
+		if rec.Key == "a" {
+			return fmt.Errorf("%w: target answered 404", ErrDrop)
+		}
+		return h.Deliver(ctx, rec)
+	})
+	runConsumer(t, sub, rejecting, ConsumerOptions{MinBackoff: time.Hour})
+	waitDone(t, h.done)
+
+	st := waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Cursor == last })
+	if st.Delivered != 2 || st.Dropped != 1 || !strings.Contains(st.LastError, "404") {
+		t.Fatalf("status=%+v want 2 delivered, 1 dropped and the rejection recorded", st)
+	}
+}
+
+func TestConsumeEnforcesMaxBacklogWhileRetrying(t *testing.T) {
+	o := openTestOutbox(t)
+	sub, err := o.Subscribe("outage")
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	appendRecord(t, o, Record{Bucket: "b", Key: "a", Name: ObjectCreatedPut})
+
+	var healthy atomic.Bool
+	attempted := make(chan struct{}, 1)
+	h := newRecordingHandler(2, 0)
+	flaky := HandlerFunc(func(ctx context.Context, rec Record) error {
+		if !healthy.Load() {
+			select {
+			case attempted <- struct{}{}:
+			default:
+			}
+			return errors.New("target unavailable")
+		}
+		return h.Deliver(ctx, rec)
+	})
+	runConsumer(t, sub, flaky, ConsumerOptions{MaxBacklog: 2, MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond})
+	waitDone(t, attempted)
+
+	for _, k := range []string{"b", "c", "d", "e", "f"} {
+		appendRecord(t, o, Record{Bucket: "b", Key: k, Name: ObjectCreatedPut})
+	}
+
+	st := waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Backlog <= 2 })
+	if st.Dropped != 4 {
+		t.Fatalf("Dropped=%d want 4", st.Dropped)
+	}
+
+	healthy.Store(true)
+	waitDone(t, h.done)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.delivered[0].Key != "e" || h.delivered[1].Key != "f" {
+		t.Fatalf("delivered %s,%s want the two newest", h.delivered[0].Key, h.delivered[1].Key)
 	}
 }

@@ -12,6 +12,8 @@ type Subscription struct {
 	name   string
 	cursor uint64
 
+	trimMu sync.Mutex
+
 	statusMu sync.Mutex
 	status   deliveryStatus
 }
@@ -91,7 +93,16 @@ func (s *Subscription) Ack(seq uint64) error {
 	return o.prune(lowest)
 }
 
+func (s *Subscription) passed(seq uint64) bool {
+	s.outbox.mu.Lock()
+	defer s.outbox.mu.Unlock()
+	return seq <= s.cursor
+}
+
 func (s *Subscription) trimBacklog(limit uint64) (uint64, error) {
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
+
 	o := s.outbox
 
 	o.mu.Lock()
@@ -124,6 +135,14 @@ func (s *Subscription) recordSuccess() {
 func (s *Subscription) recordFailure(err error) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
+	s.status.lastError = err.Error()
+	s.status.lastErrorAt = time.Now()
+}
+
+func (s *Subscription) recordDrop(err error) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	s.status.dropped++
 	s.status.lastError = err.Error()
 	s.status.lastErrorAt = time.Now()
 }

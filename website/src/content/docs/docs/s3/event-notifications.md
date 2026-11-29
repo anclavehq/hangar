@@ -113,8 +113,9 @@ Hangar sends one `POST` per event and matching rule, with `Content-Type: applica
 ## Delivery
 
 - Hangar records the event together with the write itself. An acknowledged write always has its event, and a failed write never has one, even across a crash or restart.
-- Delivery is at least once. A `2xx` answer counts as delivered; any other status, a connection error or no answer within 10 seconds is retried with a backoff that doubles from 1 second up to 5 minutes. Make your receiver idempotent and deduplicate on `sequencer` if a repeat matters.
+- Delivery is at least once. A `2xx` answer counts as delivered. Connection errors, no answer within 10 seconds, `401`, `403`, `408`, `429`, `3xx` and `5xx` answers are retried with a backoff that doubles from 1 second up to 5 minutes. Other `4xx` answers will not change on retry: the event is dropped, counted in `dropped` with the answer in `last_error`, and the next events are sent. Make your receiver idempotent and deduplicate on `sequencer` if a repeat matters.
 - Events of one bucket reach a target in the order they happened. Different buckets are delivered in parallel, up to `[notify] concurrency` requests per target.
+- Each target is delivered on its own: a target that is down does not hold back the other targets or replication.
 - Delivery pauses while the server is refusing uploads with `503 SlowDown`, and resumes when the load drops.
 - On shutdown, events not yet delivered are kept and sent after the next start.
 - A bucket without notification rules records nothing and costs nothing.
@@ -145,7 +146,7 @@ Hangar sends one `POST` per event and matching rule, with `Content-Type: applica
 
 - Webhooks are the only destination. There is no SQS, SNS, Lambda, Kafka or EventBridge target.
 - Targets are set in `config.toml` and need a restart to change. Removing a target drops the events still waiting for it.
-- A target keeps at most `queue_limit` waiting events (100,000 by default). Past that, the oldest are dropped and counted in `dropped`.
+- A target keeps at most `queue_limit` waiting events (100,000 by default), also while it is down. Past that, the oldest are dropped and counted in `dropped`.
 - Only the events in the table above are sent. Tagging, ACL, restore and replication events are not.
 - `GET` returns the queue ARN as `arn:hangar:sqs::<target-id>:webhook`, without the region you may have put in it.
 - In [cluster mode](/docs/cluster/overview/), each node sends the events of the writes it handled, using its own `config.toml` targets. The order guarantee holds per node.

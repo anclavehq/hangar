@@ -77,10 +77,28 @@ func (t *webhookTarget) post(ctx context.Context, msg eventMessage) error {
 	}
 	defer resp.Body.Close()
 
+	// Draining only lets the transport reuse the connection; a failed drain costs a new connection, never the event.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainedBodyBytes))
 
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("webhook %s answered %s", t.id, resp.Status)
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+		return nil
 	}
-	return nil
+
+	err = fmt.Errorf("webhook %s answered %s", t.id, resp.Status)
+	if permanentRejection(resp.StatusCode) {
+		return fmt.Errorf("%w: %w", events.ErrDrop, err)
+	}
+	return err
+}
+
+func permanentRejection(status int) bool {
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		return false
+	}
+
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden:
+		return false
+	}
+	return true
 }
