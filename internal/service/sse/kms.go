@@ -12,6 +12,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
+	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/pkg/crypto"
 )
@@ -26,6 +27,8 @@ const (
 	kmsARNParts       = 6
 	kmsKeyIDMaxLen    = 256
 	kmsDescriptionMax = 8192
+	defaultKMSKeySalt = "hangar-sse-kms-default"
+	defaultKMSKeyInfo = "hangar-sse-kms-default-key"
 )
 
 var (
@@ -107,7 +110,12 @@ func CreateKMSKey(id, description string) (*KMSKey, error) {
 		return nil, err
 	}
 
-	stored, err := createKMSKey(id, description)
+	material := make([]byte, crypto.KeySize)
+	if _, err := rand.Read(material); err != nil {
+		return nil, fmt.Errorf("kms key material rand: %w", err)
+	}
+
+	stored, err := createKMSKey(id, description, material)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +184,7 @@ func ensureDefaultKMSKey() ([]byte, error) {
 
 	k, err := loadKMSKey(DefaultKMSKeyID)
 	if errors.Is(err, ErrKMSKeyNotFound) {
-		k, err = createKMSKey(DefaultKMSKeyID, "Default key created on first aws:kms request")
+		k, err = createDefaultKMSKey()
 	}
 	if err != nil {
 		return nil, err
@@ -203,12 +211,20 @@ func updateKMSKey(id string, apply func(*KMSKey)) (*KMSKey, error) {
 	return &k.KMSKey, nil
 }
 
-func createKMSKey(id, description string) (*storedKMSKey, error) {
-	material := make([]byte, crypto.KeySize)
-	if _, err := rand.Read(material); err != nil {
-		return nil, fmt.Errorf("kms key material rand: %w", err)
+func createDefaultKMSKey() (*storedKMSKey, error) {
+	master := config.MasterKey()
+	if len(master) != crypto.KeySize {
+		return nil, ErrKeyringMasterMissing
 	}
 
+	material, err := crypto.DeriveKey(master, []byte(defaultKMSKeySalt), []byte(defaultKMSKeyInfo))
+	if err != nil {
+		return nil, fmt.Errorf("derive default kms key: %w", err)
+	}
+	return createKMSKey(DefaultKMSKeyID, "Default key created on first aws:kms request", material)
+}
+
+func createKMSKey(id, description string, material []byte) (*storedKMSKey, error) {
 	wrapped, err := wrapKeyBytes(material)
 	if err != nil {
 		return nil, err

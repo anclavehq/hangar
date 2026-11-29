@@ -236,6 +236,24 @@ func TestResolveKMSKeyForWriteDefault(t *testing.T) {
 	}
 }
 
+func TestDefaultKMSKeyIsDerivedFromMasterKey(t *testing.T) {
+	setupKMS(t)
+	_, first, err := ResolveKMSKeyForWrite("")
+	if err != nil {
+		t.Fatalf("first node: %v", err)
+	}
+
+	setupKMS(t)
+	_, second, err := ResolveKMSKeyForWrite("")
+	if err != nil {
+		t.Fatalf("second node: %v", err)
+	}
+
+	if !bytes.Equal(first, second) {
+		t.Fatal("two nodes with the same master key created different default kms keys")
+	}
+}
+
 func TestParseKMSKeyReference(t *testing.T) {
 	tests := []struct {
 		name    string

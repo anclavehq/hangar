@@ -18,6 +18,7 @@ var ReplicatedPrefixes = [][]byte{
 	[]byte("encryption:"),
 	[]byte("objectlock:"),
 	[]byte("ssekr:"),
+	[]byte("ssekms:"),
 	[]byte("lifecycle:"),
 	[]byte("cors:"),
 	[]byte("tagging:"),
