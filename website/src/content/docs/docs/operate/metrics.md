@@ -86,6 +86,7 @@ Published once a bucket replicates to a target, sampled every 15 seconds. `targe
 |---|---|---|---|
 | `hangar_replication_backlog` | gauge | `bucket`, `target` | Changes the target has not processed yet. |
 | `hangar_replication_oldest_pending_seconds` | gauge | `bucket`, `target` | Age of the oldest change waiting for the target. `0` when nothing waits. |
+| `hangar_replication_pending_deletes` | gauge | `bucket`, `target` | Permanent version deletions the target has not acknowledged yet. |
 | `hangar_replication_completed_total` | counter | `bucket`, `target` | Versions and deletes the target acknowledged. |
 | `hangar_replication_failed_total` | counter | `bucket`, `target` | Failed send attempts. |
 | `hangar_replication_skipped_ssec_total` | counter | `bucket`, `target` | SSE-C versions that could not be sent. |

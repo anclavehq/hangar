@@ -152,17 +152,19 @@ Other S3 stores (AWS S3, MinIO, RustFS) ignore those headers and give each versi
 - Hangar records each change together with the write itself. An acknowledged write is never forgotten, even across a crash or restart; changes made while a target is unreachable wait on disk and are sent once it is back.
 - A version is marked `COMPLETED` only after the target acknowledged it. Sends are checked against the source at send time: a version deleted in the meantime is skipped.
 - Connection errors, `403`, `408`, `429` and `5xx` answers are retried with a backoff that doubles from 1 second up to 5 minutes. Other `4xx` answers will not change on retry: the version is marked `FAILED` and the next versions are sent.
-- Each target keeps up to `[replication] queue_limit` changes waiting (1,000,000 by default). During a long outage, the oldest changes past the limit are dropped from the queue; the versions they describe stay `PENDING` and the heal pass sends them.
+- A permanent version deletion that a rule replicates is recorded together with the deletion itself, and stays pending for the target until the target answers `2xx`, `404` or `400`. Failures are retried like versions: transient errors with the backoff above, other `4xx` answers by the heal pass.
+- Each target keeps up to `[replication] queue_limit` changes waiting (1,000,000 by default). During a long outage, the oldest changes past the limit are dropped from the queue; the versions they describe stay `PENDING`, the version deletions stay pending, and the heal pass sends them.
 - Replication pauses while the server is refusing uploads with `503 SlowDown`, and resumes when the load drops.
 - A bucket without replication rules records nothing and costs nothing: no queue, no heal pass.
 
 ## Heal pass
 
-Every `[replication] heal_interval` (15 minutes by default), Hangar scans each bucket that has enabled rules for versions still `PENDING` or `FAILED` for a target and sends them again through the same checks as a normal send:
+Every `[replication] heal_interval` (15 minutes by default), Hangar scans each bucket that has enabled rules for version deletions a target has not acknowledged and for versions still `PENDING` or `FAILED` for it, and sends them again through the same checks as a normal send:
 
-- A `PENDING` version is sent once it is more than 5 minutes old, so the heal pass does not race the queue.
-- A `FAILED` version waits between attempts: 5 minutes after the first failure, then twice as long after each new one, up to 24 hours. A version the target keeps rejecting is retried once a day, not on every pass.
-- A pass scans up to 100,000 versions and sends up to 1,000. Its position is saved, so the next pass, or the next start, continues where it stopped.
+- A `PENDING` version or a pending deletion is sent once it is more than 5 minutes old, so the heal pass does not race the queue.
+- A `FAILED` version or a rejected deletion waits between attempts: 5 minutes after the first failure, then twice as long after each new one, up to 24 hours. A change the target keeps rejecting is retried once a day, not on every pass.
+- A deletion is sent only while the version is absent from the source and a rule still replicates its deletion. Otherwise it is dropped: the target never loses a version the source holds.
+- A pass scans up to 100,000 versions and deletions and sends up to 1,000. Its position is saved, so the next pass, or the next start, continues where it stopped.
 - The heal pass pauses while the server is refusing uploads with `503 SlowDown`, and sends one version at a time per target.
 - SSE-C versions are never retried.
 
@@ -190,6 +192,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
       "bucket": "photos",
       "target": "arn:hangar:replication::3f9c2a7d1b4e8f60:photos-copy",
       "backlog": 12,
+      "pending_deletes": 0,
       "oldest_pending_seconds": 3.4,
       "completed": 5120,
       "failed": 2,
@@ -204,7 +207,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 }
 ```
 
-`backlog` counts the changes not processed yet. `heal` gives the time and size of the last heal pass and the versions it resent since the server started. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, `backlog` and `oldest_pending_seconds` are published as gauges and the four totals as `hangar_replication_*_total` counters.
+`backlog` counts the changes not processed yet. `pending_deletes` counts the version deletions the target has not acknowledged, including those waiting for the heal pass. `heal` gives the time and size of the last heal pass and the versions and deletions it resent since the server started. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, `backlog`, `oldest_pending_seconds` and `pending_deletes` are published as gauges and the four totals as `hangar_replication_*_total` counters.
 
 ## Limits
 
@@ -216,7 +219,6 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 - An object sent as a multipart upload gets a different ETag on the target.
 - Changing a rule only starts an existing-object pass for a target the bucket did not replicate to before; run a resync to cover the others.
 - Targets declared before secrets were sealed through the KMS stay readable with the master key. Hangar re-seals each one through the KMS the first time it opens it, so keep the master key until every target has replicated once. Changing the KMS default key does not affect existing targets: the key that sealed them must stay available.
-- A permanent version deletion dropped by the queue limit is not sent: the version no longer exists on the source for the heal pass to find.
-- Deleting the bucket removes its targets, rules, resync and heal progress.
+- Deleting the bucket removes its targets, rules, pending deletions, resync and heal progress. Removing a target from the rules drops its pending deletions.
 
 Next: watch your server with [Metrics](/docs/operate/metrics/).

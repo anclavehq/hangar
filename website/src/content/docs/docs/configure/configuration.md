@@ -148,7 +148,7 @@ queue_limit = 100000  # 0 = 100000
 # Parallel requests per replication target.
 concurrency = 4
 queue_limit = 1000000   # changes kept waiting per target; 0 = 1000000
-heal_interval = "15m"   # how often unsent versions are looked for again
+heal_interval = "15m"   # how often unsent versions and deletions are looked for again
 ```
 
 A file written by the server on first start also contains `[storage] chunk_size` and a `[cluster]` section. Leave `chunk_size` at its default. The cluster keys are described in [Cluster](/docs/cluster/overview/).
@@ -221,8 +221,8 @@ Settings for [bucket replication](/docs/s3/replication/). Targets and rules are 
 | Key | Default | Meaning |
 |---|---|---|
 | `concurrency` | `4` | Requests in flight per replication target, 1 to 256. |
-| `queue_limit` | `1000000` | Changes kept waiting per target. Past it, the oldest are dropped from the queue; their versions stay `PENDING` and the heal pass sends them. `0` uses the default. |
-| `heal_interval` | `"15m"` | How often each replicated bucket is scanned for versions still `PENDING` or `FAILED`, 1 minute to 24 hours. |
+| `queue_limit` | `1000000` | Changes kept waiting per target. Past it, the oldest are dropped from the queue; their versions stay `PENDING`, their version deletions stay pending, and the heal pass sends them. `0` uses the default. |
+| `heal_interval` | `"15m"` | How often each replicated bucket is scanned for versions still `PENDING` or `FAILED` and version deletions not acknowledged, 1 minute to 24 hours. |
 
 ### `[metrics]`, `[audit]`, `[lifecycle]`, `[scrub]`
 
