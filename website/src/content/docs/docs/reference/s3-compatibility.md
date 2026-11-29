@@ -43,10 +43,12 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetBucketLogging` / `PutBucketLogging` | Supported | An empty `BucketLoggingStatus` turns logging off. See [Bucket logging](/docs/s3/bucket-logging/) |
 | `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Partial | `IndexDocument` and `ErrorDocument` only, no redirect or routing rules. See [Static website](/docs/s3/website/) |
 | `GetBucketAcl` / `PutBucketAcl` | Partial | `GET` returns owner `FULL_CONTROL`. `PUT` accepts only the `private` canned ACL or an owner `FULL_CONTROL` document and changes nothing; anything else gets `501 NotImplemented` |
-| `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Not supported | `GET` returns `404 NoSuchBucketPolicy`, `PUT` returns `501 NotImplemented`, `DELETE` returns `204` |
+| `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Supported | AWS policy language with S3 access keys as principals. See [Bucket policies](/docs/s3/bucket-policies/) |
+| `GetBucketPolicyStatus` | Supported | `IsPublic` when a statement grants access to everyone |
+| `GetPublicAccessBlock` / `PutPublicAccessBlock` / `DeletePublicAccessBlock` | Supported | Per bucket. See [Bucket policies](/docs/s3/bucket-policies/#public-access-block) |
 | `GetBucketNotificationConfiguration` / `PutBucketNotificationConfiguration` | Not supported | `GET` returns an empty configuration, `PUT` is accepted and ignored. No events are sent |
 | `GetBucketRequestPayment` / `PutBucketRequestPayment` | Partial | `GET` returns `BucketOwner`, `PUT` is accepted and ignored |
-| Replication, Public Access Block, Ownership Controls, Policy Status | Not supported | `GET` returns the AWS "not configured" error, for example `NoSuchPublicAccessBlockConfiguration`. `PUT` returns `501 NotImplemented` |
+| Replication, Ownership Controls | Not supported | `GET` returns the AWS "not configured" error, for example `OwnershipControlsNotFoundError`. `PUT` returns `501 NotImplemented` |
 | Analytics, Inventory, Metrics, Intelligent-Tiering configurations | Not supported | List requests return an empty list. `PUT` returns `501 NotImplemented` |
 | Transfer Acceleration | Not supported | `GET` returns an empty configuration |
 | S3 Tables and metadata tables, directory buckets (`session`) | Not supported | `501 NotImplemented` |

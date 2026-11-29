@@ -112,6 +112,7 @@ export default defineConfig({
           items: [
             page("Versioning", "s3/versioning"),
             page("Object Lock", "s3/object-lock"),
+            page("Bucket policies", "s3/bucket-policies"),
             page("Lifecycle", "s3/lifecycle"),
             page("Encryption", "s3/encryption"),
             page("Bucket default encryption", "s3/bucket-encryption"),

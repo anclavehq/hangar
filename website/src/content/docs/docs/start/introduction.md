@@ -35,7 +35,7 @@ Both APIs see the same buckets and the same objects. [Tokens and S3 keys](/docs/
 ## When to pick something else
 
 - You need multi-node durability for production data today. [Cluster mode](/docs/cluster/overview/) is Beta.
-- You need SSE-KMS, S3 bucket replication, bucket policies, ACLs or event notifications. Hangar does not implement them.
+- You need SSE-KMS, S3 bucket replication, ACLs or event notifications. Hangar does not implement them.
 - You need users, groups or IAM-style policies. Access is controlled by S3 keys and bucket tokens with a fixed set of permissions.
 - You need a web console. Hangar is managed through the `hangar` CLI and the admin API.
 

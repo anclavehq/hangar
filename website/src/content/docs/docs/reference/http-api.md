@@ -78,6 +78,8 @@ These routes set the same configuration as the matching S3 subresources, with JS
 | `/admin/buckets/:bucket/tagging`     | `PUT` `GET` `DELETE` | `[{"key": "team", "value": "media"}]` | [Tagging](/docs/s3/tagging/) |
 | `/admin/buckets/:bucket/cors`        | `PUT` `GET` `DELETE` | `{"rules": [{"allowed_origins": ["*"], "allowed_methods": ["GET"]}]}` | [CORS](/docs/s3/cors/) |
 | `/admin/buckets/:bucket/lifecycle`   | `PUT` `GET` `DELETE` | `{"rules": [{"id": "tmp", "enabled": true, "prefix": "tmp/", "expiration_days": 7}]}` | [Lifecycle](/docs/s3/lifecycle/) |
+| `/admin/buckets/:bucket/policy`   | `PUT` `GET` `DELETE` | The policy JSON document itself | [Bucket policies](/docs/s3/bucket-policies/) |
+| `/admin/buckets/:bucket/public-access-block`   | `PUT` `GET` `DELETE` | `{"block_public_acls": true, "ignore_public_acls": true, "block_public_policy": true, "restrict_public_buckets": true}` | [Public Access Block](/docs/s3/bucket-policies/#public-access-block) |
 
 Encryption accepts only `AES256`. Object Lock needs versioning on the bucket first (`409` otherwise) and has no `DELETE`. `default_retention` also accepts `years` instead of `days`. CORS rules also take `id`, `allowed_headers`, `expose_headers` and `max_age_seconds`. Lifecycle rules also take `abort_multipart_after_days`.
 

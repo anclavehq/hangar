@@ -78,6 +78,22 @@ Manage buckets and their configuration. Every `bucket` subcommand takes `--serve
 
 See [Bucket encryption](/docs/s3/bucket-encryption/).
 
+### bucket policy
+
+| Command | Arguments | Description |
+|---|---|---|
+| `bucket policy set` | `--file <path>` `<bucket>` | Set the bucket policy from a JSON file |
+| `bucket policy get` | `<bucket>` | Print the bucket policy |
+| `bucket policy delete` | `<bucket>` | Remove the bucket policy |
+
+### bucket public-access-block
+
+| Command | Arguments | Description |
+|---|---|---|
+| `bucket public-access-block set` | `[--block-public-acls]` `[--ignore-public-acls]` `[--block-public-policy]` `[--restrict-public-buckets]` `<bucket>` | Set the public access block; omitted flags are `false` |
+| `bucket public-access-block get` | `<bucket>` | Print the public access block |
+| `bucket public-access-block delete` | `<bucket>` | Remove the public access block |
+
 ### bucket object-lock
 
 | Command | Arguments and flags | Description |

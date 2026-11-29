@@ -1,0 +1,99 @@
+---
+title: Bucket policies
+description: Grant or deny S3 actions per bucket with AWS-style JSON policies, and guard buckets against public access.
+---
+
+A bucket policy is a JSON document attached to a bucket that allows or denies S3 actions to anonymous clients or to specific S3 keys, optionally under conditions such as the client's IP address or HTTPS. Public Access Block settings stop a bucket from being opened to the public by mistake.
+
+## How access is decided
+
+For each request on a bucket with a policy, Hangar evaluates the policy before the request runs:
+
+1. A matching `Deny` statement refuses the request with `403 AccessDenied`, whatever the key's permissions.
+2. A matching `Allow` statement grants the request, even for an anonymous client or for a key that is not scoped to the bucket.
+3. When no statement matches, the key's own permissions and bucket list decide, as without a policy.
+
+A key with the `admin` permission can always read, replace and delete the policy of a bucket, so a policy that denies everything cannot lock you out.
+
+## Set a policy
+
+```bash
+aws --endpoint-url https://s3.example.com s3api put-bucket-policy \
+  --bucket site --policy file://policy.json
+```
+
+or with the CLI, which goes through the admin API:
+
+```bash
+hangar bucket policy set --file policy.json site
+hangar bucket policy get site
+hangar bucket policy delete site
+```
+
+This policy makes every object of `site` readable by anyone, and refuses uploads that are not sent over HTTPS:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublicRead",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::site/*"
+    },
+    {
+      "Sid": "HttpsOnlyUploads",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::site/*",
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+    }
+  ]
+}
+```
+
+`GetBucketPolicyStatus` reports whether the policy grants public access.
+
+## Policy language
+
+| Element | Supported values |
+|---|---|
+| `Version` | `2012-10-17` or `2008-10-17` |
+| `Effect` | `Allow`, `Deny` |
+| `Principal` / `NotPrincipal` | `"*"`, `{"AWS": "*"}`, or `{"AWS": [...]}` listing S3 access key IDs, either bare or as `arn:aws:iam::<account>:user/<access-key-id>` |
+| `Action` / `NotAction` | `s3:` actions with `*` and `?` wildcards, or `*` |
+| `Resource` / `NotResource` | `arn:aws:s3:::<bucket>` and `arn:aws:s3:::<bucket>/<key pattern>`, inside the policy's own bucket |
+| `Condition` | `String*`, `Arn*`, `Numeric*`, `Date*`, `Bool`, `IpAddress`, `NotIpAddress` and `Null`, with `IfExists`, `ForAnyValue:` and `ForAllValues:` |
+
+Condition keys: `aws:SourceIp`, `aws:SecureTransport`, `aws:Referer`, `aws:UserAgent`, `aws:CurrentTime`, `aws:EpochTime`, `aws:PrincipalType`, `s3:prefix`, `s3:delimiter`, `s3:max-keys`, `s3:VersionId`, `s3:x-amz-server-side-encryption`, `s3:x-amz-server-side-encryption-aws-kms-key-id`, `s3:x-amz-acl`, `s3:x-amz-content-sha256`, `s3:x-amz-copy-source`, `s3:x-amz-metadata-directive`, `s3:x-amz-storage-class`, `s3:object-lock-mode`, `s3:object-lock-retain-until-date`, `s3:object-lock-legal-hold`, `s3:RequestObjectTagKeys`, `s3:signatureversion` and `s3:authType`. A key absent from the request makes a condition false, except with `IfExists`, `Null` and negated operators such as `StringNotEquals`, as on AWS.
+
+A policy is at most 20 KiB. A document that does not follow these rules is refused with `400 MalformedPolicy`.
+
+Behind a reverse proxy, `aws:SourceIp` is the proxy's address and `aws:SecureTransport` reflects the connection to Hangar, not the client's connection to the proxy.
+
+## Public Access Block
+
+| Setting | Effect |
+|---|---|
+| `BlockPublicAcls` | Refuses making the bucket public (the bucket `public` flag). |
+| `IgnorePublicAcls` | Anonymous reads no longer use the bucket `public` flag. |
+| `BlockPublicPolicy` | Refuses a policy that grants access to everyone, with `403 AccessDenied`. |
+| `RestrictPublicBuckets` | Anonymous requests no longer use `Allow` statements of a public policy. |
+
+```bash
+aws --endpoint-url https://s3.example.com s3api put-public-access-block --bucket site \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+or `hangar bucket public-access-block set --block-public-policy --restrict-public-buckets site`. Omitted flags are `false`.
+
+## Limits
+
+- Principals are S3 access keys. There are no users, roles or accounts, so IAM identity policies, `aws:PrincipalArn`-based account checks and cross-account grants do not apply.
+- Policies apply to the S3 API. The native HTTP API on port 8080 keeps using bucket tokens.
+- Public Access Block is per bucket. There is no server-wide setting.
+
+Next: encrypt objects at rest with [Encryption](/docs/s3/encryption/).

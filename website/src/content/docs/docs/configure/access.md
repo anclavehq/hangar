@@ -176,7 +176,7 @@ Every create, update and delete is recorded in the [audit log](/docs/operate/aud
 
 ## Limits
 
-- There are no users, groups, ACLs or bucket policies. Access is the permission list of a token or key, plus the bucket list of an S3 key. S3 ACL and policy requests are covered in [S3 compatibility](/docs/reference/s3-compatibility/).
+- There are no users, groups or ACLs. Access is the permission list of a token or key, plus the bucket list of an S3 key, refined per bucket by [bucket policies](/docs/s3/bucket-policies/) on the S3 API.
 - There is one admin token per server, with full control.
 - A bucket token covers exactly one bucket. Use an S3 key for access to several buckets.
 - When a master key is configured, Hangar encrypts the S3 key secrets it stores with it. Keys stored that way stop working if you remove or replace the master key.
