@@ -41,7 +41,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetBucketEncryption` / `PutBucketEncryption` / `DeleteBucketEncryption` | Partial | `AES256` only, no `aws:kms`. Applied to every write without its own SSE headers: PutObject, CopyObject, CreateMultipartUpload, POST policy uploads and native API uploads. See [Bucket encryption](/docs/s3/bucket-encryption/) |
 | `GetObjectLockConfiguration` / `PutObjectLockConfiguration` | Supported | Requires versioning (`409 InvalidBucketState` otherwise). Cannot be turned off once on. See [Object Lock](/docs/s3/object-lock/) |
 | `GetBucketLogging` / `PutBucketLogging` | Supported | An empty `BucketLoggingStatus` turns logging off. See [Bucket logging](/docs/s3/bucket-logging/) |
-| `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Partial | `IndexDocument` and `ErrorDocument` only, no redirect or routing rules. See [Static website](/docs/s3/website/) |
+| `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Supported | `IndexDocument`, `ErrorDocument`, `RedirectAllRequestsTo` and `RoutingRules`. See [Static website](/docs/s3/website/) |
 | `GetBucketAcl` / `PutBucketAcl` | Partial | `GET` returns owner `FULL_CONTROL`. `PUT` accepts only the `private` canned ACL or an owner `FULL_CONTROL` document and changes nothing; anything else gets `501 NotImplemented` |
 | `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Supported | AWS policy language with S3 access keys as principals. See [Bucket policies](/docs/s3/bucket-policies/) |
 | `GetBucketPolicyStatus` | Supported | `IsPublic` when a statement grants access to everyone |
@@ -123,7 +123,7 @@ Hangar does not compute a checksum when the client sends none.
 | `x-amz-tagging` | Supported | URL-encoded `k=v&k2=v2` on PutObject, CopyObject (`REPLACE`), CreateMultipartUpload |
 | `x-amz-tagging-count` | Supported | Returned on GET and HEAD when the object has tags |
 | `x-amz-storage-class` | Partial | Ignored. Every object is `STANDARD` |
-| `x-amz-website-redirect-location` | Not supported | Ignored |
+| `x-amz-website-redirect-location` | Supported | Stored on PutObject, CopyObject and CreateMultipartUpload, returned on GET and HEAD. Website requests get a `301` to it |
 
 ### Reads and preconditions
 

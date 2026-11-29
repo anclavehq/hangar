@@ -49,7 +49,7 @@ hangar bucket website set --index index.html --error index.html myapp
 
 Setting the error document to `index.html` is what makes client-side routing work: a request for any missing key returns the app shell with status `404`, and the router takes over. See [Static website hosting](/docs/s3/website/) for the full serving rules.
 
-Use routes without a trailing slash. A path ending in `/`, such as `/settings/`, looks for `settings/index.html` and answers `404 NoSuchKey` when that key does not exist, without falling back to the app shell.
+A path ending in `/`, such as `/settings/`, first looks for `settings/index.html` and falls back to the app shell when that key does not exist.
 
 ## 4. Allow the app to call the uploads bucket
 

@@ -14,6 +14,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 - Feature: conditional deletes: `DeleteObject` honours `If-Match` and `DeleteObjects` honours a per-key `ETag`, with `412 PreconditionFailed` and `404 NoSuchKey` as on AWS S3.
 - Feature: `CreateBucket` honours `x-amz-bucket-object-lock-enabled: true` and creates the bucket with versioning and Object Lock enabled.
 - Change: the native `GET /:bucket` listing is paginated (1000 objects per page) and accepts `prefix`, `max_keys` and `continuation_token`.
+- Feature: static website hosting supports `RedirectAllRequestsTo`, routing rules and the `x-amz-website-redirect-location` object header; index and error documents honour `Range`, conditional headers and `Cache-Control`, `HEAD` resolves index documents, and a directory path without its trailing slash redirects to it.
 - Fix: bucket access log records carry the object size.
 - Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.
 - Fix: dropping the previous cluster secret after a rotation no longer stops nodes from starting.
