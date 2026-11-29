@@ -1,0 +1,38 @@
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
+
+:root,
+:root[data-theme="dark"] {
+  --h-bg: #141414;
+  --h-surface: #1f1f1e;
+  --h-surface-2: #282826;
+  --h-line: #34332f;
+  --h-fg: #e8e6e1;
+  --h-muted: #8a8780;
+  --h-accent: #ff5f1f;
+  --h-accent-ink: #ff7a42;
+  --h-on-accent: #141414;
+  --h-ok: #7fb069;
+  --h-warn: #e8b931;
+
+  --h-font-display: "Archivo Variable", "Helvetica Neue", Arial, sans-serif;
+  --h-font-body: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --h-font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --h-bg: #eeece7;
+  --h-surface: #f7f6f2;
+  --h-surface-2: #e3e0d9;
+  --h-line: #cfcbc2;
+  --h-fg: #1a1918;
+  --h-muted: #6b675f;
+  --h-accent-ink: #c2410c;
+  --h-ok: #3f7a2a;
+  --h-warn: #9a6b00;
+
+  color-scheme: light;
+}

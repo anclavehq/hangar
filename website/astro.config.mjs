@@ -47,6 +47,11 @@ export default defineConfig({
       title: "Hangar",
       description:
         "S3-compatible object storage in a single Go binary, with inline deduplication.",
+      logo: {
+        light: "./src/assets/logo-light.svg",
+        dark: "./src/assets/logo-dark.svg",
+      },
+      favicon: "/favicon.svg",
       social: {
         github: "https://github.com/sowahq/hangar",
       },
@@ -56,9 +61,29 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       credits: false,
-      customCss: ["./src/styles/custom.css"],
+      customCss: ["./src/styles/starlight.css"],
+      components: {
+        ThemeProvider: "./src/components/ThemeProvider.astro",
+        ThemeSelect: "./src/components/ThemeSelect.astro",
+      },
+      expressiveCode: {
+        themes: ["github-dark", "github-light"],
+        useStarlightUiThemeColors: true,
+        styleOverrides: {
+          borderRadius: "0",
+          borderColor: "var(--h-line)",
+          codeFontFamily: "var(--h-font-mono)",
+          uiFontFamily: "var(--h-font-mono)",
+          codeBackground: "var(--h-surface)",
+          frames: {
+            shadowColor: "transparent",
+            editorTabBarBackground: "var(--h-surface-2)",
+            terminalTitlebarBackground: "var(--h-surface-2)",
+          },
+        },
+      },
       head: [
-        { tag: "meta", attrs: { name: "theme-color", content: "#6366f1" } },
+        { tag: "meta", attrs: { name: "theme-color", content: "#141414" } },
       ],
       sidebar: [
         {

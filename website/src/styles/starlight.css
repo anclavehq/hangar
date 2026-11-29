@@ -1,0 +1,201 @@
+@import "./tokens.css";
+
+:root,
+:root[data-theme="dark"] {
+  --sl-color-white: var(--h-fg);
+  --sl-color-gray-1: #d4d1ca;
+  --sl-color-gray-2: #b5b2ab;
+  --sl-color-gray-3: var(--h-muted);
+  --sl-color-gray-4: #5c5a55;
+  --sl-color-gray-5: var(--h-line);
+  --sl-color-gray-6: var(--h-surface);
+  --sl-color-black: var(--h-bg);
+
+  --sl-color-accent-low: #3a1a0c;
+  --sl-color-accent: var(--h-accent);
+  --sl-color-accent-high: #ffc2a6;
+  --sl-color-text-accent: var(--h-accent-ink);
+
+  --sl-color-bg-nav: var(--h-bg);
+  --sl-color-bg-sidebar: var(--h-bg);
+  --sl-color-hairline: var(--h-line);
+  --sl-color-hairline-light: var(--h-line);
+  --sl-color-hairline-shade: var(--h-line);
+
+  --sl-font: var(--h-font-body);
+  --sl-font-mono: var(--h-font-mono);
+}
+
+:root[data-theme="light"] {
+  --sl-color-white: var(--h-fg);
+  --sl-color-gray-1: #2b2926;
+  --sl-color-gray-2: #45423d;
+  --sl-color-gray-3: var(--h-muted);
+  --sl-color-gray-4: #9a968d;
+  --sl-color-gray-5: var(--h-line);
+  --sl-color-gray-6: var(--h-surface-2);
+  --sl-color-gray-7: var(--h-surface);
+  --sl-color-black: var(--h-bg);
+
+  --sl-color-accent-low: #ffd9c7;
+  --sl-color-accent: #c2410c;
+  --sl-color-accent-high: #7a2a08;
+  --sl-color-text-accent: var(--h-accent-ink);
+
+  --sl-color-bg-nav: var(--h-bg);
+  --sl-color-bg-sidebar: var(--h-bg);
+}
+
+body {
+  background: var(--h-bg);
+}
+
+.site-title {
+  gap: 0.6rem;
+  font-family: var(--h-font-display);
+  font-weight: 800;
+  font-stretch: 80%;
+  font-size: 1.2rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--h-fg);
+}
+
+.site-title img {
+  height: 1.5rem;
+  width: auto;
+}
+
+h1#_top {
+  font-family: var(--h-font-display);
+  font-weight: 800;
+  font-stretch: 85%;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+.sl-markdown-content :is(h2, h3, h4) {
+  font-family: var(--h-font-display);
+  letter-spacing: -0.01em;
+}
+
+.sl-markdown-content h2 {
+  font-weight: 750;
+  font-stretch: 90%;
+}
+
+.sl-markdown-content h3 {
+  font-weight: 700;
+}
+
+.sl-markdown-content :not(pre) > code {
+  background: var(--h-surface);
+  border: 1px solid var(--h-line);
+  border-radius: 0;
+  padding: 0.05em 0.35em;
+}
+
+.sl-markdown-content table {
+  font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content th {
+  font-family: var(--h-font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--h-muted);
+}
+
+.sl-markdown-content a {
+  color: var(--h-fg);
+  text-decoration-color: var(--h-accent);
+  text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content a:hover {
+  color: var(--h-accent-ink);
+}
+
+.sidebar-content .group-label .large,
+.sidebar-content summary .group-label {
+  font-family: var(--h-font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--h-muted);
+}
+
+.sidebar-content a {
+  border-radius: 0;
+  border-left: 2px solid transparent;
+}
+
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover,
+.sidebar-content a[aria-current="page"]:focus {
+  background: var(--h-surface);
+  border-left-color: var(--h-accent);
+  color: var(--h-fg);
+  font-weight: 500;
+}
+
+.right-sidebar a[aria-current="true"] {
+  color: var(--h-accent-ink);
+}
+
+.starlight-aside {
+  border-radius: 0;
+  border-width: 0 0 0 3px;
+  background: var(--h-surface-2);
+}
+
+.starlight-aside--note,
+.starlight-aside--tip {
+  border-color: var(--h-accent);
+}
+
+.starlight-aside--note .starlight-aside__title,
+.starlight-aside--tip .starlight-aside__title {
+  color: var(--h-accent-ink);
+}
+
+.starlight-aside--caution {
+  border-color: var(--h-warn);
+}
+
+.starlight-aside--caution .starlight-aside__title {
+  color: var(--h-warn);
+}
+
+.starlight-aside__title {
+  font-family: var(--h-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pagination-links a {
+  border-radius: 0;
+  box-shadow: none;
+  border-color: var(--h-line);
+}
+
+.pagination-links a:hover {
+  border-color: var(--h-fg);
+}
+
+site-search button[data-open-modal],
+.sl-badge,
+starlight-tabs [role="tab"] {
+  border-radius: 0;
+}
+
+.sl-badge {
+  font-family: var(--h-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
