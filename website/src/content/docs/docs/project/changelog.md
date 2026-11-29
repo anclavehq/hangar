@@ -7,6 +7,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Feature: bucket creation, deletion and configuration changes made through the S3 API are written to the audit log.
 - Feature: bucket policies (`PutBucketPolicy`, `GetBucketPolicy`, `DeleteBucketPolicy`, `GetBucketPolicyStatus`) and per-bucket Public Access Block, with admin API routes and `hangar bucket policy` and `hangar bucket public-access-block` commands.
 - Fix: CORS matches AWS S3: rejected preflights return S3 XML errors (`400 BadRequest`, `403 AccessForbidden`), `Access-Control-Allow-Credentials: true` is sent for non-wildcard origins, and `Vary` lists the CORS request headers.
 - Fix: browser POST uploads honour SSE-S3, SSE-C, `tagging` and Object Lock form fields, support `success_action_redirect`, and reject an `x-amz-date` whose date differs from the credential date.

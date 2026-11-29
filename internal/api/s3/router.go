@@ -226,6 +226,7 @@ func NewRouter(now func() time.Time) *fiber.App {
 	app.Use(corsResponseMiddleware)
 	app.Use(sigv4Middleware(now))
 	app.Use(policyMiddleware)
+	app.Use(auditMiddleware)
 
 	app.Options("/:bucket", handleCORSPreflight)
 	app.Options("/:bucket/*", handleCORSPreflight)

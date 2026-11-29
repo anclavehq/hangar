@@ -51,7 +51,7 @@ Rotation renames the active file to `<path>.<unix-nanoseconds>` and starts a new
 | Field | Meaning |
 |---|---|
 | `ts` | Unix time in milliseconds. |
-| `actor`, `actor_type` | `admin` for admin API calls. Server events have `actor_type` `system` and no `actor`. |
+| `actor`, `actor_type` | `admin` for admin API calls. For bucket changes made through the S3 API, `actor_type` is `s3key` and `actor` is the access key ID (empty for an anonymous request). Server events have `actor_type` `system` and no `actor`. |
 | `action` | What happened. See the list below. |
 | `target_type`, `target` | What it happened to: `bucket`, `token`, `s3key`, `sse_key` or `system`, and its name or id. |
 | `result` | `success` or `error`. On `error`, `error` carries the message. |
@@ -66,6 +66,7 @@ Recorded actions:
 - Buckets: `bucket.create`, `bucket.delete`, `bucket.public`, `bucket.quota`, `bucket.versioning`.
 - Bucket configuration: `cors.set`, `cors.delete`, `encryption.set`, `encryption.delete`, `lifecycle.set`, `lifecycle.delete`, `logging.set`, `logging.delete`, `objectlock.set`, `tagging.set`, `tagging.delete`, `website.set`, `website.delete`.
 - Access: `token.create`, `token.delete`, `s3key.create`, `s3key.update`, `s3key.delete`.
+- S3 API bucket changes: `s3.bucket.create`, `s3.bucket.delete`, and `s3.bucket.<setting>.put` or `s3.bucket.<setting>.delete` for `acl`, `cors`, `encryption`, `lifecycle`, `logging`, `notification`, `object-lock`, `policy`, `publicaccessblock`, `replication`, `requestpayment`, `tagging`, `versioning` and `website`. A refused or failed request is recorded with `result` `error` and its HTTP status.
 - Encryption keys: `sse.rotate`, `sse.activate`.
 - Jobs: `lifecycle.run`.
 
@@ -94,7 +95,6 @@ jq -c 'select(.action == "sse.rotate")' data/audit.log
 
 ## Limits
 
-- Only admin API calls are recorded. Bucket configuration changed through the S3 API (for example `PutBucketCors` or `PutBucketVersioning`) is not audited.
 - Cluster operations (layout changes, node drain and removal, anti-entropy and deep-scrub runs) are not audited.
 - Object reads and writes are not audited. For per-request records use [bucket access logging](/docs/s3/bucket-logging/), and for traffic volume the [metrics](/docs/operate/metrics/).
 - The tail endpoint reads the active file only. Rotated files are read from disk.
