@@ -85,7 +85,7 @@ If you lose the key, the object cannot be read. Hangar has no way to recover it.
 
 `CopyObject` and `UploadPartCopy` take the source key in the `x-amz-copy-source-server-side-encryption-customer-algorithm`, `-key` and `-key-md5` headers. Send the usual SSE-C headers too if the destination should be SSE-C encrypted, or `x-amz-server-side-encryption: AES256` for SSE-S3.
 
-A copy without any destination encryption header is stored unencrypted, even when the source is encrypted. The [bucket default](/docs/s3/bucket-encryption/) does not apply to copies.
+A copy without any destination encryption header uses the [bucket default](/docs/s3/bucket-encryption/) of the destination bucket. Without a default, it is stored unencrypted, even when the source is encrypted.
 
 ## Errors
 

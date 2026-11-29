@@ -66,7 +66,6 @@ If no master key is configured, an upload that inherits the default fails with `
 ## Limits
 
 - Objects already in the bucket stay as they are when you set or remove the default.
-- `CopyObject` does not use the default. A copy is encrypted only when the request carries its own encryption header.
 - Only the first `Rule` is read. `KMSMasterKeyID` is stored and returned by `GET` but never used, and `BucketKeyEnabled` is ignored.
 
 Next: change the key used for new SSE-S3 objects with [Encryption key rotation](/docs/operate/key-rotation/).

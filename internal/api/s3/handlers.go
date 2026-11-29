@@ -311,7 +311,6 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", sseErr.Error(), "/"+bucketName+"/"+key)
 	}
 
-	sseReq = applyBucketDefaultSSE(bucketName, sseReq)
 
 	initReq, errResp := initiateMultipartRequest(c, bucketName, key)
 	if errResp != nil {
@@ -327,9 +326,7 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName+"/"+key)
 	}
 
-	if sseReq != nil {
-		echoSSEResponse(c, sseReq.Algorithm, sseReq.CustomerKeyMD5)
-	}
+	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
 	if initReq.ChecksumAlgorithm != "" {
 		c.Set("x-amz-checksum-algorithm", strings.ToUpper(initReq.ChecksumAlgorithm))
 	}
@@ -1328,7 +1325,6 @@ func handlePutObject(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", sseErr.Error(), "/"+name+"/"+key)
 	}
 
-	sseReq = applyBucketDefaultSSE(name, sseReq)
 
 	retention, legalHold, lockResp := objectLockFields(c, name, key)
 	if lockResp != nil {

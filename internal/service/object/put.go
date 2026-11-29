@@ -150,7 +150,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		fullReader = io.MultiReader(bytes.NewReader(probeBuf[:n]), req.Body)
 	}
 
-	sse, err := setupSSEWrite(req.SSE)
+	sse, err := setupSSEWrite(withBucketDefaultSSE(req.Bucket, req.SSE))
 	if err != nil {
 		return nil, err
 	}

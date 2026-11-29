@@ -161,3 +161,48 @@ func TestS3BucketEncryptionDefaultAppliedOnMultipart(t *testing.T) {
 		t.Fatalf("expected SSE applied on initiate, got %q", got)
 	}
 }
+
+func TestS3BucketEncryptionDefaultAppliedOnCopy(t *testing.T) {
+	s := newS3TestServer(t)
+	enableMasterKey(t)
+
+	for _, name := range []string{"cpplain", "cpenc"} {
+		if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: name}); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+	if err := bucket.PutEncryption("cpenc", &bucket.EncryptionConfig{Algorithm: "AES256"}); err != nil {
+		t.Fatalf("put encryption: %v", err)
+	}
+
+	payload := bytes.Repeat([]byte("C"), 700)
+	resp := s.do(t, http.MethodPut, "/cpplain/src.txt", "", payload)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put source status=%d", resp.StatusCode)
+	}
+
+	req := s.sign(t, http.MethodPut, "/cpenc/dst.txt", "", nil)
+	req.Header.Set("x-amz-copy-source", "/cpplain/src.txt")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("copy status=%d", resp.StatusCode)
+	}
+
+	resp = s.do(t, http.MethodHead, "/cpenc/dst.txt", "", nil)
+	resp.Body.Close()
+	if got := resp.Header.Get("x-amz-server-side-encryption"); got != "AES256" {
+		t.Fatalf("copy x-amz-server-side-encryption=%q want AES256", got)
+	}
+
+	resp = s.do(t, http.MethodGet, "/cpenc/dst.txt", "", nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(body, payload) {
+		t.Fatal("copied payload mismatch")
+	}
+}

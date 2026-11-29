@@ -42,26 +42,31 @@ func PutEncryption(bucket string, cfg *EncryptionConfig) error {
 	return db.Put(encryptionKey(bucket), data)
 }
 
+var cachedEncryption = database.NewRecordCache[EncryptionConfig]()
+
 func GetEncryption(bucket string) (*EncryptionConfig, error) {
 	db := database.LocalStore()
 	if db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	data, err := db.Get(encryptionKey(bucket))
-	if err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, ErrEncryptionNotFound
-		}
+	cfg, err := cachedEncryption.Get(db, encryptionKey(bucket), decodeEncryptionConfig)
+	switch {
+	case err == nil:
+		return &cfg, nil
+	case errors.Is(err, pebble.ErrNotFound):
+		return nil, ErrEncryptionNotFound
+	default:
 		return nil, fmt.Errorf("get encryption: %w", err)
 	}
+}
 
+func decodeEncryptionConfig(data []byte) (EncryptionConfig, error) {
 	var cfg EncryptionConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("unmarshal encryption: %w", err)
+		return EncryptionConfig{}, fmt.Errorf("unmarshal encryption: %w", err)
 	}
-
-	return &cfg, nil
+	return cfg, nil
 }
 
 func DeleteEncryption(bucket string) error {

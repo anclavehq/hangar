@@ -86,9 +86,11 @@ type InitiateMultipartRequest struct {
 }
 
 type InitiateMultipartResponse struct {
-	Bucket   string `json:"bucket"`
-	Key      string `json:"key"`
-	UploadID string `json:"upload_id"`
+	Bucket         string `json:"bucket"`
+	Key            string `json:"key"`
+	UploadID       string `json:"upload_id"`
+	SSEAlgorithm   string `json:"sse_algorithm,omitempty"`
+	SSECustomerMD5 string `json:"sse_customer_md5,omitempty"`
 }
 
 func newUploadID() (string, error) {
@@ -123,12 +125,12 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 		ObjectHeaders: req.Headers,
 	}
 
-	if req.SSE != nil && req.SSE.Algorithm != SSEAlgoNone {
-		setup, sErr := setupSSEWrite(req.SSE)
+	if sseReq := withBucketDefaultSSE(req.Bucket, req.SSE); sseReq != nil && sseReq.Algorithm != SSEAlgoNone {
+		setup, sErr := setupSSEWrite(sseReq)
 		if sErr != nil {
 			return nil, sErr
 		}
-		h.SSEAlgorithm = req.SSE.Algorithm
+		h.SSEAlgorithm = sseReq.Algorithm
 		h.SSESalt = setup.salt
 		h.SSENoncePrefix = setup.noncePrefix
 		h.SSECustomerKeyMD5 = setup.customerKeyMD5
@@ -141,7 +143,13 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 
 	metrics.MultipartInflightInc()
 
-	return &InitiateMultipartResponse{Bucket: req.Bucket, Key: req.Key, UploadID: uploadID}, nil
+	return &InitiateMultipartResponse{
+		Bucket:         req.Bucket,
+		Key:            req.Key,
+		UploadID:       uploadID,
+		SSEAlgorithm:   h.SSEAlgorithm,
+		SSECustomerMD5: h.SSECustomerKeyMD5,
+	}, nil
 }
 
 type UploadPartRequest struct {

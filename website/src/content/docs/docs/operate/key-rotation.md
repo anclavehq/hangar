@@ -70,7 +70,7 @@ aws --endpoint-url http://localhost:9000 \
     --server-side-encryption AES256
 ```
 
-The copy rewrites the whole object, so it costs as much as a new upload. Leave out `--server-side-encryption` and the copy is stored unencrypted. On a versioned bucket the copy is a new version; older versions stay under the old key.
+The copy rewrites the whole object, so it costs as much as a new upload. Leave out `--server-side-encryption` and the copy follows the bucket default encryption, or is stored unencrypted if the bucket has none. On a versioned bucket the copy is a new version; older versions stay under the old key.
 
 SSE-C objects are not part of the keyring. To change their key, read each object with the old key and write it back with the new one.
 

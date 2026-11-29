@@ -148,7 +148,6 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		ContentType:     contentType,
 		Headers:         headers,
 		DeferObjectHash: true,
-		SSE:             applyBucketDefaultSSE(bucketName, nil),
 		Ctx:             c.Context(),
 	})
 	if putErr != nil {

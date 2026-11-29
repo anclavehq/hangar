@@ -66,7 +66,8 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 	}
 
 	srcEncrypted := src.SSEAlgorithm != SSEAlgoNone
-	dstWantsEncryption := req.DstSSE != nil && req.DstSSE.Algorithm != SSEAlgoNone
+	dstSSE := withBucketDefaultSSE(req.DstBucket, req.DstSSE)
+	dstWantsEncryption := dstSSE != nil && dstSSE.Algorithm != SSEAlgoNone
 
 	var reservation *diskspace.Reservation
 	if srcEncrypted || dstWantsEncryption {
@@ -88,7 +89,7 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 		return fastCopy(req, info, src, dst)
 	}
 
-	return reencryptCopy(req, info, src, dst, reservation)
+	return reencryptCopy(req, dstSSE, info, src, dst, reservation)
 }
 
 func copyDestinationMetadata(req *CopyObjectRequest, src *storage.Metadatas) *storage.Metadatas {
@@ -165,13 +166,13 @@ func fastCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage
 	return copyResponse(dst, nil), nil
 }
 
-func reencryptCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage.Metadatas, reservation *diskspace.Reservation) (*PutObjectResponse, error) {
+func reencryptCopy(req *CopyObjectRequest, dstSSE *SSERequest, info *bucket.BucketInfo, src, dst *storage.Metadatas, reservation *diskspace.Reservation) (*PutObjectResponse, error) {
 	reader, err := newReaderFor(src, req.SrcSSE, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	sse, err := setupSSEWrite(req.DstSSE)
+	sse, err := setupSSEWrite(dstSSE)
 	if err != nil {
 		return nil, err
 	}

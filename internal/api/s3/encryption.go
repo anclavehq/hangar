@@ -6,7 +6,6 @@ import (
 
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -122,21 +121,4 @@ func handleDeleteBucketEncryption(c *fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
-}
-
-func applyBucketDefaultSSE(bucketName string, sseReq *object.SSERequest) *object.SSERequest {
-	if sseReq != nil {
-		return sseReq
-	}
-
-	cfg, err := bucket.GetEncryption(bucketName)
-	if err != nil || cfg == nil {
-		return nil
-	}
-
-	if cfg.Algorithm != "AES256" {
-		return nil
-	}
-
-	return &object.SSERequest{Algorithm: object.SSEAlgoS3}
 }
