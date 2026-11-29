@@ -88,6 +88,31 @@ func ListObjectVersions(bucket, key string) ([]*Metadatas, error) {
 	return out, nil
 }
 
+func HasOtherObjectVersions(bucket, key, versionID string) (bool, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return false, fmt.Errorf("database not initialized")
+	}
+
+	prefix := versionListPrefix(bucket, key)
+	iter, err := db.NewIteratorWithPrefix(prefix)
+	if err != nil {
+		return false, fmt.Errorf("iterate versions of %s/%s: %w", bucket, key, err)
+	}
+	defer iter.Close()
+
+	own := versionKey(bucket, key, versionID)
+	for iter.SeekGE(prefix); iter.Valid(); iter.Next() {
+		if !bytes.HasPrefix(iter.Key(), prefix) {
+			break
+		}
+		if !bytes.Equal(iter.Key(), own) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func DeleteObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 	db := database.LocalStore()
 	if db == nil {

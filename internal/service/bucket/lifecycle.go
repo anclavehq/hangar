@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 
@@ -39,14 +40,16 @@ func invalidLifecycle(message string) error {
 }
 
 type LifecycleRule struct {
-	ID                      string `json:"id,omitempty"`
-	Enabled                 bool   `json:"enabled"`
-	Prefix                  string `json:"prefix,omitempty"`
-	Tags                    []Tag  `json:"tags,omitempty"`
-	ObjectSizeGreaterThan   *int64 `json:"object_size_greater_than,omitempty"`
-	ObjectSizeLessThan      *int64 `json:"object_size_less_than,omitempty"`
-	ExpirationDays          int    `json:"expiration_days,omitempty"`
-	AbortMultipartAfterDays int    `json:"abort_multipart_after_days,omitempty"`
+	ID                        string     `json:"id,omitempty"`
+	Enabled                   bool       `json:"enabled"`
+	Prefix                    string     `json:"prefix,omitempty"`
+	Tags                      []Tag      `json:"tags,omitempty"`
+	ObjectSizeGreaterThan     *int64     `json:"object_size_greater_than,omitempty"`
+	ObjectSizeLessThan        *int64     `json:"object_size_less_than,omitempty"`
+	ExpirationDays            int        `json:"expiration_days,omitempty"`
+	ExpirationDate            *time.Time `json:"expiration_date,omitempty"`
+	ExpiredObjectDeleteMarker bool       `json:"expired_object_delete_marker,omitempty"`
+	AbortMultipartAfterDays   int        `json:"abort_multipart_after_days,omitempty"`
 }
 
 type LifecycleConfiguration struct {
@@ -142,8 +145,12 @@ func validateLifecycleFilter(r *LifecycleRule) error {
 	return nil
 }
 
+func (r *LifecycleRule) HasExpiration() bool {
+	return r.ExpirationDays > 0 || r.ExpirationDate != nil || r.ExpiredObjectDeleteMarker
+}
+
 func validateLifecycleActions(r *LifecycleRule) error {
-	if r.ExpirationDays == 0 && r.AbortMultipartAfterDays == 0 {
+	if !r.HasExpiration() && r.AbortMultipartAfterDays == 0 {
 		return malformedLifecycle("Rule must have at least one action")
 	}
 	if r.ExpirationDays < 0 {
@@ -155,7 +162,27 @@ func validateLifecycleActions(r *LifecycleRule) error {
 	if r.AbortMultipartAfterDays > 0 && r.hasObjectFilter() {
 		return invalidLifecycle("AbortIncompleteMultipartUpload cannot be specified with Tags or object size filters")
 	}
+	return validateLifecycleExpiration(r)
+}
+
+func validateLifecycleExpiration(r *LifecycleRule) error {
+	if r.ExpirationDays > 0 && r.ExpirationDate != nil {
+		return malformedLifecycle("Expiration cannot have both Days and Date")
+	}
+	if r.ExpiredObjectDeleteMarker && (r.ExpirationDays > 0 || r.ExpirationDate != nil) {
+		return invalidLifecycle("ExpiredObjectDeleteMarker cannot be specified with Days or Date in a Lifecycle Expiration Policy")
+	}
+	if r.ExpiredObjectDeleteMarker && r.hasObjectFilter() {
+		return invalidLifecycle("ExpiredObjectDeleteMarker cannot be specified with Tags or object size filters")
+	}
+	if r.ExpirationDate != nil && !isMidnightUTC(*r.ExpirationDate) {
+		return invalidLifecycle("'Date' must be at midnight GMT")
+	}
 	return nil
+}
+
+func isMidnightUTC(t time.Time) bool {
+	return t.UTC().Equal(t.UTC().Truncate(24 * time.Hour))
 }
 
 func lifecycleKey(bucket string) []byte {

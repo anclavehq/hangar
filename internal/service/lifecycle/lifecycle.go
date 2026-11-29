@@ -17,9 +17,10 @@ import (
 )
 
 type Stats struct {
-	BucketsScanned    int
-	ObjectsExpired    int
-	MultipartsAborted int
+	BucketsScanned       int
+	ObjectsExpired       int
+	DeleteMarkersRemoved int
+	MultipartsAborted    int
 }
 
 var (
@@ -74,6 +75,10 @@ func Run(ctx context.Context) (*Stats, error) {
 const expiryPageSize = 1000
 
 func expireObjects(ctx context.Context, bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
+	if !hasEnabledRule(cfg, (*bucket.LifecycleRule).HasExpiration) {
+		return nil
+	}
+
 	var cursor []byte
 
 	for {
@@ -99,13 +104,17 @@ func expireCandidates(ctx context.Context, bucketName string, cfg *bucket.Lifecy
 			return ctx.Err()
 		}
 
-		expired, err := expireIfStillDue(bucketName, key, cfg)
+		outcome, err := expireIfStillDue(bucketName, key, cfg)
 		if err != nil {
 			log.Warn().Err(err).Str("bucket", bucketName).Str("key", key).Msg("lifecycle delete failed")
 			continue
 		}
-		if expired {
+
+		switch outcome {
+		case outcomeObjectExpired:
 			stats.ObjectsExpired++
+		case outcomeDeleteMarkerRemoved:
+			stats.DeleteMarkersRemoved++
 		}
 	}
 
@@ -145,48 +154,112 @@ func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration,
 		if err != nil {
 			continue
 		}
-		if isExpired(cfg, m) {
+		if isDue(cfg, m, now()) {
 			keys = append(keys, m.Key)
 		}
 	}
 	return keys, nil, nil
 }
 
-func expireIfStillDue(bucketName, key string, cfg *bucket.LifecycleConfiguration) (bool, error) {
+type expiryOutcome int
+
+const (
+	outcomeSkipped expiryOutcome = iota
+	outcomeObjectExpired
+	outcomeDeleteMarkerRemoved
+)
+
+func expireIfStillDue(bucketName, key string, cfg *bucket.LifecycleConfiguration) (expiryOutcome, error) {
 	current, err := storage.GetMetadataFromBucket(bucketName, key)
 	if errors.Is(err, storage.ErrMetadataNotFound) {
-		return false, nil
+		return outcomeSkipped, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("revalidate %s/%s: %w", bucketName, key, err)
-	}
-	if !isExpired(cfg, current) {
-		return false, nil
+		return outcomeSkipped, fmt.Errorf("revalidate %s/%s: %w", bucketName, key, err)
 	}
 
-	stillDue := func(m *storage.Metadatas) bool { return m != nil && isExpired(cfg, m) }
+	at := now()
+	if !isDue(cfg, current, at) {
+		return outcomeSkipped, nil
+	}
+	if current.IsDeleteMarker {
+		return removeExpiredDeleteMarker(bucketName, current, cfg, at)
+	}
+
+	stillDue := func(m *storage.Metadatas) bool { return m != nil && isDue(cfg, m, at) }
 	_, err = object.DeleteObject(&object.DeleteObjectRequest{Bucket: bucketName, Key: key, OnlyIf: stillDue})
 	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) {
-		return false, nil
+		return outcomeSkipped, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("expire %s/%s: %w", bucketName, key, err)
+		return outcomeSkipped, fmt.Errorf("expire %s/%s: %w", bucketName, key, err)
 	}
-	return true, nil
+	return outcomeObjectExpired, nil
 }
 
-func isExpired(cfg *bucket.LifecycleConfiguration, m *storage.Metadatas) bool {
-	if m.IsDeleteMarker {
-		return false
+func removeExpiredDeleteMarker(bucketName string, marker *storage.Metadatas, cfg *bucket.LifecycleConfiguration, at time.Time) (expiryOutcome, error) {
+	hasOthers, err := storage.HasOtherObjectVersions(bucketName, marker.Key, marker.VersionID)
+	if err != nil {
+		return outcomeSkipped, fmt.Errorf("check versions behind delete marker %s/%s: %w", bucketName, marker.Key, err)
+	}
+	if hasOthers {
+		return outcomeSkipped, nil
 	}
 
-	age := now().Sub(time.UnixMilli(m.CreatedAt))
+	stillSameMarker := func(m *storage.Metadatas) bool {
+		return m != nil && m.IsDeleteMarker && m.VersionID == marker.VersionID && isDue(cfg, m, at)
+	}
+	_, err = object.DeleteObject(&object.DeleteObjectRequest{
+		Bucket:    bucketName,
+		Key:       marker.Key,
+		VersionID: marker.VersionID,
+		OnlyIf:    stillSameMarker,
+	})
+	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) {
+		return outcomeSkipped, nil
+	}
+	if err != nil {
+		return outcomeSkipped, fmt.Errorf("remove delete marker %s/%s: %w", bucketName, marker.Key, err)
+	}
+	return outcomeDeleteMarkerRemoved, nil
+}
+
+func isDue(cfg *bucket.LifecycleConfiguration, m *storage.Metadatas, at time.Time) bool {
+	age := at.Sub(time.UnixMilli(m.CreatedAt))
+
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]
-		if !r.Enabled || r.ExpirationDays <= 0 || !r.MatchesObject(m) {
+		if !r.Enabled || !r.MatchesObject(m) {
 			continue
 		}
-		if age >= daysToDuration(r.ExpirationDays) {
+
+		if m.IsDeleteMarker && deleteMarkerDue(r, age) {
+			return true
+		}
+		if !m.IsDeleteMarker && objectDue(r, age, at) {
+			return true
+		}
+	}
+	return false
+}
+
+func objectDue(r *bucket.LifecycleRule, age time.Duration, at time.Time) bool {
+	if r.ExpirationDays > 0 && age >= daysToDuration(r.ExpirationDays) {
+		return true
+	}
+	return r.ExpirationDate != nil && !at.Before(*r.ExpirationDate)
+}
+
+func deleteMarkerDue(r *bucket.LifecycleRule, age time.Duration) bool {
+	if r.ExpiredObjectDeleteMarker {
+		return true
+	}
+	return r.ExpirationDays > 0 && age >= daysToDuration(r.ExpirationDays)
+}
+
+func hasEnabledRule(cfg *bucket.LifecycleConfiguration, wants func(*bucket.LifecycleRule) bool) bool {
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Enabled && wants(&cfg.Rules[i]) {
 			return true
 		}
 	}

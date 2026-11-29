@@ -3,6 +3,8 @@ package s3
 import (
 	"encoding/xml"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
@@ -10,8 +12,12 @@ import (
 )
 
 type lifecycleExpirationXML struct {
-	Days *int `xml:"Days,omitempty"`
+	Days                      *int    `xml:"Days,omitempty"`
+	Date                      *string `xml:"Date,omitempty"`
+	ExpiredObjectDeleteMarker *bool   `xml:"ExpiredObjectDeleteMarker,omitempty"`
 }
+
+const lifecycleDateLayout = "2006-01-02T15:04:05.000Z"
 
 type lifecycleAbortMultipartXML struct {
 	DaysAfterInitiation *int `xml:"DaysAfterInitiation,omitempty"`
@@ -70,9 +76,7 @@ func toLifecycleXML(cfg *bucket.LifecycleConfiguration) lifecycleConfigurationXM
 			rx.Status = "Enabled"
 		}
 
-		if r.ExpirationDays > 0 {
-			rx.Expiration = &lifecycleExpirationXML{Days: intPtr(r.ExpirationDays)}
-		}
+		rx.Expiration = toLifecycleExpirationXML(r)
 		if r.AbortMultipartAfterDays > 0 {
 			rx.AbortIncompleteMultipartUpload = &lifecycleAbortMultipartXML{DaysAfterInitiation: intPtr(r.AbortMultipartAfterDays)}
 		}
@@ -80,6 +84,20 @@ func toLifecycleXML(cfg *bucket.LifecycleConfiguration) lifecycleConfigurationXM
 		out.Rules = append(out.Rules, rx)
 	}
 	return out
+}
+
+func toLifecycleExpirationXML(r *bucket.LifecycleRule) *lifecycleExpirationXML {
+	switch {
+	case r.ExpirationDays > 0:
+		return &lifecycleExpirationXML{Days: intPtr(r.ExpirationDays)}
+	case r.ExpirationDate != nil:
+		date := r.ExpirationDate.UTC().Format(lifecycleDateLayout)
+		return &lifecycleExpirationXML{Date: &date}
+	case r.ExpiredObjectDeleteMarker:
+		marker := true
+		return &lifecycleExpirationXML{ExpiredObjectDeleteMarker: &marker}
+	}
+	return nil
 }
 
 func toLifecycleFilterXML(r *bucket.LifecycleRule) *lifecycleFilterXML {
@@ -202,14 +220,10 @@ func applyLifecycleActionsXML(rule *bucket.LifecycleRule, r *lifecycleRuleXML) e
 		return malformedLifecycleXML("Rule must have at least one action")
 	}
 
-	if e := r.Expiration; e != nil {
-		if e.Days == nil {
-			return malformedLifecycleXML("Expiration must have Days")
+	if r.Expiration != nil {
+		if err := applyLifecycleExpirationXML(rule, r.Expiration); err != nil {
+			return err
 		}
-		if *e.Days <= 0 {
-			return invalidLifecycleXML("'Days' for Expiration action must be a positive integer")
-		}
-		rule.ExpirationDays = *e.Days
 	}
 
 	if a := r.AbortIncompleteMultipartUpload; a != nil {
@@ -219,6 +233,40 @@ func applyLifecycleActionsXML(rule *bucket.LifecycleRule, r *lifecycleRuleXML) e
 		rule.AbortMultipartAfterDays = *a.DaysAfterInitiation
 	}
 	return nil
+}
+
+func applyLifecycleExpirationXML(rule *bucket.LifecycleRule, e *lifecycleExpirationXML) error {
+	if e.Days == nil && e.Date == nil && e.ExpiredObjectDeleteMarker == nil {
+		return malformedLifecycleXML("Expiration must have Days, Date or ExpiredObjectDeleteMarker")
+	}
+
+	if e.Days != nil {
+		if *e.Days <= 0 {
+			return invalidLifecycleXML("'Days' for Expiration action must be a positive integer")
+		}
+		rule.ExpirationDays = *e.Days
+	}
+
+	if e.Date != nil {
+		date, err := parseLifecycleDate(*e.Date)
+		if err != nil {
+			return invalidLifecycleXML("Invalid Date: must be an ISO 8601 date at midnight GMT")
+		}
+		rule.ExpirationDate = &date
+	}
+
+	if e.ExpiredObjectDeleteMarker != nil {
+		rule.ExpiredObjectDeleteMarker = *e.ExpiredObjectDeleteMarker
+	}
+	return nil
+}
+
+func parseLifecycleDate(raw string) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if date, err := time.Parse(time.RFC3339, raw); err == nil {
+		return date, nil
+	}
+	return time.Parse(time.DateOnly, raw)
 }
 
 func intPtr(v int) *int { return &v }

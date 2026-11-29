@@ -213,11 +213,11 @@ func TestExpireObjectsRevalidatesStaleCandidates(t *testing.T) {
 
 			expired := 0
 			for _, key := range candidates {
-				ok, err := expireIfStillDue("lcb", key, cfg)
+				outcome, err := expireIfStillDue("lcb", key, cfg)
 				if err != nil {
 					t.Fatalf("expireIfStillDue: %v", err)
 				}
-				if ok {
+				if outcome == outcomeObjectExpired {
 					expired++
 				}
 			}

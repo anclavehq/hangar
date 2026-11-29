@@ -158,6 +158,12 @@ func TestS3LifecycleRejectsInvalid(t *testing.T) {
 		{name: "size range inverted", body: lifecycleBody(`<Status>Enabled</Status><Filter><And><ObjectSizeGreaterThan>100</ObjectSizeGreaterThan><ObjectSizeLessThan>10</ObjectSizeLessThan></And></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
 		{name: "abort with tag filter", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key>a</Key><Value>1</Value></Tag></Filter><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload>`), wantCode: "InvalidArgument"},
 		{name: "duplicate rule ids", body: []byte(`<LifecycleConfiguration><Rule><ID>x</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration></Rule><Rule><ID>x</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>2</Days></Expiration></Rule></LifecycleConfiguration>`), wantCode: "InvalidArgument"},
+		{name: "empty expiration", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration></Expiration>`), wantCode: "MalformedXML"},
+		{name: "days and date", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days><Date>2030-01-01T00:00:00Z</Date></Expiration>`), wantCode: "MalformedXML"},
+		{name: "date not at midnight", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Date>2030-01-01T10:00:00Z</Date></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "unparsable date", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Date>tomorrow</Date></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "delete marker with days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "delete marker with tag filter", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key>a</Key><Value>1</Value></Tag></Filter><Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>`), wantCode: "InvalidArgument"},
 		{name: "rule id too long", body: lifecycleBody(`<ID>` + strings.Repeat("a", 256) + `</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
 	}
 
@@ -177,6 +183,53 @@ func TestS3LifecycleRejectsInvalid(t *testing.T) {
 			}
 			if !strings.Contains(string(payload), "<Code>"+tt.wantCode+"</Code>") {
 				t.Fatalf("body=%s want code %s", payload, tt.wantCode)
+			}
+		})
+	}
+}
+
+func TestS3LifecycleExpirationRoundTrip(t *testing.T) {
+	marker := true
+	date := "2030-01-01T00:00:00.000Z"
+
+	tests := []struct {
+		name string
+		rule string
+		want *lifecycleExpirationXML
+	}{
+		{
+			name: "date",
+			rule: `<Status>Enabled</Status><Filter></Filter><Expiration><Date>2030-01-01T00:00:00Z</Date></Expiration>`,
+			want: &lifecycleExpirationXML{Date: &date},
+		},
+		{
+			name: "date only",
+			rule: `<Status>Enabled</Status><Filter></Filter><Expiration><Date>2030-01-01</Date></Expiration>`,
+			want: &lifecycleExpirationXML{Date: &date},
+		},
+		{
+			name: "expired object delete marker",
+			rule: `<Status>Enabled</Status><Filter><Prefix>a/</Prefix></Filter><Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>`,
+			want: &lifecycleExpirationXML{ExpiredObjectDeleteMarker: &marker},
+		},
+	}
+
+	s := newS3TestServer(t)
+	if r := s.do(t, http.MethodPut, "/lce", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create: %d", r.StatusCode)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := s.do(t, http.MethodPut, "/lce", "lifecycle=", lifecycleBody(tt.rule))
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("put: %d", r.StatusCode)
+			}
+
+			got := getLifecycleXML(t, s, "/lce")
+			if len(got.Rules) != 1 || !reflect.DeepEqual(got.Rules[0].Expiration, tt.want) {
+				t.Fatalf("expiration=%+v want=%+v", got.Rules[0].Expiration, tt.want)
 			}
 		})
 	}
