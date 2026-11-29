@@ -275,3 +275,65 @@ func boolXML(v bool) string {
 	}
 	return "false"
 }
+
+func TestS3AccessControlManagementRequiresAdmin(t *testing.T) {
+	selfGrant := `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":{"AWS":"WRITER"},"Action":["s3:PutBucketPolicy","s3:DeleteBucketPolicy","s3:PutBucketPublicAccessBlock"],"Resource":"arn:aws:s3:::polmgmt"}}`
+	blockBody := []byte(`<PublicAccessBlockConfiguration><BlockPublicPolicy>true</BlockPublicPolicy></PublicAccessBlockConfiguration>`)
+
+	requests := []struct {
+		name       string
+		method     string
+		query      string
+		body       []byte
+		wantStatus int
+	}{
+		{"put policy", http.MethodPut, "policy=", []byte(selfGrant), http.StatusNoContent},
+		{"delete policy", http.MethodDelete, "policy=", nil, http.StatusNoContent},
+		{"put public access block", http.MethodPut, "publicAccessBlock=", blockBody, http.StatusOK},
+		{"delete public access block", http.MethodDelete, "publicAccessBlock=", nil, http.StatusNoContent},
+	}
+
+	callers := []struct {
+		name    string
+		perms   []string
+		buckets []string
+		granted bool
+	}{
+		{name: "write key", perms: []string{auth.PermRead, auth.PermWrite}},
+		{name: "write key granted by the policy", perms: []string{auth.PermRead, auth.PermWrite}, granted: true},
+		{name: "admin key scoped to another bucket", perms: []string{auth.PermAdmin}, buckets: []string{"granteehome"}},
+	}
+
+	for _, caller := range callers {
+		for _, req := range requests {
+			t.Run(caller.name+"/"+req.name, func(t *testing.T) {
+				s := newS3TestServer(t)
+				seedPolicyBucket(t, s, "polmgmt")
+				if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "granteehome"}); err != nil {
+					t.Fatalf("create other bucket: %v", err)
+				}
+
+				key, err := auth.CreateS3Key(caller.perms, caller.buckets)
+				if err != nil {
+					t.Fatalf("create key: %v", err)
+				}
+
+				body := bytes.ReplaceAll(req.body, []byte("WRITER"), []byte(key.AccessKeyID))
+				if caller.granted {
+					grant := strings.ReplaceAll(selfGrant, "WRITER", key.AccessKeyID)
+					if status, resp := statusOf(t, s.putPolicy(t, "polmgmt", grant)); status != http.StatusNoContent {
+						t.Fatalf("put grant status=%d body=%s", status, resp)
+					}
+				}
+
+				if status, resp := statusOf(t, s.as(t, key, req.method, "/polmgmt", req.query, body)); status != http.StatusForbidden {
+					t.Fatalf("status=%d want 403 body=%s", status, resp)
+				}
+
+				if status, resp := statusOf(t, s.do(t, req.method, "/polmgmt", req.query, body)); status != req.wantStatus {
+					t.Fatalf("admin status=%d want %d body=%s", status, req.wantStatus, resp)
+				}
+			})
+		}
+	}
+}

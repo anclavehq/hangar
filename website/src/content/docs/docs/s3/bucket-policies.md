@@ -15,7 +15,7 @@ For each request on a bucket with a policy, Hangar evaluates the policy before t
 
 A copy (`CopyObject`, `UploadPartCopy`) is decided twice. The destination bucket's policy decides the write. The source bucket's policy decides the read, as `s3:GetObject` (or `s3:GetObjectVersion` when the copy source names a `versionId`) on the source object: a `Deny` refuses the copy, an `Allow` grants it, and otherwise the key needs the `read` permission and the source bucket in its bucket list. An anonymous copy needs a public source bucket or a source policy that allows it.
 
-A key with the `admin` permission can always read, replace and delete the policy of a bucket, so a policy that denies everything cannot lock you out.
+Setting or deleting a bucket policy or a Public Access Block configuration needs an S3 key with the `admin` permission and the bucket in its bucket list. A policy cannot grant these actions to another key or to anonymous clients. A key with the `admin` permission can always read, replace and delete the policy of a bucket, so a policy that denies everything cannot lock you out.
 
 ## Set a policy
 

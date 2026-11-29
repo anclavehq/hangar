@@ -54,7 +54,7 @@ func policyMiddleware(c *fiber.Ctx) error {
 		decision = policy.NotApplicable
 	}
 
-	if decision == policy.Denied && !(policyManagementActions[action] && hasPerm(c, auth.PermAdmin)) {
+	if decision == policy.Denied && !(policyManagementActions[action] && keyHasPerm(c, auth.PermAdmin)) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access Denied", c.Path())
 	}
 
@@ -400,6 +400,17 @@ func denyBucketAccess(c *fiber.Ctx, name, perm string) (bool, error) {
 	return false, nil
 }
 
+func denyAccessControlChange(c *fiber.Ctx, name string) (bool, error) {
+	if !keyHasPerm(c, auth.PermAdmin) || !keyScopeAllows(c, name) {
+		return true, writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
+
+	if _, err := bucket.GetBucket(name); err != nil {
+		return true, writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
+	}
+	return false, nil
+}
+
 func handleGetBucketPolicy(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 	if denied, resp := denyBucketAccess(c, name, auth.PermRead); denied {
@@ -420,7 +431,7 @@ func handleGetBucketPolicy(c *fiber.Ctx) error {
 
 func handlePutBucketPolicy(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if denied, resp := denyBucketAccess(c, name, auth.PermWrite); denied {
+	if denied, resp := denyAccessControlChange(c, name); denied {
 		return resp
 	}
 
@@ -443,7 +454,7 @@ func handlePutBucketPolicy(c *fiber.Ctx) error {
 
 func handleDeleteBucketPolicy(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if denied, resp := denyBucketAccess(c, name, auth.PermWrite); denied {
+	if denied, resp := denyAccessControlChange(c, name); denied {
 		return resp
 	}
 
@@ -495,7 +506,7 @@ func handleGetPublicAccessBlock(c *fiber.Ctx) error {
 
 func handlePutPublicAccessBlock(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if denied, resp := denyBucketAccess(c, name, auth.PermWrite); denied {
+	if denied, resp := denyAccessControlChange(c, name); denied {
 		return resp
 	}
 
@@ -523,7 +534,7 @@ func handlePutPublicAccessBlock(c *fiber.Ctx) error {
 
 func handleDeletePublicAccessBlock(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if denied, resp := denyBucketAccess(c, name, auth.PermWrite); denied {
+	if denied, resp := denyAccessControlChange(c, name); denied {
 		return resp
 	}
 

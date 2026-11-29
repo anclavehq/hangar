@@ -57,9 +57,9 @@ Bucket tokens and S3 keys share four permissions. S3 keys have a fifth, `replica
 | Permission | Grants |
 |---|---|
 | `read` | List buckets and objects, download objects, read bucket and object settings. |
-| `write` | Create buckets, upload and copy objects, multipart uploads, browser POST uploads, change bucket and object settings. |
+| `write` | Create buckets, upload and copy objects, multipart uploads, browser POST uploads, change bucket and object settings except the bucket policy and Public Access Block. |
 | `delete` | Delete objects and buckets. |
-| `admin` | Everything above. On S3 keys, also bypasses Object Lock governance retention. |
+| `admin` | Everything above. On S3 keys, also sets and deletes bucket policies and Public Access Block, and bypasses Object Lock governance retention. |
 | `replication` | S3 keys only. Writes from a [replication](/docs/s3/replication/) source keep the source version id and time. Combine it with `read`, `write` and `delete`. |
 
 Bucket-level actions, such as creating a bucket or changing its settings, exist only on the S3 API, so they apply to S3 keys. The `admin` permission on a token or an S3 key does not open the admin API. Only the admin token does.
