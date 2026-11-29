@@ -28,6 +28,10 @@ func PutBucketWebsite(c *fiber.Ctx) error {
 	}
 
 	cfg := &bucketService.WebsiteConfig{IndexDocument: req.IndexDocument, ErrorDocument: req.ErrorDocument}
+	if existing, getErr := bucketService.GetWebsite(bucketName); getErr == nil {
+		cfg.RoutingRules = existing.RoutingRules
+	}
+
 	err := bucketService.PutWebsite(bucketName, cfg)
 	recordAdmin(c, "website.set", "bucket", bucketName, err)
 
