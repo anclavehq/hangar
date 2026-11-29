@@ -126,6 +126,7 @@ export default defineConfig({
             page("Host a single-page app", "s3/spa-hosting"),
             page("Bucket access logging", "s3/bucket-logging"),
             page("Event notifications", "s3/event-notifications"),
+          page("Bucket replication", "s3/replication"),
           ],
         },
         {

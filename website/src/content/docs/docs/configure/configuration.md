@@ -143,6 +143,10 @@ id          = "audit"
 endpoint    = "https://hooks.example.com/hangar"
 auth_token  = ""      # sent as Authorization: Bearer <token> when set
 queue_limit = 100000  # 0 = 100000
+
+[replication]
+# Parallel requests per replication target.
+concurrency = 4
 ```
 
 A file written by the server on first start also contains `[storage] chunk_size` and a `[cluster]` section. Leave `chunk_size` at its default. The cluster keys are described in [Cluster](/docs/cluster/overview/).
@@ -171,7 +175,7 @@ The S3 API runs on its own listener. `region` is the region clients must sign re
 
 ### `[security]`
 
-The master key protects the keys of the built-in KMS backend. With that backend and no master key, an upload that asks for SSE-S3 or SSE-KMS gets `503`. SSE-C does not need it, and neither do the Vault and KES backends. When a master key is set, Hangar also encrypts the S3 key secrets it stores. See [Encryption key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
+The master key protects the keys of the built-in KMS backend. With that backend and no master key, an upload that asks for SSE-S3 or SSE-KMS gets `503`. SSE-C does not need it, and neither do the Vault and KES backends. When a master key is set, Hangar also encrypts the S3 key secrets it stores. [Replication](/docs/s3/replication/) targets need it, whatever the KMS backend, to protect their secret keys. See [Encryption key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
 
 ### `[kms]`
 
@@ -208,6 +212,14 @@ Webhook targets for [event notifications](/docs/s3/event-notifications/). A buck
 | `webhook.auth_token` | empty | Sent as `Authorization: Bearer <token>`. Empty sends no header. |
 | `webhook.queue_limit` | `100000` | Events kept waiting for the target. Past it, the oldest are dropped. `0` uses the default. |
 
+### `[replication]`
+
+Settings for [bucket replication](/docs/s3/replication/). Targets and rules are set per bucket through the API, not in this file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `concurrency` | `4` | Requests in flight per replication target, 1 to 256. |
+
 ### `[metrics]`, `[audit]`, `[lifecycle]`, `[scrub]`
 
 See [Metrics](/docs/operate/metrics/), [Audit log](/docs/operate/audit/), [Lifecycle](/docs/s3/lifecycle/) and [Scrub](/docs/operate/scrub/).
@@ -225,6 +237,7 @@ The server checks the whole file before it opens the database. Any of these stop
 - Only one of `tls.cert_file` and `tls.key_file` set, or a file that does not exist.
 - A master key that is not base64 or does not decode to 32 bytes.
 - `kms.backend` other than `local`, `vault` or `kes`, or an empty `kms.default_key`. With `vault`: an endpoint that is not an `http` or `https` URL, an empty `mount`, an `auth` other than `token` or `approle`, or an empty environment variable for the chosen auth. With `kes`: an endpoint that is not an `https` URL, or a missing `cert_file` or `key_file`. With either, a certificate or CA file that cannot be read.
+- `replication.concurrency` outside 1 to 256.
 - `notify.concurrency` outside 1 to 256, a `[[notify.webhook]]` with a missing, malformed or duplicate `id`, an `endpoint` that is not an `http` or `https` URL with a host, or a negative `queue_limit`.
 - With the cluster enabled: no `listen`, a missing or malformed `shared_secret_b64`, or only one of `ec_data_shards` and `ec_parity_shards` set.
 

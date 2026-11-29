@@ -49,7 +49,8 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetPublicAccessBlock` / `PutPublicAccessBlock` / `DeletePublicAccessBlock` | Supported | Per bucket. See [Bucket policies](/docs/s3/bucket-policies/#public-access-block) |
 | `GetBucketNotificationConfiguration` / `PutBucketNotificationConfiguration` | Partial | Webhook targets only, through `QueueConfiguration` with an `arn:hangar:sqs::<target-id>:webhook` ARN. Event and prefix/suffix filters supported. Topic, Lambda and EventBridge destinations get `400 InvalidArgument`. See [Event notifications](/docs/s3/event-notifications/) |
 | `GetBucketRequestPayment` / `PutBucketRequestPayment` | Partial | `GET` returns `BucketOwner`, `PUT` is accepted and ignored |
-| Replication, Ownership Controls | Not supported | `GET` returns the AWS "not configured" error, for example `OwnershipControlsNotFoundError`. `PUT` returns `501 NotImplemented` |
+| `GetBucketReplication` / `PutBucketReplication` / `DeleteBucketReplication` | Partial | Rules with `Priority`, `Filter` (`Prefix`, `Tag`, `And`), `DeleteMarkerReplication`, `ExistingObjectReplication`, `SourceSelectionCriteria` `SseKmsEncryptedObjects` and the `DeleteReplication` extension. `Destination` `Bucket` is a Hangar target ARN declared with `hangar bucket remote add`; `Role`, `StorageClass`, `AccessControlTranslation`, metrics and replication time control are not used. Versioning is required on both buckets. See [Bucket replication](/docs/s3/replication/) |
+| Ownership Controls | Not supported | `GET` returns `OwnershipControlsNotFoundError`. `PUT` returns `501 NotImplemented` |
 | Analytics, Inventory, Metrics, Intelligent-Tiering configurations | Not supported | List requests return an empty list. `PUT` returns `501 NotImplemented` |
 | Transfer Acceleration | Not supported | `GET` returns an empty configuration |
 | S3 Tables and metadata tables, directory buckets (`session`) | Not supported | `501 NotImplemented` |

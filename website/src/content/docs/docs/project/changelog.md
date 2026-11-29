@@ -7,6 +7,8 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Feature: bucket replication to Hangar or any S3-compatible store: remote targets declared with `hangar bucket remote add`, AWS replication rules through `PutBucketReplication` and `hangar bucket replication`, every version and optionally delete markers and version deletions sent in order, `x-amz-replication-status`, version ids kept on Hangar targets, resync of missing versions, `GET /admin/replication/status`, `[replication] concurrency` and `hangar_replication_*` metrics.
+- Fix: an upload that was in progress when event notifications were turned on for its bucket now produces its event.
 - Feature: SSE-S3 and SSE-KMS use envelope encryption with pluggable KMS backends (the built-in KMS, HashiCorp Vault Transit with token or AppRole auth, MinIO KES over mTLS) selected under `[kms]`; data keys are bound to their object and encryption context, keys rotate with `hangar kms rotate` and `hangar sse rotate`, `hangar kms rewrap` re-seals stored data keys, an unreachable KMS answers `503`, existing objects stay readable, and `hangar sse activate` with `PUT /admin/sse/keys/:id/activate` is removed.
 - Feature: bucket creation, deletion and configuration changes made through the S3 API are written to the audit log.
 - Feature: SSE-KMS (`aws:kms`) with named keys managed by Hangar, including bucket default encryption with `KMSMasterKeyID` and `BucketKeyEnabled`, admin API routes under `/admin/kms/keys` and `hangar kms create|list|enable|disable` commands.

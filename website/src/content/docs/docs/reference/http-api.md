@@ -159,6 +159,21 @@ See [KMS keys](/docs/operate/kms-keys/) for the workflow.
 
 An unknown id answers `404`. URL-encode an id that contains `/`. With the local backend and no master key, creating a key answers `503`, and so does any call while Vault or KES is unreachable. An operation the backend does not offer (enable and disable on Vault and KES, rotate and rewrap on KES) answers `501`.
 
+## Admin: replication
+
+| Method   | Path                                       | Body | Purpose |
+|----------|--------------------------------------------|------|---------|
+| `POST`   | `/admin/buckets/:bucket/remote-targets`     | `{"endpoint", "target_bucket", "region"?, "access_key_id", "secret_key"}` | Declare a remote target; `201` with the target and its `arn` |
+| `GET`    | `/admin/buckets/:bucket/remote-targets`     | | List the targets of a bucket, without secrets |
+| `DELETE` | `/admin/buckets/:bucket/remote-targets/:id` | | Remove a target; `409` while a rule uses it |
+| `PUT`    | `/admin/buckets/:bucket/replication`        | `{"rules": [...]}` | Set the replication rules |
+| `GET`    | `/admin/buckets/:bucket/replication`        | | Return the rules; `404` when none are set |
+| `DELETE` | `/admin/buckets/:bucket/replication`        | | Remove the rules and stop replicating |
+| `POST`   | `/admin/buckets/:bucket/replication/resync` | `{"target"?}` | Start a resync to one target ARN or to all; `202` |
+| `GET`    | `/admin/replication/status`                 | | Progress per bucket and target; `?bucket=` narrows it |
+
+Declaring a target checks the target bucket: an unreachable bucket or wrong credentials answer `502`, a target without versioning `400`. Without a master key, declaring a target answers `503`. Setting rules on an unversioned bucket answers `400`. See [Bucket replication](/docs/s3/replication/) for the rule fields and the status format.
+
 ## Admin: lifecycle, notifications and audit
 
 | Method | Path                   | Purpose |

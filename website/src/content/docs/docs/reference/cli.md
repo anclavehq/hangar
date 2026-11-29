@@ -154,6 +154,26 @@ See [CORS](/docs/s3/cors/) for the rule fields.
 
 See [Lifecycle](/docs/s3/lifecycle/) for the rule fields.
 
+### bucket remote
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket remote add` | `--endpoint URL` `--target-bucket NAME` `--access-key ID` `[--region R]` `<bucket>` | Declare a replication target and print its ARN. The secret key is read from `HANGAR_REMOTE_SECRET_KEY`, or from standard input when it is unset |
+| `bucket remote list` | `<bucket>` | List the targets of a bucket, without secrets |
+| `bucket remote remove` | `<bucket> <target-id>` | Remove a target no rule uses |
+
+### bucket replication
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket replication set` | `--file PATH` (alias `-f`) `<bucket>` | Set replication rules from a JSON file `{"rules": [...]}` |
+| `bucket replication get` | `<bucket>` | Show replication rules |
+| `bucket replication delete` | `<bucket>` | Remove replication rules and stop replicating |
+| `bucket replication resync` | `[--target ARN]` `<bucket>` | Send again every version missing or different on the targets |
+| `bucket replication status` | `[bucket]` | Show progress per target |
+
+See [Bucket replication](/docs/s3/replication/) for the rule fields.
+
 ## s3keys
 
 Manage S3 access keys. Every subcommand takes `--server`.
@@ -165,7 +185,7 @@ Manage S3 access keys. Every subcommand takes `--server`.
 | `s3keys list` | | List keys, without secrets |
 | `s3keys delete` | `<access-key-id>` | Delete a key |
 
-Permissions are `read`, `write`, `delete` and `admin`. Without `--bucket`, the key can access every bucket.
+Permissions are `read`, `write`, `delete`, `admin` and `replication`. `replication` lets a key write versions with the version id and time of a source bucket; give it to the key a [replication](/docs/s3/replication/) source uses on this server. Without `--bucket`, the key can access every bucket.
 
 ```sh
 hangar s3keys create -p read -p write -b photos

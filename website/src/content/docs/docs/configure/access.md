@@ -52,7 +52,7 @@ Flags go before positional arguments: `hangar tokens create -p read photos`, not
 
 ## Permissions
 
-Bucket tokens and S3 keys share four permissions:
+Bucket tokens and S3 keys share four permissions. S3 keys have a fifth, `replication`:
 
 | Permission | Grants |
 |---|---|
@@ -60,6 +60,7 @@ Bucket tokens and S3 keys share four permissions:
 | `write` | Create buckets, upload and copy objects, multipart uploads, browser POST uploads, change bucket and object settings. |
 | `delete` | Delete objects and buckets. |
 | `admin` | Everything above. On S3 keys, also bypasses Object Lock governance retention. |
+| `replication` | S3 keys only. Writes from a [replication](/docs/s3/replication/) source keep the source version id and time. Combine it with `read`, `write` and `delete`. |
 
 Bucket-level actions, such as creating a bucket or changing its settings, exist only on the S3 API, so they apply to S3 keys. The `admin` permission on a token or an S3 key does not open the admin API. Only the admin token does.
 
@@ -163,7 +164,7 @@ The CLI commands above map to these admin endpoints. All of them need the admin 
 | `PATCH /admin/s3keys/:id` | `{"permissions": ["read"], "buckets": []}` | `200` with the updated key, without the secret |
 | `DELETE /admin/s3keys/:id` | | `204` |
 
-`permissions` must list at least one of `read`, `write`, `delete` and `admin`; an unknown value is rejected. `buckets` is optional on `POST` and replaces the list on `PATCH`; empty or absent means all buckets.
+`permissions` must list at least one of `read`, `write`, `delete`, `admin` and `replication`; an unknown value is rejected. `buckets` is optional on `POST` and replaces the list on `PATCH`; empty or absent means all buckets.
 
 ```sh
 curl -X POST http://localhost:8080/admin/s3keys \
