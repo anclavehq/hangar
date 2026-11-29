@@ -13,6 +13,8 @@ For each request on a bucket with a policy, Hangar evaluates the policy before t
 2. A matching `Allow` statement grants the request, even for an anonymous client or for a key that is not scoped to the bucket.
 3. When no statement matches, the key's own permissions and bucket list decide, as without a policy.
 
+A copy (`CopyObject`, `UploadPartCopy`) is decided twice. The destination bucket's policy decides the write. The source bucket's policy decides the read, as `s3:GetObject` (or `s3:GetObjectVersion` when the copy source names a `versionId`) on the source object: a `Deny` refuses the copy, an `Allow` grants it, and otherwise the key needs the `read` permission and the source bucket in its bucket list. An anonymous copy needs a public source bucket or a source policy that allows it.
+
 A key with the `admin` permission can always read, replace and delete the policy of a bucket, so a policy that denies everything cannot lock you out.
 
 ## Set a policy

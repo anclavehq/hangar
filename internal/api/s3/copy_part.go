@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/object"
 )
 
@@ -40,7 +39,11 @@ func handleUploadPartCopy(c *fiber.Ctx, dstBucket, dstKey, uploadID string, part
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+dstBucket+"/"+dstKey)
 	}
 
-	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, srcBucket) {
+	allowed, err := copySourceAllowed(c, srcBucket, srcKey, srcVersion)
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+srcBucket+"/"+srcKey)
+	}
+	if !allowed {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied to source bucket", "/"+srcBucket+"/"+srcKey)
 	}
 

@@ -78,10 +78,10 @@ func currentKey(c *fiber.Ctx) string {
 }
 
 func hasPerm(c *fiber.Ctx, perm string) bool {
-	if policyAllows(c) {
-		return true
-	}
+	return policyAllows(c) || keyHasPerm(c, perm)
+}
 
+func keyHasPerm(c *fiber.Ctx, perm string) bool {
 	k, ok := c.Locals("s3_key").(*auth.S3Key)
 	if !ok || k == nil {
 		return false
@@ -95,10 +95,10 @@ func hasPerm(c *fiber.Ctx, perm string) bool {
 }
 
 func keyAllowsBucket(c *fiber.Ctx, name string) bool {
-	if policyAllows(c) {
-		return true
-	}
+	return policyAllows(c) || keyScopeAllows(c, name)
+}
 
+func keyScopeAllows(c *fiber.Ctx, name string) bool {
 	k, ok := c.Locals("s3_key").(*auth.S3Key)
 	if !ok || k == nil {
 		return false
@@ -1509,7 +1509,11 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+dstBucket+"/"+dstKey)
 	}
 
-	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, srcBucket) {
+	allowed, err := copySourceAllowed(c, srcBucket, srcKey, srcVersion)
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+srcBucket+"/"+srcKey)
+	}
+	if !allowed {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied to source bucket", "/"+srcBucket+"/"+srcKey)
 	}
 

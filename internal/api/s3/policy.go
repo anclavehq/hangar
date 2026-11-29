@@ -3,6 +3,7 @@ package s3
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +75,49 @@ func rejectAnonymousWrite(c *fiber.Ctx, anonymous, readOnly bool) error {
 func policyAllows(c *fiber.Ctx) bool {
 	decision, _ := c.Locals(policyDecisionLocal).(policy.Decision)
 	return decision == policy.Allowed
+}
+
+func copySourceAllowed(c *fiber.Ctx, srcBucket, srcKey, srcVersion string) (bool, error) {
+	anonymous := isAnonymous(c)
+	keyAllowed := !anonymous && keyHasPerm(c, auth.PermRead) && keyScopeAllows(c, srcBucket)
+
+	info, err := bucket.GetBucket(srcBucket)
+	if err != nil {
+		return keyAllowed, nil
+	}
+
+	decision := policy.NotApplicable
+	if info.HasPolicy {
+		_, doc, err := bucket.GetPolicy(srcBucket)
+		if err != nil {
+			return false, fmt.Errorf("load policy of copy source bucket %s: %w", srcBucket, err)
+		}
+
+		action := "s3:GetObject"
+		if srcVersion != "" {
+			action = "s3:GetObjectVersion"
+		}
+		decision = doc.Evaluate(policy.Request{
+			Principal: currentKey(c),
+			Action:    action,
+			Resource:  policy.ObjectResource(srcBucket, srcKey),
+			Context:   conditionContext(c, anonymous),
+		})
+
+		if decision == policy.Allowed && anonymous && info.RestrictsPublicPolicy() && doc.IsPublic() {
+			decision = policy.NotApplicable
+		}
+	}
+
+	switch {
+	case decision == policy.Denied:
+		return false, nil
+	case decision == policy.Allowed:
+		return true, nil
+	case anonymous:
+		return info.PubliclyReadable(), nil
+	}
+	return keyAllowed, nil
 }
 
 func bucketFromPath(path string) string {
