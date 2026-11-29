@@ -45,6 +45,8 @@ type CopyObjectRequest struct {
 	Conditions        CopyConditions
 	DstConditions     WriteConditions
 
+	WebsiteRedirectLocation string
+
 	ObjectLockMode             string
 	ObjectLockRetainUntilMilli int64
 	ObjectLockLegalHold        bool
@@ -117,6 +119,8 @@ func copyDestinationMetadata(req *CopyObjectRequest, src *storage.Metadatas) *st
 	if req.TaggingDirective == DirectiveReplace {
 		dst.Tags = append([]storage.Tag(nil), req.Tags...)
 	}
+
+	dst.WebsiteRedirectLocation = req.WebsiteRedirectLocation
 
 	return dst
 }

@@ -35,7 +35,7 @@ func chunkHashesSize(hashes []string) int {
 }
 
 func headersSize(h *ObjectHeaders) int {
-	return stringsSize(h.CacheControl, h.ContentDisposition, h.ContentEncoding, h.ContentLanguage, h.Expires)
+	return stringsSize(h.CacheControl, h.ContentDisposition, h.ContentEncoding, h.ContentLanguage, h.Expires, h.WebsiteRedirectLocation)
 }
 
 func metadataSizeHint(m *Metadatas) int {

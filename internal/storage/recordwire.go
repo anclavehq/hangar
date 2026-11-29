@@ -60,6 +60,7 @@ const (
 	fieldContentLanguage      protowire.Number = 63
 	fieldExpires              protowire.Number = 64
 	fieldUserMetadata         protowire.Number = 65
+	fieldWebsiteRedirect      protowire.Number = 66
 )
 
 const (
@@ -246,6 +247,7 @@ func (w *recordWriter) headers(h *ObjectHeaders) {
 	w.string(fieldContentEncoding, h.ContentEncoding)
 	w.string(fieldContentLanguage, h.ContentLanguage)
 	w.string(fieldExpires, h.Expires)
+	w.string(fieldWebsiteRedirect, h.WebsiteRedirectLocation)
 
 	if len(h.UserMetadata) == 0 {
 		return
@@ -445,6 +447,8 @@ func (r *recordReader) header(h *ObjectHeaders) {
 		h.ContentLanguage = r.string()
 	case fieldExpires:
 		h.Expires = r.string()
+	case fieldWebsiteRedirect:
+		h.WebsiteRedirectLocation = r.string()
 	case fieldUserMetadata:
 		k, v := r.pair()
 		if h.UserMetadata == nil {

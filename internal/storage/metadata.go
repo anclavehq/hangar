@@ -52,6 +52,8 @@ type ObjectHeaders struct {
 	ContentLanguage    string            `json:"content_language,omitempty"`
 	Expires            string            `json:"expires,omitempty"`
 	UserMetadata       map[string]string `json:"user_metadata,omitempty"`
+
+	WebsiteRedirectLocation string `json:"website_redirect_location,omitempty"`
 }
 
 type Tag struct {

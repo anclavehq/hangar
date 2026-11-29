@@ -1368,7 +1368,7 @@ func handlePutObject(c *fiber.Ctx) error {
 
 	headers, headersErr := objectHeadersFromRequest(c)
 	if headersErr != nil {
-		return metadataTooLargeResponse(c, headersErr, "/"+name+"/"+key)
+		return objectHeadersErrorResponse(c, headersErr, "/"+name+"/"+key)
 	}
 
 	bodyStream, contentLength, bodyErr := prepareUploadBody(c)

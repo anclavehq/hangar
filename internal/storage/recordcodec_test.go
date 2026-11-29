@@ -32,6 +32,7 @@ func fullMetadata() *Metadatas {
 	m.ContentEncoding = "gzip"
 	m.ContentLanguage = "fr"
 	m.Expires = "Wed, 21 Oct 2026 07:28:00 GMT"
+	m.WebsiteRedirectLocation = "/moved.html"
 	return m
 }
 
@@ -52,7 +53,7 @@ func fullMultipartHeader() *MultipartHeader {
 		ObjectLockRetainUntilMilli: 1,
 		ObjectLockLegalHold:        true,
 		Tags:                       []Tag{{Key: "a", Value: "1"}},
-		ObjectHeaders:              ObjectHeaders{CacheControl: "no-cache", UserMetadata: map[string]string{"x": "y"}},
+		ObjectHeaders:              ObjectHeaders{CacheControl: "no-cache", UserMetadata: map[string]string{"x": "y"}, WebsiteRedirectLocation: "https://example.com/"},
 	}
 }
 

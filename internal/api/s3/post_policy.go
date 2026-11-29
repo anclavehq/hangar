@@ -157,7 +157,7 @@ func handlePostPolicy(c *fiber.Ctx) error {
 
 	headers, headersErr := objectHeadersFromForm(form.Value)
 	if headersErr != nil {
-		return metadataTooLargeResponse(c, headersErr, "/"+bucketName+"/"+objectKey)
+		return objectHeadersErrorResponse(c, headersErr, "/"+bucketName+"/"+objectKey)
 	}
 
 	putReq := &object.PutObjectRequest{

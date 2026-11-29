@@ -65,7 +65,7 @@ func initiateMultipartRequest(c *fiber.Ctx, bucketName, key string) (*object.Ini
 
 	headers, err := objectHeadersFromRequest(c)
 	if err != nil {
-		return nil, func() error { return metadataTooLargeResponse(c, err, resource) }
+		return nil, func() error { return objectHeadersErrorResponse(c, err, resource) }
 	}
 
 	algo := strings.ToLower(strings.TrimSpace(c.Get("x-amz-checksum-algorithm")))
@@ -127,6 +127,11 @@ func copyObjectRequest(c *fiber.Ctx, dstBucket, dstKey string) (*object.CopyObje
 		return nil, errResp
 	}
 
+	redirectLocation, err := websiteRedirectFromRequest(c)
+	if err != nil {
+		return nil, func() error { return objectHeadersErrorResponse(c, err, resource) }
+	}
+
 	req := &object.CopyObjectRequest{
 		DstBucket:           dstBucket,
 		DstKey:              dstKey,
@@ -136,6 +141,8 @@ func copyObjectRequest(c *fiber.Ctx, dstBucket, dstKey string) (*object.CopyObje
 		Conditions:          parseCopyConditions(c),
 		DstConditions:       writeConditions(c),
 		ObjectLockLegalHold: legalHold,
+
+		WebsiteRedirectLocation: redirectLocation,
 	}
 	if retention != nil {
 		req.ObjectLockMode = retention.Mode
@@ -145,7 +152,7 @@ func copyObjectRequest(c *fiber.Ctx, dstBucket, dstKey string) (*object.CopyObje
 	if metadataDirective == object.DirectiveReplace {
 		headers, err := objectHeadersFromRequest(c)
 		if err != nil {
-			return nil, func() error { return metadataTooLargeResponse(c, err, resource) }
+			return nil, func() error { return objectHeadersErrorResponse(c, err, resource) }
 		}
 		req.Headers = headers
 	}

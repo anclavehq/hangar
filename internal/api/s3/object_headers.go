@@ -17,9 +17,15 @@ const (
 
 	defaultPublicCacheControl = "public, max-age=3600"
 	privateCacheControl       = "private, no-store"
+
+	websiteRedirectHeader         = "x-amz-website-redirect-location"
+	maxWebsiteRedirectLocationLen = 2 << 10
 )
 
-var errMetadataTooLarge = errors.New("your metadata headers exceed the maximum allowed metadata size")
+var (
+	errMetadataTooLarge       = errors.New("your metadata headers exceed the maximum allowed metadata size")
+	errInvalidWebsiteRedirect = errors.New("the website redirect location must have a prefix of 'http://' or 'https://' or '/'")
+)
 
 var (
 	userMetadataPrefixBytes = []byte(userMetadataPrefix)
@@ -28,6 +34,7 @@ var (
 	contentEncodingBytes    = []byte(fiber.HeaderContentEncoding)
 	contentLanguageBytes    = []byte(fiber.HeaderContentLanguage)
 	expiresBytes            = []byte(fiber.HeaderExpires)
+	websiteRedirectBytes    = []byte(websiteRedirectHeader)
 )
 
 func objectHeadersFromRequest(c *fiber.Ctx) (storage.ObjectHeaders, error) {
@@ -51,15 +58,48 @@ func objectHeadersFromRequest(c *fiber.Ctx) (storage.ObjectHeaders, error) {
 			h.ContentLanguage = string(v)
 		case bytes.EqualFold(k, expiresBytes):
 			h.Expires = string(v)
+		case bytes.EqualFold(k, websiteRedirectBytes):
+			h.WebsiteRedirectLocation = string(v)
 		}
 	}
 
 	h.ContentEncoding = storedContentEncoding(rawContentEncoding)
 
-	if err := checkUserMetadataSize(h.UserMetadata); err != nil {
+	if err := checkObjectHeaders(&h); err != nil {
 		return storage.ObjectHeaders{}, err
 	}
 	return h, nil
+}
+
+func websiteRedirectFromRequest(c *fiber.Ctx) (string, error) {
+	location := c.Get(websiteRedirectHeader)
+	if err := checkWebsiteRedirectLocation(location); err != nil {
+		return "", err
+	}
+	return location, nil
+}
+
+func checkObjectHeaders(h *storage.ObjectHeaders) error {
+	if err := checkUserMetadataSize(h.UserMetadata); err != nil {
+		return err
+	}
+	return checkWebsiteRedirectLocation(h.WebsiteRedirectLocation)
+}
+
+func checkWebsiteRedirectLocation(location string) error {
+	if location == "" {
+		return nil
+	}
+	if len(location) > maxWebsiteRedirectLocationLen {
+		return fmt.Errorf("%w: %d bytes, limit %d", errInvalidWebsiteRedirect, len(location), maxWebsiteRedirectLocationLen)
+	}
+
+	for _, prefix := range []string{"/", "http://", "https://"} {
+		if strings.HasPrefix(location, prefix) {
+			return nil
+		}
+	}
+	return errInvalidWebsiteRedirect
 }
 
 func objectHeadersFromForm(form map[string][]string) (storage.ObjectHeaders, error) {
@@ -79,6 +119,8 @@ func objectHeadersFromFields(fields map[string]string) (storage.ObjectHeaders, e
 		ContentEncoding:    storedContentEncoding(fields["content-encoding"]),
 		ContentLanguage:    fields["content-language"],
 		Expires:            fields["expires"],
+
+		WebsiteRedirectLocation: fields[websiteRedirectHeader],
 	}
 
 	for k, v := range fields {
@@ -92,7 +134,7 @@ func objectHeadersFromFields(fields map[string]string) (storage.ObjectHeaders, e
 		h.UserMetadata[name] = v
 	}
 
-	if err := checkUserMetadataSize(h.UserMetadata); err != nil {
+	if err := checkObjectHeaders(&h); err != nil {
 		return storage.ObjectHeaders{}, err
 	}
 	return h, nil
@@ -128,6 +170,7 @@ func writeStoredObjectHeaders(c *fiber.Ctx, h storage.ObjectHeaders) {
 	setIfPresent(c, fiber.HeaderContentEncoding, h.ContentEncoding)
 	setIfPresent(c, fiber.HeaderContentLanguage, h.ContentLanguage)
 	setIfPresent(c, fiber.HeaderExpires, h.Expires)
+	setIfPresent(c, websiteRedirectHeader, h.WebsiteRedirectLocation)
 
 	for k, v := range h.UserMetadata {
 		c.Set(userMetadataPrefix+k, v)
@@ -151,6 +194,9 @@ func setCacheControl(c *fiber.Ctx, public bool, stored string) {
 	}
 }
 
-func metadataTooLargeResponse(c *fiber.Ctx, err error, resource string) error {
+func objectHeadersErrorResponse(c *fiber.Ctx, err error, resource string) error {
+	if errors.Is(err, errInvalidWebsiteRedirect) {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), resource)
+	}
 	return writeError(c, fiber.StatusBadRequest, "MetadataTooLarge", err.Error(), resource)
 }
