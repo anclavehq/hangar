@@ -68,6 +68,7 @@ func PutNotification(name string, cfg NotificationConfiguration) error {
 	if err := db.ApplyBatch(ops); err != nil {
 		return fmt.Errorf("store notification configuration of %s: %w", name, err)
 	}
+	bumpEventSettings()
 	return nil
 }
 

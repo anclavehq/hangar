@@ -61,6 +61,10 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 	unlock := lockObjectKey(req.Bucket, req.Key)
 	defer unlock()
 
+	if info, err = refreshEventSettings(req.Bucket, info); err != nil {
+		return nil, err
+	}
+
 	current, err := currentObject(req.Bucket, req.Key)
 	if err != nil {
 		return nil, err

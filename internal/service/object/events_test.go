@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -189,6 +190,38 @@ func TestObjectMutationsAppendEvents(t *testing.T) {
 				t.Errorf("origin not recorded: %+v", last)
 			}
 		})
+	}
+}
+
+func TestUploadInFlightWhenEventsTurnOnEmitsEvent(t *testing.T) {
+	sub := setupEventBucket(t, "evb", false)
+
+	body, feed := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := PutObject(&PutObjectRequest{Bucket: "evb", Key: "slow", ContentType: "text/plain", Body: body})
+		done <- err
+	}()
+
+	if _, err := feed.Write([]byte("first part ")); err != nil {
+		t.Fatalf("write first part: %v", err)
+	}
+	if err := bucketSvc.SetEmitEventsForTest("evb", true); err != nil {
+		t.Fatalf("SetEmitEventsForTest: %v", err)
+	}
+	if _, err := feed.Write([]byte("second part")); err != nil {
+		t.Fatalf("write second part: %v", err)
+	}
+	if err := feed.Close(); err != nil {
+		t.Fatalf("close body: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+
+	got := drainEvents(t, sub)
+	if len(got) != 1 || got[0].Key != "slow" || got[0].Name != events.ObjectCreatedPut {
+		t.Fatalf("events = %+v, want one put of slow", got)
 	}
 }
 

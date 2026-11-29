@@ -33,6 +33,27 @@ func lockObjectKey(bucketName, key string) func() {
 	return mu.Unlock
 }
 
+// AwaitInflightCommits returns once every object commit that started before the call has finished,
+// so a caller that just changed a bucket's event settings knows no commit still runs on the old ones.
+func AwaitInflightCommits() {
+	for i := range objectKeyLocks {
+		objectKeyLocks[i].Lock()
+		objectKeyLocks[i].Unlock()
+	}
+}
+
+func refreshEventSettings(bucketName string, info *bucket.BucketInfo) (*bucket.BucketInfo, error) {
+	if info == nil || info.EventSettingsCurrent() {
+		return info, nil
+	}
+
+	fresh, err := bucket.GetBucket(bucketName)
+	if err != nil {
+		return nil, fmt.Errorf("reload bucket %s before commit: %w", bucketName, err)
+	}
+	return fresh, nil
+}
+
 type WriteConditions struct {
 	IfMatch     string
 	IfNoneMatch string
@@ -64,6 +85,12 @@ type objectWrite struct {
 func commitObjectWrite(w objectWrite) error {
 	unlock := lockObjectKey(w.bucket, w.object.Key)
 	defer unlock()
+
+	info, err := refreshEventSettings(w.bucket, w.info)
+	if err != nil {
+		return err
+	}
+	w.info = info
 
 	current, err := currentObject(w.bucket, w.object.Key)
 	if err != nil {

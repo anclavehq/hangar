@@ -54,6 +54,8 @@ type BucketInfo struct {
 	PublicAccessBlock *PublicAccessBlock `json:"public_access_block,omitempty"`
 
 	EmitEvents bool `json:"emit_events,omitempty"`
+
+	eventSettingsGen uint64
 }
 
 type CreateBucketRequest struct {
@@ -160,9 +162,11 @@ func GetBucket(name string) (*BucketInfo, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
+	gen := eventSettingsGeneration.Load()
 	bucket, err := cachedBuckets.Get(db, bucketKey(name), decodeBucketInfo)
 	switch {
 	case err == nil:
+		bucket.eventSettingsGen = gen
 		return &bucket, nil
 	case errors.Is(err, pebble.ErrNotFound):
 		return nil, fmt.Errorf("%w: %s", ErrBucketNotFound, name)
