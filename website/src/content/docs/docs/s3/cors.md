@@ -70,21 +70,24 @@ curl -i -X OPTIONS "http://127.0.0.1:9000/photos/avatar.png" \
   -H "Access-Control-Request-Headers: content-type"
 ```
 
-- `200` with `Access-Control-Allow-Origin`, `Vary: Origin`, `Access-Control-Allow-Methods` (the rule's methods), `Access-Control-Allow-Headers` (the requested headers), and `Access-Control-Expose-Headers` and `Access-Control-Max-Age` when the rule sets them.
-- `400` when `Origin` or `Access-Control-Request-Method` is missing.
-- `403` when the bucket has no CORS rules or no rule matches.
+- `200` with `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` (the rule's methods), `Access-Control-Allow-Headers` (the requested headers, only when the request lists some), `Vary: Origin, Access-Control-Request-Headers, Access-Control-Request-Method`, and `Access-Control-Expose-Headers` and `Access-Control-Max-Age` when the rule sets them.
+- `400 BadRequest` when `Origin` is missing, or when `Access-Control-Request-Method` is missing or is not `GET`, `PUT`, `POST`, `DELETE` or `HEAD`.
+- `403 AccessForbidden` when the bucket does not exist, has no CORS rules, or no rule matches.
+
+Errors use the standard S3 XML error body, with the same messages as AWS S3.
 
 ## Responses to actual requests
 
-On any other S3 request with an `Origin` header, if a rule matches the origin and method, the response gets the same headers. `Access-Control-Allow-Headers` then lists the rule's `AllowedHeader` values.
+On any other S3 request with an `Origin` header, if a rule matches the origin and method, the response gets the same headers except `Access-Control-Allow-Headers`. When no rule matches, the response carries no CORS headers.
 
-`Access-Control-Allow-Origin` is `*` when the matching rule allows `*`, and the request's origin otherwise.
+## Origin and credentials
+
+When the matching `AllowedOrigin` is `*`, `Access-Control-Allow-Origin` is `*` and no credentials header is sent. For any other matching origin, exact or with a `*` pattern, `Access-Control-Allow-Origin` echoes the request's origin and `Access-Control-Allow-Credentials: true` is sent, on preflight and on actual responses. To allow browser requests made with `credentials: "include"`, list the origins instead of using `*`.
 
 The browser request itself must be authorised like any other S3 request: signed with SigV4, sent through a [presigned URL](/docs/reference/s3-compatibility/#presigned-urls), uploaded with a [POST policy](/docs/s3/post-policy/), or an anonymous read on a public bucket.
 
 ## Limits
 
-- `Access-Control-Allow-Credentials` is never sent, so browser requests made with `credentials: "include"` are refused by the browser. Authenticate with signatures, not cookies.
 - CORS applies to the S3 port only. The native HTTP API on port 8080 does not answer preflight requests or send CORS headers.
 - Deleting a bucket deletes its CORS rules.
 

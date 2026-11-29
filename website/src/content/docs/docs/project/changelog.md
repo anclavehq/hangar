@@ -7,6 +7,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Fix: CORS matches AWS S3: rejected preflights return S3 XML errors (`400 BadRequest`, `403 AccessForbidden`), `Access-Control-Allow-Credentials: true` is sent for non-wildcard origins, and `Vary` lists the CORS request headers.
 - Change: the native `GET /:bucket` listing is paginated (1000 objects per page) and accepts `prefix`, `max_keys` and `continuation_token`.
 - Fix: bucket access log records carry the object size.
 - Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.
