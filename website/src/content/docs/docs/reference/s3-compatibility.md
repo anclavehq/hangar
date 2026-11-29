@@ -58,8 +58,8 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `PutObject` | Supported | SSE-S3, SSE-C, checksums, tags, Object Lock headers, user metadata and content headers. `If-Match` and `If-None-Match` preconditions |
 | `GetObject` | Supported | Single `Range`, `partNumber`, conditional headers, `response-*` overrides, `versionId` |
 | `HeadObject` | Supported | Same headers as `GetObject`, including `Range` and `partNumber` |
-| `DeleteObject` | Supported | Versioning-aware. Deleting the current version by `versionId` makes the newest remaining version current |
-| `DeleteObjects` | Supported | Up to 1000 keys per request, `Quiet` mode |
+| `DeleteObject` | Supported | Versioning-aware. Deleting the current version by `versionId` makes the newest remaining version current. `If-Match` precondition |
+| `DeleteObjects` | Supported | Up to 1000 keys per request, `Quiet` mode, per-key `ETag` precondition |
 | `CopyObject` | Supported | Metadata and tagging directives, source and destination preconditions, re-encryption between SSE settings |
 | `ListObjectsV2` | Supported | `prefix`, `delimiter`, `start-after`, `continuation-token`, `max-keys` (up to 1000), `encoding-type=url` |
 | `ListObjects` (v1) | Supported | `prefix`, `delimiter`, `marker`, `max-keys`. `NextMarker` when truncated |
@@ -132,6 +132,8 @@ See [Conditional requests](/docs/s3/conditional-requests/).
 | `Range: bytes=...` | Partial | One range per request, `206 Partial Content`. A malformed or multi-range header is ignored and the full object returned. An unsatisfiable range gets `416 InvalidRange` |
 | `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` | Supported | GET and HEAD |
 | `If-Match`, `If-None-Match` on writes | Supported | PutObject, CopyObject destination, CompleteMultipartUpload. Both take `*` or a list of ETags. A key whose latest version is a delete marker counts as missing. Checked atomically on a single node; in cluster mode, two nodes accepting writes for the same key do not share this check |
+| `If-Match` on deletes | Supported | DeleteObject header and DeleteObjects per-key `ETag`. `412 PreconditionFailed` on mismatch or when the latest version is a delete marker, `404 NoSuchKey` when the key does not exist. Checked atomically on a single node, with the same cluster-mode caveat as writes |
+| `x-amz-if-match-last-modified-time`, `x-amz-if-match-size` | Not supported | Directory-bucket only on AWS S3; ignored |
 | `x-amz-copy-source-if-*` | Supported | CopyObject and UploadPartCopy, `412 PreconditionFailed` on mismatch |
 
 ### CopyObject

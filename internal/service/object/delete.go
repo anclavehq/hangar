@@ -16,6 +16,7 @@ type DeleteObjectRequest struct {
 	Key              string
 	VersionID        string
 	BypassGovernance bool
+	IfMatch          string
 	OnlyIf           func(current *storage.Metadatas) bool
 }
 
@@ -24,7 +25,10 @@ type DeleteObjectResponse struct {
 	IsDeleteMarker bool   `json:"is_delete_marker,omitempty"`
 }
 
-var ErrObjectNotFound = errors.New("object not found")
+var (
+	ErrObjectNotFound             = errors.New("object not found")
+	ErrPreconditionTargetNotFound = errors.New("object to check the precondition against does not exist")
+)
 
 func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 	info, err := bucket.GetBucket(req.Bucket)
@@ -37,6 +41,10 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 
 	current, err := currentObject(req.Bucket, req.Key)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := checkDeleteIfMatch(req.IfMatch, current); err != nil {
 		return nil, err
 	}
 
@@ -76,6 +84,21 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 		return nil, fmt.Errorf("failed to delete object: %w", err)
 	}
 	return &DeleteObjectResponse{}, nil
+}
+
+func checkDeleteIfMatch(ifMatch string, current *storage.Metadatas) error {
+	if ifMatch == "" {
+		return nil
+	}
+
+	if current == nil {
+		return ErrPreconditionTargetNotFound
+	}
+
+	if current.IsDeleteMarker || !etagAnyMatch(ifMatch, stripETagQuotes(current.ETag)) {
+		return ErrPreconditionFailed
+	}
+	return nil
 }
 
 func writeDeleteMarker(req *DeleteObjectRequest, current *storage.Metadatas, versionID string, archive *storage.Metadatas) (*DeleteObjectResponse, error) {

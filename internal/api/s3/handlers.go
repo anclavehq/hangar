@@ -757,15 +757,12 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 			Key:              obj.Key,
 			VersionID:        obj.VersionID,
 			BypassGovernance: bypass,
+			IfMatch:          obj.ETag,
 		})
 		if err != nil && !errors.Is(err, object.ErrObjectNotFound) {
-			code := "InternalError"
-			if errors.Is(err, object.ErrObjectLockHeld) {
-				code = "AccessDenied"
-			}
 			out.Errors = append(out.Errors, DeleteErrorObject{
 				Key:     obj.Key,
-				Code:    code,
+				Code:    deleteErrorCode(err),
 				Message: err.Error(),
 			})
 			continue
@@ -789,6 +786,18 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 	}
 
 	return writeXML(c, fiber.StatusOK, out)
+}
+
+func deleteErrorCode(err error) string {
+	switch {
+	case errors.Is(err, object.ErrObjectLockHeld):
+		return "AccessDenied"
+	case errors.Is(err, object.ErrPreconditionFailed):
+		return "PreconditionFailed"
+	case errors.Is(err, object.ErrPreconditionTargetNotFound):
+		return "NoSuchKey"
+	}
+	return "InternalError"
 }
 
 func handleHeadBucket(c *fiber.Ctx) error {
@@ -1544,10 +1553,17 @@ func handleDeleteObject(c *fiber.Ctx) error {
 		Key:              key,
 		VersionID:        versionID,
 		BypassGovernance: bypassGovernance(c),
+		IfMatch:          c.Get("If-Match"),
 	})
 	if err != nil {
 		if errors.Is(err, object.ErrObjectNotFound) {
 			return c.SendStatus(fiber.StatusNoContent)
+		}
+		if errors.Is(err, object.ErrPreconditionFailed) {
+			return writePreconditionFailed(c, "/"+name+"/"+key)
+		}
+		if errors.Is(err, object.ErrPreconditionTargetNotFound) {
+			return writeError(c, fiber.StatusNotFound, "NoSuchKey", "The specified key does not exist.", "/"+name+"/"+key)
 		}
 		if errors.Is(err, object.ErrObjectLockHeld) {
 			return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+name+"/"+key)

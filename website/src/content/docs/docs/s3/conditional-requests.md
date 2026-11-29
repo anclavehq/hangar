@@ -1,9 +1,9 @@
 ---
 title: Conditional requests
-description: Use ETag and date preconditions for cache-friendly reads, safe overwrites, create-only writes and conditional copies.
+description: Use ETag and date preconditions for cache-friendly reads, safe overwrites, create-only writes, conditional deletes and conditional copies.
 ---
 
-Conditional headers let a client say "only do this if the object is still what I think it is". With them you can skip downloads of unchanged objects, update an object only if nobody else changed it, create a key only if it does not exist yet, and copy only from the source version you expect.
+Conditional headers let a client say "only do this if the object is still what I think it is". With them you can skip downloads of unchanged objects, update or delete an object only if nobody else changed it, create a key only if it does not exist yet, and copy only from the source version you expect.
 
 ## ETag and date formats
 
@@ -63,6 +63,35 @@ aws --endpoint-url http://127.0.0.1:9000 \
 
 A `412 PreconditionFailed` means another writer got there first: read the object again and retry.
 
+## DeleteObject and DeleteObjects
+
+`DeleteObject` accepts `If-Match` with an ETag or `*`. The condition is checked against the current version of the key, even when the request targets a version with `versionId`.
+
+| Situation | Result |
+|---|---|
+| ETag matches, or `*` and the key exists | `204`, the delete goes ahead |
+| ETag does not match | `412 PreconditionFailed`, nothing is deleted |
+| Latest version is a delete marker | `412 PreconditionFailed` |
+| Key does not exist | `404 NoSuchKey` |
+
+The check and the delete happen together under the same key lock as conditional writes, so a write that lands between your read and your delete makes the delete fail instead of removing the new object.
+
+```bash
+aws --endpoint-url http://127.0.0.1:9000 \
+  s3api delete-object --bucket photos --key config.json \
+  --if-match "$ETAG"
+```
+
+`DeleteObjects` takes the same condition per key, in the `ETag` element of each `Object`. A failed condition shows up as an `<Error>` entry for that key, with code `PreconditionFailed` or `NoSuchKey`; the other keys are still deleted.
+
+```bash
+aws --endpoint-url http://127.0.0.1:9000 \
+  s3api delete-objects --bucket photos \
+  --delete '{"Objects":[{"Key":"config.json","ETag":"'"$ETAG"'"},{"Key":"old.json","ETag":"*"}]}'
+```
+
+`x-amz-if-match-last-modified-time` and `x-amz-if-match-size` are ignored, as on AWS S3 general purpose buckets.
+
 ## CopyObject and UploadPartCopy source
 
 These headers apply to the source object. If one fails, the request returns `412 PreconditionFailed` and nothing is copied.
@@ -78,7 +107,6 @@ When `-if-match` is present, `-if-unmodified-since` is ignored. When `-if-none-m
 
 ## Limits
 
-- `DeleteObject` ignores `If-Match` and the other conditional headers.
 - The lock that makes conditional writes atomic is held inside one Hangar process. In [cluster mode](/docs/cluster/overview/), two nodes accepting writes for the same key do not share it: send conditional writes for a given key to the same node.
 
 Next: let browsers upload directly with [POST policy uploads](/docs/s3/post-policy/).

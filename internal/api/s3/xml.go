@@ -68,6 +68,7 @@ type ListBucketResultV1 struct {
 type DeleteRequestObject struct {
 	Key       string `xml:"Key"`
 	VersionID string `xml:"VersionId,omitempty"`
+	ETag      string `xml:"ETag,omitempty"`
 }
 
 type DeleteRequest struct {
