@@ -69,7 +69,7 @@ Optional fields:
 - `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires` and `x-amz-meta-*`: stored like the matching `PutObject` headers.
 - `success_action_status`: `201` returns `201 Created`. Any other value, or none, returns `204 No Content`.
 - `success_action_redirect` (or the older `redirect`): an `http` or `https` URL. On success Hangar answers `303 See Other` with `Location` set to that URL plus the `bucket`, `key` and `etag` query parameters. The policy must have a condition on this field, or the upload is refused. A value that is not an absolute `http` or `https` URL is ignored and `success_action_status` applies.
-- `x-amz-server-side-encryption`: `AES256` encrypts the object with [SSE-S3](/docs/s3/encryption/). `aws:kms` is refused with `400 InvalidArgument`, as on `PutObject`.
+- `x-amz-server-side-encryption`: `AES256` encrypts the object with [SSE-S3](/docs/s3/encryption/) and `aws:kms` with [SSE-KMS](/docs/s3/encryption/#sse-kms); the `x-amz-server-side-encryption-aws-kms-key-id`, `-context` and `-bucket-key-enabled` fields work as on `PutObject`.
 - `x-amz-server-side-encryption-customer-algorithm`, `x-amz-server-side-encryption-customer-key` and `x-amz-server-side-encryption-customer-key-MD5`: encrypt the object with your own key ([SSE-C](/docs/s3/encryption/)), validated like the matching `PutObject` headers.
 - `tagging`: an XML `Tagging` document, the same body as `PutObjectTagging`. It sets the object's [tags](/docs/s3/tagging/).
 - `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date` and `x-amz-object-lock-legal-hold`: set the object's retention and legal hold, as on `PutObject`. The bucket must have Object Lock enabled.

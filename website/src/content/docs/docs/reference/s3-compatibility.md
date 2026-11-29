@@ -14,7 +14,7 @@ This page answers "does Hangar support this S3 feature?". Each row has one statu
 | SigV4 in the `Authorization` header | Supported | `host` and every `x-amz-*` header must be signed |
 | SigV4 presigned URLs | Supported | Any operation. `X-Amz-Expires` up to 604800 seconds |
 | `aws-chunked` streaming payloads | Supported | Signed and unsigned, with trailing checksums |
-| POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. SSE-S3, SSE-C, `tagging`, Object Lock and `success_action_redirect` fields. See [POST policy](/docs/s3/post-policy/) |
+| POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. SSE-S3, SSE-KMS, SSE-C, `tagging`, Object Lock and `success_action_redirect` fields. See [POST policy](/docs/s3/post-policy/) |
 | Anonymous access | Partial | `GET` and `HEAD` on public buckets only |
 | SigV2 | Not supported | |
 | IAM, STS, temporary credentials | Not supported | Access keys have `read`, `write`, `delete`, `admin` permissions and an optional bucket list |
@@ -39,7 +39,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetBucketCors` / `PutBucketCors` / `DeleteBucketCors` | Supported | Preflight `OPTIONS` included. One `*` per `AllowedOrigin` matches any text, so `https://*.example.com` also matches `https://a.b.example.com`. `Access-Control-Allow-Credentials: true` is sent when the matching origin is not `*`. Preflight errors use the AWS codes and messages. See [CORS](/docs/s3/cors/) |
 | `GetBucketCors` / `PutBucketCors` / `DeleteBucketCors` | Supported | Preflight `OPTIONS` included. One `*` per `AllowedOrigin` matches any text, so `https://*.example.com` also matches `https://a.b.example.com`. `Access-Control-Allow-Credentials` is never sent. See [CORS](/docs/s3/cors/) |
 | `GetBucketLifecycleConfiguration` / `PutBucketLifecycleConfiguration` / `DeleteBucketLifecycle` | Supported | Prefix, tag, object size and `And` filters, `Expiration` (`Days`, `Date`, `ExpiredObjectDeleteMarker`), `NoncurrentVersionExpiration` and `AbortIncompleteMultipartUpload`. `Transition` and `NoncurrentVersionTransition` are rejected with `400 InvalidStorageClass`. See [Lifecycle](/docs/s3/lifecycle/) |
-| `GetBucketEncryption` / `PutBucketEncryption` / `DeleteBucketEncryption` | Partial | `AES256` only, no `aws:kms`. Applied to every write without its own SSE headers: PutObject, CopyObject, CreateMultipartUpload, POST policy uploads and native API uploads. See [Bucket encryption](/docs/s3/bucket-encryption/) |
+| `GetBucketEncryption` / `PutBucketEncryption` / `DeleteBucketEncryption` | Supported | `AES256` or `aws:kms` with `KMSMasterKeyID`; `BucketKeyEnabled` is stored and returned. Applied to every write without its own SSE headers: PutObject, CopyObject, CreateMultipartUpload, POST policy uploads and native API uploads. See [Bucket encryption](/docs/s3/bucket-encryption/) |
 | `GetObjectLockConfiguration` / `PutObjectLockConfiguration` | Supported | Requires versioning (`409 InvalidBucketState` otherwise). Cannot be turned off once on. See [Object Lock](/docs/s3/object-lock/) |
 | `GetBucketLogging` / `PutBucketLogging` | Supported | An empty `BucketLoggingStatus` turns logging off. See [Bucket logging](/docs/s3/bucket-logging/) |
 | `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Supported | `IndexDocument`, `ErrorDocument`, `RedirectAllRequestsTo` and `RoutingRules`. See [Static website](/docs/s3/website/) |
@@ -58,7 +58,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 
 | Operation | Status | Notes |
 |-----------|--------|-------|
-| `PutObject` | Supported | SSE-S3, SSE-C, checksums, tags, Object Lock headers, user metadata and content headers. `If-Match` and `If-None-Match` preconditions |
+| `PutObject` | Supported | SSE-S3, SSE-KMS, SSE-C, checksums, tags, Object Lock headers, user metadata and content headers. `If-Match` and `If-None-Match` preconditions |
 | `GetObject` | Supported | Single `Range`, `partNumber`, conditional headers, `response-*` overrides, `versionId` |
 | `HeadObject` | Supported | Same headers as `GetObject`, including `Range` and `partNumber` |
 | `DeleteObject` | Supported | Versioning-aware. Deleting the current version by `versionId` makes the newest remaining version current. `If-Match` precondition |
@@ -99,7 +99,9 @@ See [Encryption](/docs/s3/encryption/).
 | `x-amz-server-side-encryption: AES256` | Supported | PutObject, CopyObject, CreateMultipartUpload. Echoed on reads. Needs a master key |
 | `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` | Supported | PutObject, GetObject, HeadObject, UploadPart, CopyObject destination |
 | `x-amz-copy-source-server-side-encryption-customer-*` | Supported | CopyObject and UploadPartCopy source |
-| `x-amz-server-side-encryption: aws:kms` and `x-amz-server-side-encryption-aws-kms-key-id` | Not supported | Rejected with `400` |
+| `x-amz-server-side-encryption: aws:kms`, `x-amz-server-side-encryption-aws-kms-key-id` | Supported | PutObject, CopyObject, CreateMultipartUpload, POST policy. Key id, `alias/<id>` or key ARN. Keys are managed by Hangar, no external KMS. Echoed on reads. Needs a master key. See [KMS keys](/docs/operate/kms-keys/) |
+| `x-amz-server-side-encryption-context`, `x-amz-server-side-encryption-bucket-key-enabled` | Supported | Stored with the object and echoed back; they do not change how the object is encrypted |
+| `x-amz-server-side-encryption: aws:kms:dsse` | Not supported | Rejected with `400` |
 
 ### Checksums
 

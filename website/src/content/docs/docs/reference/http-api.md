@@ -35,7 +35,7 @@ Every `/admin` route requires `Authorization: Bearer <admin token>`. Set the tok
 | Missing or malformed `Authorization` header | `401` |
 | Wrong token | `401` `Unauthorized` |
 
-Admin request bodies are limited to 1 MiB; larger bodies get `413` `Request body too large`. Changes to buckets, bucket configuration, tokens, S3 keys, SSE keys and lifecycle runs are recorded in the [audit log](/docs/operate/audit/) when it is enabled.
+Admin request bodies are limited to 1 MiB; larger bodies get `413` `Request body too large`. Changes to buckets, bucket configuration, tokens, S3 keys, SSE keys, KMS keys and lifecycle runs are recorded in the [audit log](/docs/operate/audit/) when it is enabled.
 
 The examples below read the admin token from the shell:
 
@@ -71,7 +71,7 @@ These routes set the same configuration as the matching S3 subresources, with JS
 
 | Path | Methods | Body | Feature page |
 |------|---------|------|--------------|
-| `/admin/buckets/:bucket/encryption`  | `PUT` `GET` `DELETE` | `{"algorithm": "AES256"}` | [Bucket encryption](/docs/s3/bucket-encryption/) |
+| `/admin/buckets/:bucket/encryption`  | `PUT` `GET` `DELETE` | `{"algorithm": "aws:kms", "kms_key_id": "app", "bucket_key_enabled": true}` | [Bucket encryption](/docs/s3/bucket-encryption/) |
 | `/admin/buckets/:bucket/object-lock` | `PUT` `GET` | `{"enabled": true, "default_retention": {"mode": "GOVERNANCE", "days": 30}}` | [Object Lock](/docs/s3/object-lock/) |
 | `/admin/buckets/:bucket/website`     | `PUT` `GET` `DELETE` | `{"index_document": "index.html", "error_document": "404.html"}` | [Static website](/docs/s3/website/) |
 | `/admin/buckets/:bucket/logging`     | `PUT` `GET` `DELETE` | `{"target_bucket": "logs", "target_prefix": "photos/"}` | [Bucket logging](/docs/s3/bucket-logging/) |
@@ -81,7 +81,7 @@ These routes set the same configuration as the matching S3 subresources, with JS
 | `/admin/buckets/:bucket/policy`   | `PUT` `GET` `DELETE` | The policy JSON document itself | [Bucket policies](/docs/s3/bucket-policies/) |
 | `/admin/buckets/:bucket/public-access-block`   | `PUT` `GET` `DELETE` | `{"block_public_acls": true, "ignore_public_acls": true, "block_public_policy": true, "restrict_public_buckets": true}` | [Public Access Block](/docs/s3/bucket-policies/#public-access-block) |
 
-Encryption accepts only `AES256`. Object Lock needs versioning on the bucket first (`409` otherwise) and has no `DELETE`. `default_retention` also accepts `years` instead of `days`. CORS rules also take `id`, `allowed_headers`, `expose_headers` and `max_age_seconds`. Lifecycle rules also take `tags`, `object_size_greater_than`, `object_size_less_than`, `expiration_date`, `expired_object_delete_marker`, `noncurrent_days`, `newer_noncurrent_versions` and `abort_multipart_after_days`.
+Encryption accepts `AES256` or `aws:kms`; `kms_key_id` and `bucket_key_enabled` apply to `aws:kms`. Object Lock needs versioning on the bucket first (`409` otherwise) and has no `DELETE`. `default_retention` also accepts `years` instead of `days`. CORS rules also take `id`, `allowed_headers`, `expose_headers` and `max_age_seconds`. Lifecycle rules also take `tags`, `object_size_greater_than`, `object_size_less_than`, `expiration_date`, `expired_object_delete_marker`, `noncurrent_days`, `newer_noncurrent_versions` and `abort_multipart_after_days`.
 
 ## Admin: bucket tokens
 
@@ -142,6 +142,19 @@ See [Key rotation](/docs/operate/key-rotation/) for the workflow.
 | `PUT`  | `/admin/sse/keys/:id/activate` | Make an existing key active |
 
 Existing objects stay readable with the key that encrypted them; new writes use the active key.
+
+## Admin: KMS keys
+
+See [KMS keys](/docs/operate/kms-keys/) for the workflow.
+
+| Method | Path                             | Body | Purpose |
+|--------|----------------------------------|------|---------|
+| `POST` | `/admin/kms/keys`                | `{"id"?, "description"?}` | Create a key; `201` with the key, `409` if the id exists |
+| `GET`  | `/admin/kms/keys`                | | List keys (`id`, `description`, `created_at`, `enabled`) |
+| `POST` | `/admin/kms/keys/:id/enable`     | | Enable a key |
+| `POST` | `/admin/kms/keys/:id/disable`    | | Disable a key: reads and writes that need it fail |
+
+An unknown id answers `404`. URL-encode an id that contains `/`. Without a master key, creating a key answers `503`.
 
 ## Admin: lifecycle and audit
 

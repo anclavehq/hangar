@@ -27,7 +27,7 @@ const features = [
 	{
 		label: "Security",
 		title: "Encrypted at rest",
-		body: "SSE-S3 with a rotatable server keyring and SSE-C with customer keys, both AES-256-GCM. Scoped bucket tokens and S3 keys.",
+		body: "SSE-S3 with a rotatable server keyring, SSE-KMS with named keys and SSE-C with customer keys, all AES-256-GCM. Scoped bucket tokens and S3 keys.",
 	},
 	{
 		label: "Operations",
@@ -41,7 +41,7 @@ const compatibility = [
 	"Multipart uploads and UploadPartCopy",
 	"Versioning and Object Lock",
 	"Lifecycle rules and CORS",
-	"SSE-S3 and SSE-C",
+	"SSE-S3, SSE-KMS and SSE-C",
 	"Static website hosting",
 ] as const;
 ---

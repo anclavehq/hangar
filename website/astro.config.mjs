@@ -134,6 +134,7 @@ export default defineConfig({
             page("Integrity scrub", "operate/scrub"),
             page("Disk safeguards", "operate/disk-safeguards"),
             page("Encryption key rotation", "operate/key-rotation"),
+            page("KMS keys", "operate/kms-keys"),
             page("Audit log", "operate/audit"),
             page("Metrics", "operate/metrics"),
           ],

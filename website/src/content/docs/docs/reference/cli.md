@@ -72,7 +72,7 @@ Manage buckets and their configuration. Every `bucket` subcommand takes `--serve
 
 | Command | Arguments and flags | Description |
 |---------|---------------------|-------------|
-| `bucket encryption set` | `[--algorithm AES256]` `[--kms-key-id ID]` `<bucket>` | Set default encryption. Only `AES256` is accepted. `--kms-key-id` is stored but not used |
+| `bucket encryption set` | `[--algorithm AES256\|aws:kms]` `[--kms-key-id ID]` `[--bucket-key-enabled]` `<bucket>` | Set default encryption. `--kms-key-id` names the KMS key for `aws:kms` (default `hangar-default`) |
 | `bucket encryption get` | `<bucket>` | Show default encryption |
 | `bucket encryption delete` | `<bucket>` | Remove default encryption |
 
@@ -192,6 +192,17 @@ Manage SSE-S3 keys. Every subcommand takes `--server`. See [Key rotation](/docs/
 | `sse list` | | List keys and show which one is active |
 | `sse rotate` | | Generate a new key and make it active |
 | `sse activate` | `<key-id>` | Make an existing key active |
+
+## kms
+
+Manage SSE-KMS keys. Every subcommand takes `--server`. See [KMS keys](/docs/operate/kms-keys/).
+
+| Command | Arguments | Description |
+|---------|-----------|-------------|
+| `kms create` | `[--description TEXT]` `[key-id]` | Create a key. Without an id, a UUID is generated |
+| `kms list` | | List keys and whether each is enabled |
+| `kms enable` | `<key-id>` | Enable a key |
+| `kms disable` | `<key-id>` | Disable a key: objects encrypted with it can no longer be read or written |
 
 ## audit
 
