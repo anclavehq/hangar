@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
@@ -27,13 +28,16 @@ const (
 )
 
 type S3Key struct {
-	AccessKeyID   string   `json:"access_key_id"`
-	SecretKey     string   `json:"secret_key"`
-	Permissions   []string `json:"permissions"`
-	Buckets       []string `json:"buckets"`
-	CreatedAt     int64    `json:"created_at"`
-	SecretWrapped bool     `json:"secret_wrapped,omitempty"`
+	AccessKeyID    string   `json:"access_key_id"`
+	SecretKey      string   `json:"secret_key"`
+	Permissions    []string `json:"permissions"`
+	Buckets        []string `json:"buckets"`
+	CreatedAt      int64    `json:"created_at"`
+	SecretWrapped  bool     `json:"secret_wrapped,omitempty"`
+	BucketsRevoked bool     `json:"buckets_revoked,omitempty"`
 }
+
+var s3KeyWriteMu sync.Mutex
 
 func storeS3Key(db *database.PebbleDB, key *S3Key) error {
 	storedSecret, wrapped := wrapSecret(key.SecretKey)
@@ -133,6 +137,9 @@ func UpdateS3Key(id string, perms, buckets []string) (*S3Key, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
+	s3KeyWriteMu.Lock()
+	defer s3KeyWriteMu.Unlock()
+
 	key, err := GetS3Key(id)
 	if err != nil {
 		return nil, err
@@ -144,6 +151,7 @@ func UpdateS3Key(id string, perms, buckets []string) (*S3Key, error) {
 
 	key.Permissions = perms
 	key.Buckets = buckets
+	key.BucketsRevoked = false
 
 	if err := storeS3Key(db, key); err != nil {
 		return nil, err
@@ -212,6 +220,10 @@ func RevokeS3Key(id string) error {
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
+
+	s3KeyWriteMu.Lock()
+	defer s3KeyWriteMu.Unlock()
+
 	exists, err := db.Exist(s3KeyKey(id))
 	if err != nil {
 		return err
@@ -253,6 +265,9 @@ func ListS3Keys() ([]S3Key, error) {
 }
 
 func (k *S3Key) AllowsBucket(bucket string) bool {
+	if k.BucketsRevoked {
+		return false
+	}
 	if len(k.Buckets) == 0 {
 		return true
 	}

@@ -136,16 +136,18 @@ func TestS3KeyAllowsBucket(t *testing.T) {
 	tests := []struct {
 		name    string
 		buckets []string
+		revoked bool
 		bucket  string
 		want    bool
 	}{
 		{name: "wildcard empty", buckets: nil, bucket: "any", want: true},
 		{name: "match", buckets: []string{"a", "b"}, bucket: "b", want: true},
 		{name: "miss", buckets: []string{"a", "b"}, bucket: "c", want: false},
+		{name: "revoked empty grants nothing", buckets: []string{}, revoked: true, bucket: "any", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			k := &S3Key{Buckets: tt.buckets}
+			k := &S3Key{Buckets: tt.buckets, BucketsRevoked: tt.revoked}
 			if got := k.AllowsBucket(tt.bucket); got != tt.want {
 				t.Fatalf("got=%v want=%v", got, tt.want)
 			}

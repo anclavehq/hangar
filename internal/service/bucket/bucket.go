@@ -11,6 +11,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/storage"
 )
 
@@ -267,8 +268,11 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		return fmt.Errorf("failed to delete bucket metadata: %w", err)
 	}
 
-	if err := db.ApplyBatch(bucketRecordDeletions(req.Name)); err != nil {
-		return fmt.Errorf("delete bucket %s and its configuration: %w", req.Name, err)
+	deleteRecords := func(accessOps []database.BatchOp) error {
+		return db.ApplyBatch(append(bucketRecordDeletions(req.Name), accessOps...))
+	}
+	if err := auth.RevokeBucketAccess(req.Name, deleteRecords); err != nil {
+		return fmt.Errorf("delete bucket %s, its configuration and its credentials: %w", req.Name, err)
 	}
 
 	invalidateLoggingCache(req.Name)

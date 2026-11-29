@@ -20,11 +20,12 @@ type updateS3KeyRequest struct {
 }
 
 type s3KeyResponse struct {
-	AccessKeyID string   `json:"access_key_id"`
-	SecretKey   string   `json:"secret_key,omitempty"`
-	Permissions []string `json:"permissions"`
-	Buckets     []string `json:"buckets"`
-	CreatedAt   int64    `json:"created_at"`
+	AccessKeyID    string   `json:"access_key_id"`
+	SecretKey      string   `json:"secret_key,omitempty"`
+	Permissions    []string `json:"permissions"`
+	Buckets        []string `json:"buckets"`
+	BucketsRevoked bool     `json:"buckets_revoked,omitempty"`
+	CreatedAt      int64    `json:"created_at"`
 }
 
 func CreateS3Key(c *fiber.Ctx) error {
@@ -69,10 +70,11 @@ func ListS3Keys(c *fiber.Ctx) error {
 	out := make([]s3KeyResponse, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, s3KeyResponse{
-			AccessKeyID: k.AccessKeyID,
-			Permissions: k.Permissions,
-			Buckets:     k.Buckets,
-			CreatedAt:   k.CreatedAt,
+			AccessKeyID:    k.AccessKeyID,
+			Permissions:    k.Permissions,
+			Buckets:        k.Buckets,
+			BucketsRevoked: k.BucketsRevoked,
+			CreatedAt:      k.CreatedAt,
 		})
 	}
 	return response.JSON(c, fiber.Map{"keys": out, "count": len(out)})

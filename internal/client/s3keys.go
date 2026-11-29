@@ -16,11 +16,12 @@ type UpdateS3KeyRequest struct {
 }
 
 type S3KeyResponse struct {
-	AccessKeyID string   `json:"access_key_id"`
-	SecretKey   string   `json:"secret_key,omitempty"`
-	Permissions []string `json:"permissions"`
-	Buckets     []string `json:"buckets"`
-	CreatedAt   int64    `json:"created_at"`
+	AccessKeyID    string   `json:"access_key_id"`
+	SecretKey      string   `json:"secret_key,omitempty"`
+	Permissions    []string `json:"permissions"`
+	Buckets        []string `json:"buckets"`
+	BucketsRevoked bool     `json:"buckets_revoked,omitempty"`
+	CreatedAt      int64    `json:"created_at"`
 }
 
 type ListS3KeysResponse struct {
