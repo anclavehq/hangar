@@ -37,6 +37,10 @@ func (st *stream) Deliver(ctx context.Context, rec events.Record) error {
 		return err
 	}
 
+	if err := st.connect(ctx); err != nil {
+		return err
+	}
+
 	switch rec.Name {
 	case events.ObjectRemovedDelete, events.LifecycleExpirationDelete:
 		return st.replicateVersionDelete(ctx, cfg, rec.Key, rec.VersionID)
@@ -86,7 +90,7 @@ func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *stor
 
 	var err error
 	if m.IsDeleteMarker {
-		_, err = st.client.deleteObject(ctx, m.Key, "", replicaHeaders(m))
+		_, err = st.conn().deleteObject(ctx, m.Key, "", replicaHeaders(m))
 	} else {
 		err = st.putVersion(ctx, rule, m)
 	}
@@ -152,7 +156,7 @@ func (st *stream) replicateVersionDelete(ctx context.Context, cfg bucket.Replica
 		return events.ErrSkip
 	}
 
-	_, err := st.client.deleteObject(ctx, key, versionID, nil)
+	_, err := st.conn().deleteObject(ctx, key, versionID, nil)
 	if status := remoteStatus(err); err != nil && status != http.StatusNotFound && status != http.StatusBadRequest {
 		st.counters.failed.Add(1)
 		st.recordError(fmt.Errorf("delete %s@%s: %w", key, versionID, err))
@@ -225,7 +229,7 @@ func (st *stream) putVersion(ctx context.Context, rule bucket.ReplicationRule, m
 	for name, values := range replicaHeaders(m) {
 		headers[name] = values
 	}
-	if _, err := st.client.putObject(ctx, m.Key, obj.Reader, m.Size, headers); err != nil {
+	if _, err := st.conn().putObject(ctx, m.Key, obj.Reader, m.Size, headers); err != nil {
 		return err
 	}
 	st.counters.bytesSent.Add(uint64(m.Size))
@@ -237,19 +241,19 @@ func partSize(size int64) int64 {
 }
 
 func (st *stream) putMultipart(ctx context.Context, m *storage.Metadatas, body io.Reader, headers http.Header) error {
-	uploadID, err := st.client.createMultipart(ctx, m.Key, headers)
+	uploadID, err := st.conn().createMultipart(ctx, m.Key, headers)
 	if err != nil {
 		return err
 	}
 
 	parts, err := st.uploadParts(ctx, m, uploadID, body)
 	if err == nil {
-		_, err = st.client.completeMultipart(ctx, m.Key, uploadID, parts, replicaHeaders(m))
+		_, err = st.conn().completeMultipart(ctx, m.Key, uploadID, parts, replicaHeaders(m))
 	}
 	if err != nil {
 		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), targetCheckTimeout)
 		defer cancel()
-		return errors.Join(err, st.client.abortMultipart(abortCtx, m.Key, uploadID))
+		return errors.Join(err, st.conn().abortMultipart(abortCtx, m.Key, uploadID))
 	}
 	return nil
 }
@@ -260,7 +264,7 @@ func (st *stream) uploadParts(ctx context.Context, m *storage.Metadatas, uploadI
 	var parts []completedPartXML
 	for offset, number := int64(0), 1; offset < m.Size; offset, number = offset+size, number+1 {
 		length := min(size, m.Size-offset)
-		etag, err := st.client.uploadPart(ctx, m.Key, uploadID, number, io.LimitReader(body, length), length, nil)
+		etag, err := st.conn().uploadPart(ctx, m.Key, uploadID, number, io.LimitReader(body, length), length, nil)
 		if err != nil {
 			return nil, fmt.Errorf("part %d of %s: %w", number, m.Key, err)
 		}

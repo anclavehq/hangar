@@ -36,6 +36,9 @@ type RemoteTarget struct {
 	AccessKeyID  string `json:"access_key_id"`
 	SealedSecret []byte `json:"sealed_secret"`
 	CreatedAt    int64  `json:"created_at"`
+
+	SecretKeyID     string `json:"secret_key_id,omitempty"`
+	SealedSecretKey []byte `json:"sealed_secret_key,omitempty"`
 }
 
 func (t RemoteTarget) ARN() string {
@@ -309,6 +312,29 @@ func AddRemoteTarget(name string, target RemoteTarget) error {
 	}
 
 	return putRemoteTargets(name, append(slices.Clone(targets), target))
+}
+
+// UpdateRemoteTarget applies change to the stored target and writes it back when change
+// reports a modification.
+func UpdateRemoteTarget(name, id string, change func(*RemoteTarget) bool) error {
+	unlock := lockBucket(name)
+	defer unlock()
+
+	targets, err := ListRemoteTargets(name)
+	if err != nil {
+		return err
+	}
+
+	i := slices.IndexFunc(targets, func(t RemoteTarget) bool { return t.ID == id })
+	if i < 0 {
+		return fmt.Errorf("%w: %s", ErrRemoteTargetNotFound, id)
+	}
+
+	updated := slices.Clone(targets)
+	if !change(&updated[i]) {
+		return nil
+	}
+	return putRemoteTargets(name, updated)
 }
 
 func RemoveRemoteTarget(name, id string) error {

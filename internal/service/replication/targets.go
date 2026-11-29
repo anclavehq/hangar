@@ -81,7 +81,7 @@ func AddTarget(ctx context.Context, bucketName string, in TargetInput) (TargetVi
 		return TargetView{}, err
 	}
 
-	sealed, err := sealSecret(bucketName, id, in.SecretKey)
+	sealed, err := sealSecret(ctx, bucketName, id, in.SecretKey)
 	if err != nil {
 		return TargetView{}, err
 	}
@@ -92,11 +92,11 @@ func AddTarget(ctx context.Context, bucketName string, in TargetInput) (TargetVi
 		TargetBucket: in.TargetBucket,
 		Region:       in.Region,
 		AccessKeyID:  in.AccessKeyID,
-		SealedSecret: sealed,
 		CreatedAt:    time.Now().UnixMilli(),
 	}
+	sealed.applyTo(&target)
 
-	client, err := clientFor(bucketName, target, http.DefaultClient)
+	client, err := newS3Client(target, in.SecretKey, http.DefaultClient)
 	if err != nil {
 		return TargetView{}, err
 	}
@@ -131,15 +131,18 @@ func RemoveTarget(bucketName, id string) error {
 	return bucket.RemoveRemoteTarget(bucketName, id)
 }
 
-func clientFor(bucketName string, target bucket.RemoteTarget, httpClient *http.Client) (*s3Client, error) {
+func clientFor(ctx context.Context, bucketName string, target bucket.RemoteTarget, httpClient *http.Client) (*s3Client, error) {
+	secret, err := resolveSecret(ctx, bucketName, target)
+	if err != nil {
+		return nil, err
+	}
+	return newS3Client(target, secret, httpClient)
+}
+
+func newS3Client(target bucket.RemoteTarget, secret string, httpClient *http.Client) (*s3Client, error) {
 	endpoint, err := parseEndpoint(target.Endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("target %s: %w", target.ID, err)
-	}
-
-	secret, err := openSecret(bucketName, target.ID, target.SealedSecret)
-	if err != nil {
-		return nil, err
 	}
 
 	return &s3Client{

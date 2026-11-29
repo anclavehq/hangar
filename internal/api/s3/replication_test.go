@@ -15,6 +15,7 @@ import (
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/replication"
+	"github.com/sowahq/hangar/internal/service/sse"
 )
 
 func declareReplicationTarget(t *testing.T, sourceBucket string) replication.TargetView {
@@ -229,5 +230,27 @@ func TestBucketReplicationManagementRequiresAdmin(t *testing.T) {
 				t.Fatalf("admin delete status=%d body=%s", status, resp)
 			}
 		})
+	}
+}
+
+func TestPutBucketReplicationWithUnreachableKMSReturns503(t *testing.T) {
+	s := newVersionedReplicaTarget(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "src"}); err != nil {
+		t.Fatalf("create src: %v", err)
+	}
+	if _, err := bucket.UpdateVersioning("src", true); err != nil {
+		t.Fatalf("version src: %v", err)
+	}
+	target := declareReplicationTarget(t, "src")
+
+	sse.Install(unreachableKMS{})
+	t.Cleanup(func() { sse.Install(nil) })
+
+	resp, raw := s.doWithHeaders(t, http.MethodPut, "/src", "replication=", replicationBody(target.ARN), nil)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(raw), "<Code>ServiceUnavailable</Code>") {
+		t.Fatalf("status=%d body=%s want 503 ServiceUnavailable", resp.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), "vault") {
+		t.Fatalf("error body exposes KMS details: %s", raw)
 	}
 }

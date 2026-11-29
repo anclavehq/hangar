@@ -88,6 +88,7 @@ type harness struct {
 	svc     *replication.Service
 	cancel  context.CancelFunc
 	target  replication.TargetView
+	secret  string
 	dataDir string
 }
 
@@ -175,16 +176,29 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWithKMS(t, nil)
+}
+
+// newHarnessWithKMS runs the harness without a master key on the KMS backend that install
+// returns; a nil install keeps the built-in KMS and a master key.
+func newHarnessWithKMS(t *testing.T, install func(t *testing.T) sse.Backend) *harness {
+	t.Helper()
 
 	dataDir := setupServerConfig(t)
-	master := make([]byte, 32)
-	if _, err := rand.Read(master); err != nil {
-		t.Fatalf("rand: %v", err)
-	}
-	config.SetMasterKeyForTest(master)
-	t.Cleanup(func() { config.SetMasterKeyForTest(nil) })
-	if err := sse.Bootstrap(master); err != nil {
-		t.Fatalf("sse bootstrap: %v", err)
+	if install == nil {
+		master := make([]byte, 32)
+		if _, err := rand.Read(master); err != nil {
+			t.Fatalf("rand: %v", err)
+		}
+		config.SetMasterKeyForTest(master)
+		t.Cleanup(func() { config.SetMasterKeyForTest(nil) })
+		if err := sse.Bootstrap(master); err != nil {
+			t.Fatalf("sse bootstrap: %v", err)
+		}
+	} else {
+		config.SetMasterKeyForTest(nil)
+		sse.Install(install(t))
+		t.Cleanup(func() { sse.Install(nil) })
 	}
 
 	for _, name := range []string{srcBucket, dstBucket} {
@@ -214,7 +228,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("AddTarget: %v", err)
 	}
 
-	h := &harness{t: t, proxy: proxy, target: target, dataDir: dataDir}
+	h := &harness{t: t, proxy: proxy, target: target, secret: key.SecretKey, dataDir: dataDir}
 	h.openOutbox()
 	h.start()
 	t.Cleanup(func() {

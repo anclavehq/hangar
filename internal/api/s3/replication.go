@@ -260,8 +260,8 @@ func replicationWriteError(c *fiber.Ctx, name string, err error) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
 	case errors.Is(err, replication.ErrTargetUnreachable):
 		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", err.Error(), "/"+name)
-	case errors.Is(err, replication.ErrMasterKeyMissing):
-		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", err.Error(), "/"+name)
+	case errors.Is(err, replication.ErrMasterKeyMissing), errors.Is(err, replication.ErrSecretKMS):
+		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The KMS could not open the remote target secret; retry later", "/"+name)
 	}
 	return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 }

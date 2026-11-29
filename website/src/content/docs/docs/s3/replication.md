@@ -9,7 +9,7 @@ Replication is one-way and asynchronous: a write is acknowledged on the source f
 
 ## Before you start
 
-- The server needs a master key (`[security] master_key_b64` or `HANGAR_MASTER_KEY`, see [Configuration](/docs/configure/configuration/)). Hangar uses it to protect the target secret key; without it, declaring a target answers `503`.
+- Hangar seals the target secret key through the [KMS backend](/docs/operate/kms-keys/) with its default key, bound to the bucket and the target. With the built-in backend this needs a master key (`[security] master_key_b64` or `HANGAR_MASTER_KEY`, see [Configuration](/docs/configure/configuration/)); Vault and KES need none. When the KMS cannot be reached, declaring a target or setting rules answers `503`, and replication waits and retries until the KMS is back: no change is lost.
 - Versioning must be enabled on the source bucket and on the target bucket. Hangar checks both when you set the rules.
 - On the target, create an access key that can write to the target bucket. On a Hangar target, give it the `read`, `write`, `delete` and `replication` permissions; `replication` lets the target keep the source version ids (see [Version ids](#version-ids)).
 
@@ -203,7 +203,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 - Permanent version deletions can only be matched on a Hangar target, which shares the source version ids.
 - An object sent as a multipart upload gets a different ETag on the target.
 - Changing a rule only starts an existing-object pass for a target the bucket did not replicate to before; run a resync to cover the others.
-- The master key protects the target secret keys. If you change the master key, remove and add the targets again.
+- Targets declared before secrets were sealed through the KMS stay readable with the master key. Hangar re-seals each one through the KMS the first time it opens it, so keep the master key until every target has replicated once. Changing the KMS default key does not affect existing targets: the key that sealed them must stay available.
 - Deleting the bucket removes its targets, rules and resync progress.
 
 Next: watch your server with [Metrics](/docs/operate/metrics/).

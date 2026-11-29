@@ -194,6 +194,10 @@ func (st *stream) resyncFromCursor(ctx context.Context) error {
 		return err
 	}
 
+	if err := st.awaitConnect(ctx); err != nil {
+		return err
+	}
+
 	probe := &remoteProbe{}
 	for ctx.Err() == nil {
 		var groups [][]*storage.Metadatas
@@ -272,7 +276,7 @@ func (st *stream) resyncKey(ctx context.Context, cfg bucket.ReplicationConfigura
 // current version of each key can be compared, by key.
 func (st *stream) presentOnTarget(ctx context.Context, probe *remoteProbe, m *storage.Metadatas, isCurrent bool) (bool, error) {
 	if !probe.foreign {
-		head, err := st.client.headObject(ctx, m.Key, m.VersionID)
+		head, err := st.conn().headObject(ctx, m.Key, m.VersionID)
 		switch status := remoteStatus(err); {
 		case err == nil:
 			return sameVersion(head, m), nil
@@ -289,7 +293,7 @@ func (st *stream) presentOnTarget(ctx context.Context, probe *remoteProbe, m *st
 		return true, nil
 	}
 
-	head, err := st.client.headObject(ctx, m.Key, "")
+	head, err := st.conn().headObject(ctx, m.Key, "")
 	switch status := remoteStatus(err); {
 	case err == nil:
 		return !m.IsDeleteMarker && sameVersion(head, m), nil

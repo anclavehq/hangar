@@ -57,7 +57,7 @@ func checkRuleTargets(ctx context.Context, bucketName string, cfg bucket.Replica
 		if err != nil {
 			return err
 		}
-		client, err := clientFor(bucketName, target, http.DefaultClient)
+		client, err := clientFor(ctx, bucketName, target, http.DefaultClient)
 		if err != nil {
 			return err
 		}

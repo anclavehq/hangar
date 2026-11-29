@@ -142,7 +142,7 @@ func replicationError(c *fiber.Ctx, err error) error {
 		return response.Error(c, fiber.StatusBadRequest, err.Error())
 	case errors.Is(err, replication.ErrTargetUnreachable):
 		return response.Error(c, fiber.StatusBadGateway, err.Error())
-	case errors.Is(err, replication.ErrMasterKeyMissing), errors.Is(err, replication.ErrServiceStopped):
+	case errors.Is(err, replication.ErrMasterKeyMissing), errors.Is(err, replication.ErrSecretKMS), errors.Is(err, replication.ErrServiceStopped):
 		return response.Error(c, fiber.StatusServiceUnavailable, err.Error())
 	}
 	return response.InternalError(c, err)

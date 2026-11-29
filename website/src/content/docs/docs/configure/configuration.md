@@ -175,7 +175,7 @@ The S3 API runs on its own listener. `region` is the region clients must sign re
 
 ### `[security]`
 
-The master key protects the keys of the built-in KMS backend. With that backend and no master key, an upload that asks for SSE-S3 or SSE-KMS gets `503`. SSE-C does not need it, and neither do the Vault and KES backends. When a master key is set, Hangar also encrypts the S3 key secrets it stores. [Replication](/docs/s3/replication/) targets need it, whatever the KMS backend, to protect their secret keys. See [Encryption key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
+The master key protects the keys of the built-in KMS backend. With that backend and no master key, an upload that asks for SSE-S3 or SSE-KMS gets `503`. SSE-C does not need it, and neither do the Vault and KES backends. When a master key is set, Hangar also encrypts the S3 key secrets it stores. [Replication](/docs/s3/replication/) target secret keys are sealed through the KMS backend, so they need the master key only with the built-in backend. See [Encryption key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
 
 ### `[kms]`
 

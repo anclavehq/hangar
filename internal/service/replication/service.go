@@ -217,16 +217,12 @@ func (s *Service) ensureStream(bucketName, arn string) (*stream, bool, error) {
 		return st, false, nil
 	}
 
-	client, err := clientFor(bucketName, target, s.http)
-	if err != nil {
-		return nil, false, err
-	}
 	sub, err := s.outbox.Subscribe(name)
 	if err != nil {
 		return nil, false, fmt.Errorf("subscribe replication of %s to %s: %w", bucketName, arn, err)
 	}
 
-	st := newStream(s, name, bucketName, target, client, sub)
+	st := newStream(s, name, bucketName, target, sub)
 	s.streams[name] = st
 	return st, true, nil
 }
@@ -304,8 +300,10 @@ type stream struct {
 	name   string
 	bucket string
 	target bucket.RemoteTarget
-	client *s3Client
 	sub    *events.Subscription
+
+	clientMu sync.Mutex
+	client   *s3Client
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -319,8 +317,8 @@ type stream struct {
 	resync resyncRunner
 }
 
-func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget, client *s3Client, sub *events.Subscription) *stream {
-	st := &stream{svc: svc, name: name, bucket: bucketName, target: target, client: client, sub: sub}
+func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget, sub *events.Subscription) *stream {
+	st := &stream{svc: svc, name: name, bucket: bucketName, target: target, sub: sub}
 	st.resync.stream = st
 	return st
 }
@@ -331,6 +329,58 @@ func (st *stream) run(ctx context.Context) {
 	}
 	events.Consume(ctx, st.sub, st, st.svc.consumerOptions())
 	st.resync.wait()
+}
+
+// connect opens the target secret on first use rather than at startup, so an unreachable KMS
+// delays replication instead of failing the server.
+func (st *stream) connect(ctx context.Context) error {
+	st.clientMu.Lock()
+	defer st.clientMu.Unlock()
+
+	if st.client != nil {
+		return nil
+	}
+
+	target, err := bucket.RemoteTargetByARN(st.bucket, st.target.ARN())
+	if err != nil {
+		return fmt.Errorf("connect %s: %w", st.name, err)
+	}
+	client, err := clientFor(ctx, st.bucket, target, st.svc.http)
+	if err != nil {
+		err = fmt.Errorf("connect %s: %w", st.name, err)
+		st.recordError(err)
+		return err
+	}
+
+	st.client = client
+	return nil
+}
+
+func (st *stream) awaitConnect(ctx context.Context) error {
+	opts := st.svc.consumerOptions()
+	delay := max(opts.MinBackoff, time.Millisecond)
+	for {
+		err := st.connect(ctx)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+
+		log.Warn().Err(err).Str("consumer", st.name).Msg("replication target not reachable yet, retrying")
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(2*delay, max(opts.MaxBackoff, delay))
+	}
+}
+
+func (st *stream) conn() *s3Client {
+	st.clientMu.Lock()
+	defer st.clientMu.Unlock()
+	return st.client
 }
 
 func (st *stream) stop() {
