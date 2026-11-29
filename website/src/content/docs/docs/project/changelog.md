@@ -1,0 +1,112 @@
+---
+title: Changelog
+description: User-facing changes in each Hangar release, newest first.
+---
+
+Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/sowahq/hangar/releases).
+
+## Unreleased
+
+- Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.
+- Fix: dropping the previous cluster secret after a rotation no longer stops nodes from starting.
+- Fix: `hangar cluster layout apply` sends the admin token, and `cluster anti-entropy run` and `deep-scrub run` no longer time out in the CLI after 30 seconds.
+- Fix: `hangar bucket delete --force` deletes a non-empty bucket; it is refused on buckets with Object Lock.
+- Fix: suspending versioning on a bucket with Object Lock is refused with `409 InvalidBucketState`.
+- Fix: browser POST uploads apply the bucket default encryption.
+- Fix: `UploadPartCopy` with a range past the end of the source returns `400 InvalidArgument`, as on AWS S3, instead of `500`.
+- Fix: write operations (CreateBucket, PutObject, UploadPart, bucket configuration PUTs) now return an empty body, so current AWS CLI and SDK versions no longer report a spurious 500.
+- Feature: `hangar healthcheck` command and an unauthenticated `GET /healthz` probe; the Docker image is now a minimal scratch-based image that uses it.
+- Feature: CRC64NVME checksums.
+- Feature: object keys are percent-decoded as on AWS S3. Single-node servers migrate keys stored in escaped form on first start; when both forms exist, both objects are kept.
+- Feature: per-bucket usage is tracked continuously, so quota checks no longer scan the bucket.
+- Feature: storage stalls and background errors are logged.
+- Fix: listings hide keys and prefixes whose latest version is a delete marker.
+- Fix: the server refuses to start with an invalid configuration or master key.
+- Fix: bucket tokens use a faster hash; existing tokens are upgraded on first use.
+- Fix: the S3 and HTTP listeners resist slow clients, oversized bodies and handler panics.
+- Fix: shutdown drains in-flight requests and background jobs before closing storage.
+- Fix: background storage work, disk reservations and ingest waits are bounded, and free disk space is reserved so storage never runs out of space mid-write.
+
+## v0.15.0 (2026-09-03)
+
+- Fix: the admin API is denied when no admin token is set, unless `allow_unauthenticated_admin` is turned on. Generated config files are created with mode `0600`.
+- Fix: `/status` hides check details unless the request carries the admin token.
+- Fix: S3 secret keys and the SSE keyring are encrypted at rest with a key derived from the master key.
+- Fix: SSE-C objects are encrypted with a key derived per object.
+- Fix: UploadPart verifies the payload SHA-256 sent by the client.
+- Fix: POST policy uploads require an expiration. Responses carry security headers and internal errors are masked.
+- Fix: `aws-chunked` payloads and XML configuration bodies are size-bounded.
+- Fix: cluster mode requires a CA for mutual TLS, accepts RPC calls only after a verified handshake, rejects replayed handshakes and bounds the chunk size accepted from peers.
+
+## v0.14.0 (2026-07-22)
+
+- Feature: edit the permissions and bucket scope of an S3 key with `hangar s3keys update` or `PATCH /admin/s3keys/:id`.
+
+## v0.13.1-beta (2026-07-22)
+
+- Fix: `Cache-Control` follows bucket visibility: stored value or `public, max-age=3600` on public buckets, `private, no-store` on private buckets.
+
+## v0.13.0-beta (2026-07-22)
+
+- Feature: broader AWS S3 compatibility across listings, versions, conditional requests, multipart uploads and bucket subresources.
+
+## v0.12.1 (2026-07-22)
+
+- Feature: make a bucket public or private with `hangar bucket public` or `PUT /admin/buckets/:bucket/public`.
+- Fix: `hangar bucket create --public` creates a public bucket.
+
+## v0.12.0 (2026-07-22)
+
+- Feature: admin token authentication, a `/healthz` endpoint and native TLS.
+- Feature: the CLI covers the full admin API.
+
+## v0.11.0-beta (2026-05-17)
+
+- Feature (cluster): deep scrub for erasure-coded data.
+- Feature (cluster): shared secret rotation with a primary and a previous secret.
+- Feature (cluster): eager rebalance when the layout changes.
+- Feature (cluster): zone-aware placement.
+
+## v0.10.0-beta (2026-05-17)
+
+- Feature: cluster mode (beta) with replication and erasure coding, seed-based bootstrap, layouts, draining, anti-entropy repair and optional mutual TLS between nodes.
+- Feature: `hangar cluster` commands, including `cluster init` to generate a shared secret and configuration block.
+- Feature: cluster metrics.
+- Feature: scrub reports skipped erasure-coded shards.
+- Fix (cluster): erasure coding is opt-in, draining nodes take no new writes, and anti-entropy rebuilds missing shards.
+
+## v0.9.2 (2026-05-17)
+
+- Feature: static website hosting with anonymous serving on public buckets.
+- Feature: bucket access logging.
+- Feature: virtual-host addressing with `[s3] virtual_host_base`.
+- Feature: bucket and object tagging, `x-amz-tagging` on PutObject and `x-amz-tagging-count` on reads.
+- Feature: POST policy browser uploads.
+- Feature: ListObjects v1, ListObjectVersions, GetObjectAttributes, GetBucketLocation and the bucket versioning XML API.
+- Feature: UploadPartCopy, and copy-source conditional headers on CopyObject and UploadPartCopy.
+- Feature: conditional headers on GET, HEAD and PUT.
+- Feature: ACL, policy, notification and request-payment operations answer as AWS S3 does for an unconfigured bucket.
+- Feature: CLI commands for bucket website, logging, tagging, CORS and lifecycle.
+- Fix: SigV4 signatures for keys containing a literal `%`.
+- Fix: ListObjectsV2 no longer skips a key after a continuation token.
+- Fix: POST policy form fields are case-insensitive and support the `${filename}` key template.
+- Fix: GetObjectAttributes accepts attributes sent as several headers.
+
+## v0.9.1 (2026-05-16)
+
+- Feature: Object Lock with bucket configuration, retention and legal hold, enforced on delete and overwrite.
+- Feature: bucket default encryption.
+- Feature: CLI commands for bucket encryption and Object Lock.
+- Feature: `[storage] sync_writes` setting for metadata write durability.
+
+## v0.9.0 (2026-05-16)
+
+First release.
+
+- S3 API: SigV4 and presigned URLs, `aws-chunked` payloads, core bucket and object operations, HeadBucket, DeleteObjects, CopyObject and multipart uploads.
+- Encryption: SSE-S3 and SSE-C, master key from the config file or the environment, SSE key rotation.
+- Checksums: `x-amz-checksum-*` headers stored and returned.
+- Per-bucket CORS and lifecycle rules.
+- Versioning, quotas, range requests, bucket tokens, S3 access keys and rate limiting.
+- Audit log, Prometheus metrics, integrity scrub, disk-space safeguards and offline backup and restore.
+- Garbage collection and graceful shutdown.

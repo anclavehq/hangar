@@ -1,0 +1,227 @@
+---
+title: HTTP API
+description: Endpoints of the native HTTP API on port 8080, covering health probes, the admin API and token-authenticated object access.
+---
+
+This page lists every route of the native HTTP API, which listens on `[api] bind_addr` (default `:8080`). It serves three things: health probes, the admin API under `/admin`, and a simple object API authenticated with bucket tokens. For S3 clients, use the [S3 API](/docs/reference/s3-api/) on its own port instead.
+
+All JSON errors have the shape `{"error": "<message>"}`. Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. JSON responses also carry `Content-Security-Policy: default-src 'none'`.
+
+When `[rate_limit] enabled = true`, every route except `/healthz` is rate limited per client IP (`[rate_limit] max` requests per `window_sec` seconds). Over the limit, Hangar answers `429` with `Rate limit exceeded`.
+
+## Health
+
+| Method | Path       | Auth | Response |
+|--------|------------|------|----------|
+| `GET`  | `/healthz` | None | Always `200` with `{"status":"ok"}` while the process serves requests |
+| `GET`  | `/status`  | None | `200` with a health report |
+
+`/healthz` is the liveness probe used by `hangar healthcheck` and the Docker image.
+
+`/status` always answers `200`. Read the `status` field: `ok`, or `degraded` when the database or the data directory is unavailable. The body also has `db`, `data_dir_ok`, `gc_last_tick` and a `checks` list. When the request carries the admin token (or the admin API runs without a token, see below), the report adds `disk_free_bytes`, `go_version` and the detail of each failed check.
+
+```sh
+curl http://localhost:8080/status
+```
+
+## Admin authentication
+
+Every `/admin` route requires `Authorization: Bearer <admin token>`. Set the token with `[api] admin_token` or the `HANGAR_ADMIN_TOKEN` environment variable; the environment variable wins when both are set.
+
+| Situation | Result |
+|-----------|--------|
+| No admin token configured | `503` `Admin API disabled: no admin token configured` |
+| No admin token configured and `[api] allow_unauthenticated_admin = true` | Admin API open to anyone who can reach the port |
+| Missing or malformed `Authorization` header | `401` |
+| Wrong token | `401` `Unauthorized` |
+
+Admin request bodies are limited to 1 MiB; larger bodies get `413` `Request body too large`. Changes to buckets, bucket configuration, tokens, S3 keys, SSE keys and lifecycle runs are recorded in the [audit log](/docs/operate/audit/) when it is enabled.
+
+The examples below read the admin token from the shell:
+
+```sh
+export HANGAR_ADMIN_TOKEN=change-me
+```
+
+## Admin: buckets
+
+| Method   | Path                               | Body | Purpose |
+|----------|------------------------------------|------|---------|
+| `GET`    | `/admin/buckets`                   | | List buckets |
+| `PUT`    | `/admin/buckets/:bucket`           | Optional `{"public": true}` | Create a bucket, `201` |
+| `GET`    | `/admin/buckets/:bucket`           | | Bucket info, `404` if missing |
+| `DELETE` | `/admin/buckets/:bucket`           | | Delete a bucket. It must be empty, otherwise `400`. `?force=true` also deletes its objects, versions and pending uploads; it answers `400` on a bucket with Object Lock |
+| `PUT`    | `/admin/buckets/:bucket/public`    | `{"public": true}` | Make the bucket public or private |
+| `PUT`    | `/admin/buckets/:bucket/quota`     | `{"max_bytes": 0, "max_objects": 0}` | Set quotas. `0` means no limit |
+| `PUT`    | `/admin/buckets/:bucket/versioning`| `{"enabled": true}` | Enable (`true`) or suspend (`false`) versioning |
+
+Bucket names follow the AWS S3 naming rules; an invalid name gets `400`.
+
+```sh
+curl -X PUT -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/buckets/photos
+
+curl -X PUT -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/buckets/photos/quota \
+  -H 'Content-Type: application/json' \
+  -d '{"max_bytes": 1073741824, "max_objects": 10000}'
+```
+
+## Admin: bucket configuration
+
+These routes set the same configuration as the matching S3 subresources, with JSON bodies. `GET` returns `404` when the configuration is not set. `DELETE` returns `{"deleted": true}`.
+
+| Path | Methods | Body | Feature page |
+|------|---------|------|--------------|
+| `/admin/buckets/:bucket/encryption`  | `PUT` `GET` `DELETE` | `{"algorithm": "AES256"}` | [Bucket encryption](/docs/s3/bucket-encryption/) |
+| `/admin/buckets/:bucket/object-lock` | `PUT` `GET` | `{"enabled": true, "default_retention": {"mode": "GOVERNANCE", "days": 30}}` | [Object Lock](/docs/s3/object-lock/) |
+| `/admin/buckets/:bucket/website`     | `PUT` `GET` `DELETE` | `{"index_document": "index.html", "error_document": "404.html"}` | [Static website](/docs/s3/website/) |
+| `/admin/buckets/:bucket/logging`     | `PUT` `GET` `DELETE` | `{"target_bucket": "logs", "target_prefix": "photos/"}` | [Bucket logging](/docs/s3/bucket-logging/) |
+| `/admin/buckets/:bucket/tagging`     | `PUT` `GET` `DELETE` | `[{"key": "team", "value": "media"}]` | [Tagging](/docs/s3/tagging/) |
+| `/admin/buckets/:bucket/cors`        | `PUT` `GET` `DELETE` | `{"rules": [{"allowed_origins": ["*"], "allowed_methods": ["GET"]}]}` | [CORS](/docs/s3/cors/) |
+| `/admin/buckets/:bucket/lifecycle`   | `PUT` `GET` `DELETE` | `{"rules": [{"id": "tmp", "enabled": true, "prefix": "tmp/", "expiration_days": 7}]}` | [Lifecycle](/docs/s3/lifecycle/) |
+
+Encryption accepts only `AES256`. Object Lock needs versioning on the bucket first (`409` otherwise) and has no `DELETE`. `default_retention` also accepts `years` instead of `days`. CORS rules also take `id`, `allowed_headers`, `expose_headers` and `max_age_seconds`. Lifecycle rules also take `abort_multipart_after_days`.
+
+## Admin: bucket tokens
+
+Bucket tokens authenticate the native object API below. A token belongs to one bucket.
+
+| Method   | Path                                | Purpose |
+|----------|-------------------------------------|---------|
+| `POST`   | `/admin/buckets/:bucket/tokens`     | Create a token, `201` |
+| `GET`    | `/admin/buckets/:bucket/tokens`     | List tokens (`id`, `bucket`, `permissions`, `created_at`) |
+| `DELETE` | `/admin/buckets/:bucket/tokens/:id` | Revoke a token, `204` |
+
+Permissions are `read`, `write`, `delete` and `admin`; `admin` grants the other three.
+
+```sh
+curl -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/buckets/photos/tokens \
+  -H 'Content-Type: application/json' \
+  -d '{"permissions": ["read", "write"]}'
+```
+
+```json
+{
+  "token": "<id>.<secret>",
+  "id": "<id>",
+  "permissions": ["read", "write"],
+  "bucket": "photos"
+}
+```
+
+The full `token` value appears only in this response. Store it now: Hangar keeps only a hash.
+
+## Admin: S3 access keys
+
+| Method   | Path                | Purpose |
+|----------|---------------------|---------|
+| `POST`   | `/admin/s3keys`     | Create a key, `201` |
+| `GET`    | `/admin/s3keys`     | List keys, without secrets |
+| `PATCH`  | `/admin/s3keys/:id` | Replace the permissions and bucket scope of a key |
+| `DELETE` | `/admin/s3keys/:id` | Delete a key, `204` |
+
+The body of `POST` and `PATCH` is `{"permissions": [...], "buckets": [...]}`. `permissions` is required and takes the same values as bucket tokens. `buckets` is optional; an empty list gives access to every bucket. `PATCH` replaces both lists.
+
+```sh
+curl -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/s3keys \
+  -H 'Content-Type: application/json' \
+  -d '{"permissions": ["read", "write"], "buckets": ["photos"]}'
+```
+
+The response holds `access_key_id`, `secret_key`, `permissions`, `buckets` and `created_at`. The `secret_key` appears only in the create response.
+
+## Admin: SSE keys
+
+See [Key rotation](/docs/operate/key-rotation/) for the workflow.
+
+| Method | Path                           | Purpose |
+|--------|--------------------------------|---------|
+| `GET`  | `/admin/sse/keys`              | List keys (`id`, `created_at`, `active`) |
+| `POST` | `/admin/sse/keys/rotate`       | Generate a new key and make it active |
+| `PUT`  | `/admin/sse/keys/:id/activate` | Make an existing key active |
+
+Existing objects stay readable with the key that encrypted them; new writes use the active key.
+
+## Admin: lifecycle and audit
+
+| Method | Path                   | Purpose |
+|--------|------------------------|---------|
+| `POST` | `/admin/lifecycle/run` | Run a lifecycle pass on all buckets now and return its statistics |
+| `GET`  | `/admin/audit`         | Return the most recent audit events |
+
+`/admin/audit` takes `?limit=` (default 100, capped at 1000; a non-positive or non-numeric value gets `400`). It answers `503` `Audit log disabled` when `[audit] enabled = false`. The response is `{"events": [...], "count": N}`.
+
+## Admin: cluster
+
+These routes answer `503` `cluster mode disabled` on a single-node server. See [Cluster mode](/docs/cluster/overview/).
+
+| Method   | Path                              | Purpose |
+|----------|-----------------------------------|---------|
+| `GET`    | `/admin/cluster/status`           | This node's view of the cluster and its peers |
+| `GET`    | `/admin/cluster/layout`           | Current layout, `404` if none was applied |
+| `PUT`    | `/admin/cluster/layout`           | Apply a layout (JSON body) |
+| `DELETE` | `/admin/cluster/node/:id`         | Remove a node from the layout |
+| `POST`   | `/admin/cluster/node/:id/drain`   | Mark a node as draining |
+| `POST`   | `/admin/cluster/anti-entropy/run` | Run an anti-entropy repair pass |
+| `POST`   | `/admin/cluster/deep-scrub/run`   | Run a deep-scrub pass; requires erasure coding (`400` otherwise) |
+| `GET`    | `/admin/cluster/secret/status`    | Fingerprints of the current and previous shared secrets |
+
+## Objects
+
+The native object API addresses objects as `/:bucket/:key` and authenticates with a bucket token: `Authorization: Bearer <id>.<secret>`.
+
+| Method   | Path                                     | Permission | Purpose |
+|----------|------------------------------------------|------------|---------|
+| `GET`    | `/:bucket`                               | `read`   | List every object in the bucket as `{"objects": [...], "count": N}` |
+| `PUT`    | `/:bucket/:key`                          | `write`  | Upload an object (raw body) |
+| `GET`    | `/:bucket/:key`                          | `read`   | Download an object |
+| `HEAD`   | `/:bucket/:key`                          | `read`   | Same headers as `GET`, no body |
+| `DELETE` | `/:bucket/:key`                          | `delete` | Delete an object, `204` |
+| `GET`    | `/:bucket/:key?versions`                 | `read`   | List the versions of a key |
+| `GET`    | `/:bucket/:key?versionId=<id>`           | `read`   | Download a specific version |
+| `DELETE` | `/:bucket/:key?versionId=<id>`           | `delete` | Delete a specific version |
+| `POST`   | `/:bucket/:key?uploads`                  | `write`  | Start a multipart upload |
+| `PUT`    | `/:bucket/:key?uploadId=<id>&partNumber=<n>` | `write` | Upload a part (1 to 10000) |
+| `GET`    | `/:bucket/:key?uploadId=<id>`            | `read`   | List uploaded parts |
+| `POST`   | `/:bucket/:key?uploadId=<id>`            | `write`  | Complete the upload. Optional body `{"parts": [1, 2, 3]}` |
+| `DELETE` | `/:bucket/:key?uploadId=<id>`            | `delete` | Abort the upload, `204` |
+
+On a public bucket, anonymous `GET` and `HEAD` of the current object version are allowed. Requests with `versions`, `versionId` or `uploadId` still need a token.
+
+### Upload
+
+```sh
+curl -X PUT http://localhost:8080/photos/holiday/img.jpg \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-binary @img.jpg
+```
+
+The response is JSON with `key`, `etag`, `size` and `created_at`. A `multipart/form-data` body is rejected with `400`; send the raw bytes. When the bucket has a quota, `Content-Length` is required (`411` otherwise) and a write over the quota gets `413` `Quota exceeded`. A node short on disk space answers `507`, and a server under heavy ingest load answers `503` `Server busy, retry later`.
+
+`POST` bodies (multipart start and completion) are limited to 1 MiB.
+
+### Download
+
+Downloads are served as `application/octet-stream` with `Content-Disposition: attachment` and `Accept-Ranges: bytes`. A versioned object returns its version in `X-Version-Id`. A key whose latest version is a delete marker answers `404` with `X-Delete-Marker: true`.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+     -H "Range: bytes=0-1023" \
+     http://localhost:8080/photos/holiday/img.jpg
+```
+
+A single byte range returns `206 Partial Content` with `Content-Range`. A range Hangar cannot satisfy, or a request with several ranges, gets `416`.
+
+### Versioning
+
+With versioning enabled on the bucket, each `PUT` creates a new version and `DELETE` without `versionId` adds a delete marker. `DELETE` responses carry `X-Version-Id`, plus `X-Delete-Marker: true` when a marker was created.
+
+### Object keys
+
+The key is the percent-decoded path after the bucket name, the same way the S3 API decodes it, so both APIs address the same object. The native API rejects with `400`:
+
+- an empty key;
+- a key longer than 1024 bytes;
+- a key containing control characters or `..`;
+- a path with an invalid percent escape.
+
+Next: [S3 API](/docs/reference/s3-api/).

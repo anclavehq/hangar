@@ -1,0 +1,159 @@
+---
+title: S3 API
+description: Enable the S3 endpoint, create an access key and point the AWS CLI, an SDK or rclone at Hangar.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+At the end of this page you have the S3 endpoint running, an access key, and a client configured against it. For the operation-by-operation status, see [S3 compatibility](/docs/reference/s3-compatibility/).
+
+## Enable the endpoint
+
+The S3 API is off by default and listens on its own port. Enable it in `config.toml`:
+
+```toml
+[s3]
+enabled   = true
+bind_addr = ":9000"
+region    = "us-east-1"
+```
+
+`bind_addr` defaults to `:9000` and `region` to `us-east-1`. Clients must sign requests for the region you set here. When `[tls]` is configured, the S3 port serves HTTPS and adds `Strict-Transport-Security` to responses. See [TLS](/docs/deploy/tls/).
+
+## Create an access key
+
+Create a key with the CLI:
+
+```sh
+hangar s3keys create -p read -p write -p delete
+```
+
+Or with the admin API:
+
+```sh
+curl -X POST http://localhost:8080/admin/s3keys \
+  -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"permissions": ["read", "write", "delete"]}'
+```
+
+```json
+{
+  "access_key_id": "<access key id>",
+  "secret_key": "<secret key>",
+  "permissions": ["read", "write", "delete"],
+  "buckets": [],
+  "created_at": 1764400000000
+}
+```
+
+The `secret_key` appears only in this response. Permissions are `read`, `write`, `delete` and `admin`; `admin` grants the other three and is required to bypass GOVERNANCE retention. To limit a key to some buckets, pass `-b photos -b logs` on the CLI or `"buckets": ["photos", "logs"]` in the API. Change a key later with `hangar s3keys update` or `PATCH /admin/s3keys/:id`.
+
+## Configure a client
+
+Use path-style addressing unless you have set up [virtual-host addressing](/docs/s3/virtual-host/).
+
+<Tabs>
+  <TabItem label="AWS CLI">
+    ```sh
+    aws configure --profile hangar
+    # enter the access key id and secret key, region us-east-1
+
+    aws --profile hangar --endpoint-url http://localhost:9000 s3 ls
+    ```
+  </TabItem>
+  <TabItem label="Go (aws-sdk-go-v2)">
+    ```go
+    cfg, err := config.LoadDefaultConfig(ctx,
+        config.WithRegion("us-east-1"),
+        config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(accessKeyID, secretKey, "")),
+    )
+    if err != nil {
+        return err
+    }
+
+    client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+        o.BaseEndpoint = aws.String("http://localhost:9000")
+        o.UsePathStyle = true
+    })
+    ```
+  </TabItem>
+  <TabItem label="Python (boto3)">
+    ```python
+    import boto3
+    from botocore.config import Config
+
+    s3 = boto3.client(
+        "s3",
+        endpoint_url="http://localhost:9000",
+        aws_access_key_id=access_key_id,
+        aws_secret_access_key=secret_key,
+        region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    ```
+  </TabItem>
+  <TabItem label="rclone">
+    ```ini
+    [hangar]
+    type = s3
+    provider = Other
+    access_key_id = <access key id>
+    secret_access_key = <secret key>
+    endpoint = http://localhost:9000
+    region = us-east-1
+    force_path_style = true
+    ```
+  </TabItem>
+</Tabs>
+
+## Authentication
+
+Requests are authenticated with AWS Signature Version 4, in the `Authorization` header or in presigned URL query parameters. The `host` header and every `x-amz-*` header must be signed. A request more than 15 minutes away from the server clock gets `RequestTimeTooSkewed`. Presigned URLs accept `X-Amz-Expires` up to 604800 seconds (7 days).
+
+Anonymous `GET` and `HEAD` requests are allowed on public buckets only. Every other anonymous request gets `403 AccessDenied`. Browser uploads with a signed POST policy are covered in [POST policy](/docs/s3/post-policy/).
+
+## Object keys
+
+The object key is the percent-decoded request path after the bucket name, byte for byte, as on AWS S3:
+
+- `a%28b%29` is stored, listed and returned as `a(b)`;
+- `+` in the path is a literal plus, not a space;
+- the path is not normalized, so `//`, `/./`, `/../` and a trailing `/` are part of the key;
+- a path with an invalid percent escape gets `400 InvalidURI`.
+
+The [native HTTP API](/docs/reference/http-api/#object-keys) decodes keys the same way, so both APIs address the same object.
+
+## Errors
+
+Errors use the standard S3 XML envelope:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Error>
+  <Code>NoSuchBucket</Code>
+  <Message>bucket not found</Message>
+  <Resource>/missing-bucket</Resource>
+  <RequestId>...</RequestId>
+</Error>
+```
+
+Internal errors return `InternalError` with a generic message; the detail goes to the server log only.
+
+## Feature pages
+
+- [Versioning](/docs/s3/versioning/)
+- [Object Lock](/docs/s3/object-lock/)
+- [Lifecycle](/docs/s3/lifecycle/)
+- [CORS](/docs/s3/cors/)
+- [Tagging](/docs/s3/tagging/)
+- [Conditional requests](/docs/s3/conditional-requests/)
+- [POST policy](/docs/s3/post-policy/)
+- [Multipart copy](/docs/s3/multipart-copy/)
+- [Virtual-host addressing](/docs/s3/virtual-host/)
+- [Static website](/docs/s3/website/)
+- [Bucket logging](/docs/s3/bucket-logging/)
+- [Bucket encryption](/docs/s3/bucket-encryption/)
+- [Encryption](/docs/s3/encryption/)
+
+Next: [S3 compatibility](/docs/reference/s3-compatibility/).

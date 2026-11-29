@@ -1,0 +1,162 @@
+---
+title: S3 compatibility
+description: Status of every S3 operation, subresource and header on the Hangar S3 API.
+---
+
+This page answers "does Hangar support this S3 feature?". Each row has one status: Supported, Partial or Not supported. Partial means the operation answers like AWS S3 but only part of the feature exists; the note says which part. For setup and client configuration, see [S3 API](/docs/reference/s3-api/).
+
+## Addressing and authentication
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| Path-style (`http://host:9000/bucket/key`) | Supported | Default |
+| Virtual-host style (`http://bucket.host:9000/key`) | Supported | Set `[s3] virtual_host_base`. Everything before the base is the bucket name, so `a.b.host` addresses bucket `a.b`. Requests to the bare base host stay path-style. See [Virtual-host addressing](/docs/s3/virtual-host/) |
+| SigV4 in the `Authorization` header | Supported | `host` and every `x-amz-*` header must be signed |
+| SigV4 presigned URLs | Supported | Any operation. `X-Amz-Expires` up to 604800 seconds |
+| `aws-chunked` streaming payloads | Supported | Signed and unsigned, with trailing checksums |
+| POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. See [POST policy](/docs/s3/post-policy/) |
+| Anonymous access | Partial | `GET` and `HEAD` on public buckets only |
+| SigV2 | Not supported | |
+| IAM, STS, temporary credentials | Not supported | Access keys have `read`, `write`, `delete`, `admin` permissions and an optional bucket list |
+
+## Object keys
+
+The key is the percent-decoded request path after the bucket name, byte for byte, as on AWS S3. `a%28b%29` is stored as `a(b)`, `+` stays a literal plus, and `//`, `/./`, `/../` and a trailing `/` are part of the key. A path with an invalid percent escape gets `400 InvalidURI`.
+
+Releases up to v0.15.0 stored objects under the still-escaped path. A single-node server rewrites them to the decoded key on first start. In cluster mode they keep their escaped name and stay addressable by requesting that literal name.
+
+## Bucket operations
+
+| Operation | Status | Notes |
+|-----------|--------|-------|
+| `ListBuckets` | Supported | Lists only the buckets the key may access |
+| `CreateBucket` | Supported | Location constraint and ACL headers are ignored. Creating a bucket that exists returns `200` |
+| `DeleteBucket` | Supported | Bucket must be empty, otherwise `409 BucketNotEmpty` |
+| `HeadBucket` | Supported | Returns `x-amz-bucket-region` |
+| `GetBucketLocation` | Supported | Returns the configured `region`, empty for `us-east-1` |
+| `GetBucketVersioning` / `PutBucketVersioning` | Supported | `Enabled` and `Suspended`. Suspending a bucket with Object Lock gets `409 InvalidBucketState`. See [Versioning](/docs/s3/versioning/) |
+| `GetBucketTagging` / `PutBucketTagging` / `DeleteBucketTagging` | Supported | Up to 10 tags, key up to 128 characters, value up to 256. See [Tagging](/docs/s3/tagging/) |
+| `GetBucketCors` / `PutBucketCors` / `DeleteBucketCors` | Supported | Preflight `OPTIONS` included. One `*` per `AllowedOrigin` matches any text, so `https://*.example.com` also matches `https://a.b.example.com`. `Access-Control-Allow-Credentials` is never sent. See [CORS](/docs/s3/cors/) |
+| `GetBucketLifecycleConfiguration` / `PutBucketLifecycleConfiguration` / `DeleteBucketLifecycle` | Partial | Prefix filter, `Expiration.Days` and `AbortIncompleteMultipartUpload` only. See [Lifecycle](/docs/s3/lifecycle/) |
+| `GetBucketEncryption` / `PutBucketEncryption` / `DeleteBucketEncryption` | Partial | `AES256` only, no `aws:kms`. Applied to PutObject, CreateMultipartUpload and POST policy uploads without SSE headers; CopyObject does not use the bucket default. See [Bucket encryption](/docs/s3/bucket-encryption/) |
+| `GetObjectLockConfiguration` / `PutObjectLockConfiguration` | Supported | Requires versioning (`409 InvalidBucketState` otherwise). Cannot be turned off once on. See [Object Lock](/docs/s3/object-lock/) |
+| `GetBucketLogging` / `PutBucketLogging` | Supported | An empty `BucketLoggingStatus` turns logging off. See [Bucket logging](/docs/s3/bucket-logging/) |
+| `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Partial | `IndexDocument` and `ErrorDocument` only, no redirect or routing rules. See [Static website](/docs/s3/website/) |
+| `GetBucketAcl` / `PutBucketAcl` | Partial | `GET` returns owner `FULL_CONTROL`. `PUT` accepts only the `private` canned ACL or an owner `FULL_CONTROL` document and changes nothing; anything else gets `501 NotImplemented` |
+| `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Not supported | `GET` returns `404 NoSuchBucketPolicy`, `PUT` returns `501 NotImplemented`, `DELETE` returns `204` |
+| `GetBucketNotificationConfiguration` / `PutBucketNotificationConfiguration` | Not supported | `GET` returns an empty configuration, `PUT` is accepted and ignored. No events are sent |
+| `GetBucketRequestPayment` / `PutBucketRequestPayment` | Partial | `GET` returns `BucketOwner`, `PUT` is accepted and ignored |
+| Replication, Public Access Block, Ownership Controls, Policy Status | Not supported | `GET` returns the AWS "not configured" error, for example `NoSuchPublicAccessBlockConfiguration`. `PUT` returns `501 NotImplemented` |
+| Analytics, Inventory, Metrics, Intelligent-Tiering configurations | Not supported | List requests return an empty list. `PUT` returns `501 NotImplemented` |
+| Transfer Acceleration | Not supported | `GET` returns an empty configuration |
+| S3 Tables and metadata tables, directory buckets (`session`) | Not supported | `501 NotImplemented` |
+
+## Object operations
+
+| Operation | Status | Notes |
+|-----------|--------|-------|
+| `PutObject` | Supported | SSE-S3, SSE-C, checksums, tags, Object Lock headers, user metadata and content headers. `If-Match` and `If-None-Match` preconditions |
+| `GetObject` | Supported | Single `Range`, `partNumber`, conditional headers, `response-*` overrides, `versionId` |
+| `HeadObject` | Supported | Same headers as `GetObject`, including `Range` and `partNumber` |
+| `DeleteObject` | Supported | Versioning-aware. Deleting the current version by `versionId` makes the newest remaining version current |
+| `DeleteObjects` | Supported | Up to 1000 keys per request, `Quiet` mode |
+| `CopyObject` | Supported | Metadata and tagging directives, source and destination preconditions, re-encryption between SSE settings |
+| `ListObjectsV2` | Supported | `prefix`, `delimiter`, `start-after`, `continuation-token`, `max-keys` (up to 1000), `encoding-type=url` |
+| `ListObjects` (v1) | Supported | `prefix`, `delimiter`, `marker`, `max-keys`. `NextMarker` when truncated |
+| `ListObjectVersions` | Supported | `prefix`, `delimiter`, `key-marker`, `version-id-marker`, `max-keys`, `encoding-type=url` |
+| `GetObjectTagging` / `PutObjectTagging` / `DeleteObjectTagging` | Supported | Per version with `versionId`. Same limits as bucket tags |
+| `GetObjectAttributes` | Supported | `ETag`, `Checksum`, `ObjectParts`, `StorageClass`, `ObjectSize` |
+| `GetObjectRetention` / `PutObjectRetention` | Supported | GOVERNANCE can be bypassed with an `admin` key and `x-amz-bypass-governance-retention: true`. COMPLIANCE cannot |
+| `GetObjectLegalHold` / `PutObjectLegalHold` | Supported | `ON` and `OFF` |
+| `GetObjectAcl` / `PutObjectAcl` | Partial | Same behaviour as the bucket ACL operations |
+| `RestoreObject` | Not supported | Hangar has a single storage class, `STANDARD` |
+| `SelectObjectContent` | Not supported | |
+| Storage classes and transitions | Not supported | Every object is `STANDARD` |
+
+## Multipart upload
+
+| Operation | Status | Notes |
+|-----------|--------|-------|
+| `CreateMultipartUpload` | Supported | SSE, user metadata, content headers, `x-amz-tagging`, Object Lock headers and `x-amz-checksum-algorithm` are applied at completion |
+| `UploadPart` | Supported | Part numbers 1 to 10000. SSE-C uploads need the customer key headers on every part |
+| `UploadPartCopy` | Supported | `x-amz-copy-source-range` and copy-source preconditions. See [Multipart copy](/docs/s3/multipart-copy/) |
+| `CompleteMultipartUpload` | Supported | Every part except the last must be at least 5 MiB (`400 EntityTooSmall`). `If-Match` and `If-None-Match` preconditions. Up to 10000 parts |
+| `AbortMultipartUpload` | Supported | Lifecycle `AbortIncompleteMultipartUpload` aborts stale uploads automatically |
+| `ListMultipartUploads` | Supported | `prefix`, `delimiter`, `key-marker`, `upload-id-marker`, `max-uploads` (up to 1000), `encoding-type=url` |
+| `ListParts` | Supported | `max-parts` (default and maximum 1000), `part-number-marker` |
+
+## Headers
+
+### Server-side encryption
+
+See [Encryption](/docs/s3/encryption/).
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `x-amz-server-side-encryption: AES256` | Supported | PutObject, CopyObject, CreateMultipartUpload. Echoed on reads. Needs a master key |
+| `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` | Supported | PutObject, GetObject, HeadObject, UploadPart, CopyObject destination |
+| `x-amz-copy-source-server-side-encryption-customer-*` | Supported | CopyObject and UploadPartCopy source |
+| `x-amz-server-side-encryption: aws:kms` and `x-amz-server-side-encryption-aws-kms-key-id` | Not supported | Rejected with `400` |
+
+### Checksums
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256` | Supported | Verified against the body, as a header or a trailer. A mismatch is rejected. Stored and returned on GET, HEAD, PUT, UploadPart and copies |
+| `x-amz-sdk-checksum-algorithm` / `x-amz-checksum-algorithm` | Supported | |
+| `x-amz-checksum-type` | Supported | `FULL_OBJECT`, or `COMPOSITE` for multipart objects. Multipart uploads get a composite checksum for CRC32, CRC32C, SHA1 and SHA256, and a full-object checksum for CRC64NVME, when every part sent one |
+| `Content-MD5` | Supported | Verified against the body |
+
+Hangar does not compute a checksum when the client sends none.
+
+### Object metadata
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `Content-Type` | Supported | Stored and returned |
+| `x-amz-meta-*` | Supported | Names are lower-cased. Names and values together are limited to 2 KB, larger requests get `400 MetadataTooLarge` |
+| `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires` | Supported | Stored and returned on GET and HEAD |
+| `Cache-Control` | Supported | Returned as stored on public buckets, which default to `public, max-age=3600`. Private buckets always return `private, no-store` |
+| `response-*` query parameters | Supported | Override the stored values |
+| `x-amz-tagging` | Supported | URL-encoded `k=v&k2=v2` on PutObject, CopyObject (`REPLACE`), CreateMultipartUpload |
+| `x-amz-tagging-count` | Supported | Returned on GET and HEAD when the object has tags |
+| `x-amz-storage-class` | Partial | Ignored. Every object is `STANDARD` |
+| `x-amz-website-redirect-location` | Not supported | Ignored |
+
+### Reads and preconditions
+
+See [Conditional requests](/docs/s3/conditional-requests/).
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `Range: bytes=...` | Partial | One range per request, `206 Partial Content`. A malformed or multi-range header is ignored and the full object returned. An unsatisfiable range gets `416 InvalidRange` |
+| `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` | Supported | GET and HEAD |
+| `If-Match`, `If-None-Match` on writes | Supported | PutObject, CopyObject destination, CompleteMultipartUpload. Both take `*` or a list of ETags. A key whose latest version is a delete marker counts as missing. Checked atomically on a single node; in cluster mode, two nodes accepting writes for the same key do not share this check |
+| `x-amz-copy-source-if-*` | Supported | CopyObject and UploadPartCopy, `412 PreconditionFailed` on mismatch |
+
+### CopyObject
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `x-amz-copy-source` | Supported | With `versionId` |
+| `x-amz-metadata-directive` | Supported | `COPY` (default) or `REPLACE`. Other values get `400` |
+| `x-amz-tagging-directive` | Supported | `COPY` (default) or `REPLACE` |
+
+### Object Lock
+
+| Header | Status | Notes |
+|--------|--------|-------|
+| `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date` | Supported | PutObject, CopyObject, CreateMultipartUpload. Returned on GET and HEAD |
+| `x-amz-object-lock-legal-hold` | Supported | `ON` or `OFF`. Returned on GET and HEAD when `ON` |
+| `x-amz-bypass-governance-retention` | Supported | DeleteObject, DeleteObjects, PutObjectRetention. Needs an `admin` key |
+
+## Request limits
+
+- Configuration bodies (CORS, lifecycle, tagging, ACL, DeleteObjects and similar XML documents) are limited to 8 MiB.
+- `max-keys`, `max-uploads` and `max-parts` are capped at 1000.
+
+## Errors
+
+Errors use the standard S3 XML envelope with `Code`, `Message`, `Resource` and `RequestId`. Codes you will see include `AccessDenied`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `RequestTimeTooSkewed`, `AuthorizationHeaderMalformed`, `NoSuchBucket`, `NoSuchKey`, `BucketNotEmpty`, `InvalidArgument`, `InvalidRequest`, `InvalidURI`, `InvalidRange`, `EntityTooSmall`, `MalformedXML`, `MetadataTooLarge`, `PreconditionFailed`, `MethodNotAllowed` and `NotImplemented`.
+
+Next: [CLI](/docs/reference/cli/).

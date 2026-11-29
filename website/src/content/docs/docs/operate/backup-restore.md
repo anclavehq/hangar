@@ -1,0 +1,97 @@
+---
+title: Backup and restore
+description: Take a consistent offline backup of a Hangar data directory and restore it.
+---
+
+This page shows you how to take a consistent backup of a stopped server, restore it into an empty data directory, and what the backup leaves out.
+
+## Create a backup
+
+Stop the server first. The backup opens the metadata store itself, and the store accepts one process at a time: with the server running, `backup create` fails.
+
+```sh
+hangar backup create -c config.toml -o /backups/2026-11-29
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-c`, `--config` | `config.toml` | Configuration file. The backup reads `data_directory` from it. |
+| `-o`, `--output` | required | Destination directory. It must not exist yet. |
+
+The command copies the metadata store and every stored object into the destination, then writes `manifest.json` last. A directory without a manifest is an incomplete backup. When it finishes, it prints the manifest:
+
+```json
+{
+  "version": 1,
+  "created_at": "2026-11-29T10:23:00Z",
+  "store_bytes": 12453421,
+  "chunk_bytes": 9842710334,
+  "chunk_files": 12483
+}
+```
+
+Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem. Plan free space for the full size of the data directory. Files and directories are synced to disk before the command returns. If the command fails, it removes the partial destination, so you can retry with the same `-o` path.
+
+## Restore a backup
+
+The server must be stopped, and the target `data_directory` must not hold existing Hangar data.
+
+```sh
+hangar backup restore -c config.toml -i /backups/2026-11-29
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-c`, `--config` | `config.toml` | Configuration file. The restore writes into its `data_directory`. |
+| `-i`, `--input` | required | Backup directory to restore. |
+
+The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
+
+## What a backup does not contain
+
+A backup holds the metadata store and the stored objects. Keep these next to it, in a separate safe place:
+
+- **The configuration file.** Restore needs `data_directory` from it, and the server needs the rest.
+- **The master key** (`[security] master_key_b64` or `HANGAR_MASTER_KEY`). The SSE-S3 keyring and the S3 secret keys are stored encrypted under it. Restored without the same master key, SSE-S3 objects cannot be decrypted and S3 keys stop working.
+- **The audit log.** It lives at `<data_directory>/audit.log` by default and is not copied. See [Audit log](/docs/operate/audit/).
+
+`backup create` and `backup restore` read `data_directory` from the configuration file only. Set it explicitly in the file; no environment variable overrides it.
+
+## Back up a Docker deployment
+
+The image runs as user `10001` with `/data` as its working directory. Stop the container, run the backup from a one-off container that mounts the data volume and a backup directory owned by `10001`, then start the server again:
+
+```sh
+docker compose stop hangar
+docker run --rm \
+  -v /srv/hangar/data:/data \
+  -v /srv/hangar/backups:/backups \
+  ghcr.io/sowahq/hangar:latest \
+  backup create -c /data/config.toml -o /backups/2026-11-29
+docker compose start hangar
+```
+
+Use the same image tag as your server. Restore works the same way with `backup restore -c /data/config.toml -i /backups/2026-11-29`.
+
+## Backups without downtime
+
+Hangar has no online backup. If the server cannot stop, snapshot the volume that holds `data_directory` with your filesystem or volume manager (ZFS, btrfs, LVM). The snapshot must cover the whole data directory at one instant. Hangar recovers from such a snapshot the way it recovers from a power cut. With `[storage] sync_writes = false`, the last writes before the snapshot may be missing.
+
+## Routine
+
+1. Stop the server and wait for it to exit.
+2. Run `hangar backup create` into a new dated directory.
+3. Start the server.
+4. Now and then, restore the backup with a scratch configuration whose `data_directory` points to an empty directory, then run `hangar scrub run` with that configuration. See [Integrity scrub](/docs/operate/scrub/). A backup you never restored is not tested.
+
+## Limits
+
+- The server must be stopped for the whole backup. There is no online, incremental or point-in-time backup.
+- A backup needs as much free space as the data it copies.
+- Restore needs a data directory without existing Hangar data. It never merges into existing data.
+- Take a backup before every upgrade. A newer release can write records an older release cannot read, so going back to an older release means restoring a backup taken before the upgrade.
+- In cluster mode a backup covers the node it runs on only. There is no coordinated snapshot of a whole cluster.
+
+## Next
+
+Check stored data for corruption: [Integrity scrub](/docs/operate/scrub/).

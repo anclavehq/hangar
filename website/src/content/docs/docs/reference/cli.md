@@ -1,0 +1,232 @@
+---
+title: CLI
+description: Every hangar subcommand and flag, from starting the server to managing buckets, keys and the cluster.
+---
+
+This page lists every `hangar` command and flag. Run `hangar <command> --help` for the same information in the terminal.
+
+## How the CLI connects
+
+Most commands are clients of the [admin API](/docs/reference/http-api/) of a running server:
+
+- `--server`, `-s`: server URL. Default `http://localhost:8080`, or the `HANGAR_SERVER` environment variable.
+- The admin token is read from the `HANGAR_ADMIN_TOKEN` environment variable and sent as a bearer token.
+
+```sh
+export HANGAR_SERVER=http://localhost:8080
+export HANGAR_ADMIN_TOKEN=change-me
+hangar bucket list
+```
+
+Four commands work on the local data directory instead and read the configuration file: `server`, `healthcheck`, `backup` and `scrub`. They take `--config`, `-c` (default `config.toml`). `backup` and `scrub run` need the server to be stopped.
+
+Commands print their result as JSON.
+
+Put flags before positional arguments: the CLI stops reading flags at the first argument, so `hangar bucket create --public assets` works and `hangar bucket create assets --public` ignores `--public`.
+
+## server
+
+Start the server.
+
+```sh
+hangar server --config /etc/hangar/config.toml
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--config`, `-c` | `config.toml` | Path to the configuration file |
+
+See [Configuration](/docs/configure/configuration/).
+
+## healthcheck
+
+Send `GET /healthz` to the API listener from the configuration file and exit non-zero when the answer is not `200` within 2 seconds. A wildcard bind address is probed on loopback. With TLS on, the probe uses HTTPS and skips certificate verification. The Docker image uses this command as its health check.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--config`, `-c` | `config.toml` | Path to the configuration file |
+
+## status
+
+Show the health report of `GET /status`.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--server`, `-s` | `http://localhost:8080` | Server URL |
+
+## bucket
+
+Manage buckets and their configuration. Every `bucket` subcommand takes `--server`.
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket create` | `[--public]` `<bucket>` | Create a bucket, public if `--public` is set |
+| `bucket list` | | List buckets |
+| `bucket get` | `<bucket>` | Show bucket information |
+| `bucket delete` | `[--force]` `<bucket>` | Delete a bucket. Without `--force` it must be empty. `--force` deletes its objects, versions and pending uploads too, and is refused on a bucket with Object Lock |
+| `bucket public` | `[--off]` `<bucket>` | Make a bucket public, or private again with `--off` |
+| `bucket quota` | `--max-bytes N` `--max-objects N` `<bucket>` | Set quotas. `0` means unlimited |
+| `bucket versioning` | `--status enabled\|suspended` `<bucket>` | Enable or suspend versioning. `--status` is required |
+
+### bucket encryption
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket encryption set` | `[--algorithm AES256]` `[--kms-key-id ID]` `<bucket>` | Set default encryption. Only `AES256` is accepted. `--kms-key-id` is stored but not used |
+| `bucket encryption get` | `<bucket>` | Show default encryption |
+| `bucket encryption delete` | `<bucket>` | Remove default encryption |
+
+See [Bucket encryption](/docs/s3/bucket-encryption/).
+
+### bucket object-lock
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket object-lock enable` | `[--default-mode GOVERNANCE\|COMPLIANCE]` `[--default-days N]` `[--default-years N]` `<bucket>` | Turn on Object Lock, with an optional default retention. Versioning must be enabled first |
+| `bucket object-lock get` | `<bucket>` | Show the Object Lock configuration |
+
+The default retention is set only when `--default-mode` is given. See [Object Lock](/docs/s3/object-lock/).
+
+### bucket website
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket website set` | `--index FILE` `[--error FILE]` `<bucket>` | Turn on static website hosting. `--index` is required |
+| `bucket website get` | `<bucket>` | Show the website configuration |
+| `bucket website delete` | `<bucket>` | Turn off website hosting |
+
+See [Static website](/docs/s3/website/).
+
+### bucket logging
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket logging set` | `--target-bucket NAME` `[--target-prefix PREFIX]` `<bucket>` | Write access logs to a target bucket. `--target-bucket` is required |
+| `bucket logging get` | `<bucket>` | Show the logging configuration |
+| `bucket logging delete` | `<bucket>` | Turn off access logging |
+
+See [Bucket logging](/docs/s3/bucket-logging/).
+
+### bucket tagging
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket tagging set` | `--tag key=value` (repeatable, alias `-t`) `<bucket>` | Replace all bucket tags. At least one `--tag` is required |
+| `bucket tagging get` | `<bucket>` | Show bucket tags |
+| `bucket tagging delete` | `<bucket>` | Remove all bucket tags |
+
+See [Tagging](/docs/s3/tagging/).
+
+### bucket cors
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket cors set` | `--file PATH` (alias `-f`) `<bucket>` | Set CORS rules from a JSON file `{"rules": [...]}` |
+| `bucket cors get` | `<bucket>` | Show CORS rules |
+| `bucket cors delete` | `<bucket>` | Remove CORS rules |
+
+See [CORS](/docs/s3/cors/) for the rule fields.
+
+### bucket lifecycle
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `bucket lifecycle set` | `--file PATH` (alias `-f`) `<bucket>` | Set lifecycle rules from a JSON file `{"rules": [...]}` |
+| `bucket lifecycle get` | `<bucket>` | Show lifecycle rules |
+| `bucket lifecycle delete` | `<bucket>` | Remove lifecycle rules |
+| `bucket lifecycle run` | | Run a lifecycle pass on all buckets now |
+
+See [Lifecycle](/docs/s3/lifecycle/) for the rule fields.
+
+## s3keys
+
+Manage S3 access keys. Every subcommand takes `--server`.
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `s3keys create` | `--perm P` (repeatable, alias `-p`, required) `[--bucket NAME]` (repeatable, alias `-b`) | Create a key. The secret is printed once |
+| `s3keys update` | `--perm P` (required) `[--bucket NAME]` `<access-key-id>` | Replace the permissions and bucket list of a key |
+| `s3keys list` | | List keys, without secrets |
+| `s3keys delete` | `<access-key-id>` | Delete a key |
+
+Permissions are `read`, `write`, `delete` and `admin`. Without `--bucket`, the key can access every bucket.
+
+```sh
+hangar s3keys create -p read -p write -b photos
+```
+
+## tokens
+
+Manage bucket tokens for the native HTTP object API. Every subcommand takes `--server`.
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `tokens create` | `--perm P` (repeatable, alias `-p`, required) `<bucket>` | Create a token. It is printed once |
+| `tokens list` | `<bucket>` | List the tokens of a bucket |
+| `tokens delete` | `<bucket>` `<token-id>` | Revoke a token |
+
+Permissions are `read`, `write`, `delete` and `admin`.
+
+## sse
+
+Manage SSE-S3 keys. Every subcommand takes `--server`. See [Key rotation](/docs/operate/key-rotation/).
+
+| Command | Arguments | Description |
+|---------|-----------|-------------|
+| `sse list` | | List keys and show which one is active |
+| `sse rotate` | | Generate a new key and make it active |
+| `sse activate` | `<key-id>` | Make an existing key active |
+
+## audit
+
+| Command | Flags | Description |
+|---------|-------|-------------|
+| `audit tail` | `--limit N`, `-n N` (default `100`, maximum `1000`), `--server` | Show the most recent audit events |
+
+See [Audit](/docs/operate/audit/).
+
+## backup
+
+Offline backup and restore. Stop the server first. See [Backup and restore](/docs/operate/backup-restore/).
+
+| Command | Flags | Description |
+|---------|-------|-------------|
+| `backup create` | `--output DIR`, `-o DIR` (required, must not exist), `--config` | Write a consistent backup of the data directory |
+| `backup restore` | `--input DIR`, `-i DIR` (required), `--config` | Restore a backup into the configured data directory, which must be empty |
+
+## scrub
+
+| Command | Flags | Description |
+|---------|-------|-------------|
+| `scrub run` | `--config`, `--dry-run`, `--rate N` | Verify stored data, quarantine corrupt data and report missing references. Stop the server first |
+
+`--dry-run` reports findings without quarantining anything. `--rate` limits the scan in bytes per second; `0` (default) means unlimited. See [Scrub](/docs/operate/scrub/).
+
+## cluster
+
+Inspect and manage a cluster. See [Cluster mode](/docs/cluster/overview/). Every subcommand except `init` takes `--server` and answers with an error on a single-node server.
+
+| Command | Arguments and flags | Description |
+|---------|---------------------|-------------|
+| `cluster status` | | Show this node's view of the cluster |
+| `cluster init` | see below | Generate a shared secret and print a `[cluster]` configuration block |
+| `cluster node remove` | `<node-id>` | Remove a node from the layout. A node cannot remove itself |
+| `cluster node drain` | `<node-id>` | Mark a node as draining: it keeps serving reads and data moves off it. With erasure coding it still receives shards; see [Cluster operations](/docs/cluster/operations/) |
+| `cluster layout show` | | Show the applied layout |
+| `cluster layout apply` | `<path>` | Apply a layout from a JSON file. Its version must be greater than the current one |
+| `cluster anti-entropy run` | | Run an anti-entropy repair pass |
+| `cluster deep-scrub run` | | Run a deep-scrub pass. Requires erasure coding |
+| `cluster secret status` | | Show the fingerprints of the current and previous shared secrets |
+
+`cluster init` flags:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--listen` | `:7000` | Cluster RPC listen address |
+| `--seed` | | Seed `host:port`, repeatable. Omit on the first node |
+| `--node-id` | hostname | Node ID |
+| `--zone` | | Zone label |
+| `--capacity` | | Capacity weight |
+| `--out`, `-o` | stdout | Write the block to a file, created with mode `0600` |
+
+Next: [HTTP API](/docs/reference/http-api/).

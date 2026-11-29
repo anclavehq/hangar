@@ -1,0 +1,196 @@
+---
+title: Configuration
+description: Every config.toml key of the Hangar server, its default, and the rules the server checks at startup.
+---
+
+This page lists every key of `config.toml` with its default value, the environment variables that override it, and what makes the server refuse to start.
+
+## The file
+
+The server reads one TOML file, given with `-c` (`config.toml` in the working directory by default):
+
+```sh
+hangar server -c /etc/hangar/config.toml
+```
+
+- If the file does not exist, the server writes one with every default and starts with it.
+- Keys you leave out keep their default, so a file can hold only the keys you change.
+- A file that cannot be parsed or fails validation stops the server with an error naming the key. The file is left untouched.
+- The file is read once at startup. Restart the server after you change it.
+
+Two environment variables override the file:
+
+| Variable | Overrides | Format |
+|---|---|---|
+| `HANGAR_ADMIN_TOKEN` | `[api] admin_token` | Any string. `openssl rand -hex 32` gives a good one. |
+| `HANGAR_MASTER_KEY` | `[security] master_key_b64` | Base64 of exactly 32 bytes: `openssl rand -base64 32`. |
+
+When the variable is set and not empty, it wins over the file.
+
+## Full reference
+
+```toml
+# Holds the metadata database, the stored data and, by default, the audit log.
+# A relative path is resolved from the server's working directory.
+data_directory = "data"
+
+# Serves Go profiling endpoints on 127.0.0.1:6060 (loopback only).
+pprof = false
+
+[api]
+# Native HTTP API and admin API.
+bind_addr = ":8080"
+
+# Bearer token for every /admin/* endpoint. Empty disables the admin API.
+admin_token = ""
+
+# Opens the admin API without a token when admin_token is empty.
+allow_unauthenticated_admin = false
+
+[tls]
+# Serve the native HTTP API and the S3 API over TLS. Set both or neither.
+cert_file = ""
+key_file  = ""
+
+[storage]
+# Compress new data. Changing it never affects data already written.
+enable_compression = true
+
+# Disk safeguards. 0 disables each one.
+min_free_bytes = 0   # free bytes to keep on the data filesystem
+min_free_pct   = 0   # free percentage to keep on the data filesystem
+node_max_bytes = 0   # cap on the size of the data directory
+
+# Flush every write to disk before acknowledging it.
+sync_writes = true
+
+[garbage_collection]
+# Hours between runs that reclaim space no object uses any more.
+interval_hours = 24
+
+[scrub]
+# Hours between background integrity checks. 0 disables the schedule.
+interval_hours     = 0
+# Read throughput limit for the scrub, in bytes per second. 0 = unlimited.
+rate_bytes_per_sec = 0
+
+[rate_limit]
+# Request limit on the native HTTP API, per client IP address.
+enabled    = false
+max        = 100   # requests allowed per window
+window_sec = 60
+
+[s3]
+enabled   = false
+bind_addr = ":9000"
+region    = "us-east-1"
+# Base domain for virtual-host addressing (<bucket>.<base>). Empty = path-style only.
+virtual_host_base = ""
+
+[security]
+# Master key for SSE-S3, base64 of 32 bytes. Empty disables SSE-S3.
+master_key_b64 = ""
+
+[metrics]
+# Prometheus endpoint on its own listener.
+enabled   = false
+bind_addr = "127.0.0.1:9100"
+
+[audit]
+# JSON Lines audit log with size and age rotation.
+enabled        = false
+path           = ""    # empty = <data_directory>/audit.log
+max_size_mb    = 100
+max_backups    = 5
+retention_days = 30
+
+[lifecycle]
+# Applies per-bucket lifecycle rules on a schedule.
+enabled        = false
+interval_hours = 24
+```
+
+A file written by the server on first start also contains `[storage] chunk_size` and a `[cluster]` section. Leave `chunk_size` at its default. The cluster keys are described in [Cluster](/docs/cluster/overview/).
+
+### `[api]`
+
+`admin_token` protects every `/admin/*` endpoint, which the `hangar` CLI uses to manage buckets, keys and tokens. Clients send it as `Authorization: Bearer <token>`. With no token set, every `/admin/*` request gets `503` and the server logs at startup that the admin API is disabled. `allow_unauthenticated_admin = true` opens the admin API to anyone who can reach `bind_addr`; use it only on a loopback-only setup. See [Tokens and S3 keys](/docs/configure/access/).
+
+### `[tls]`
+
+See [TLS and reverse proxy](/docs/deploy/tls/).
+
+### `[storage]`
+
+The disk safeguards refuse uploads on both APIs once a write would cross a threshold. Even with all three at `0`, Hangar keeps a reserve of 5% of the filesystem, capped at 1 GiB, free for its metadata database. See [Disk safeguards](/docs/operate/disk-safeguards/).
+
+`sync_writes = true` means an acknowledged write survives a power loss. With `false`, writes are acknowledged before they reach the disk: a crashed process loses nothing, but a power loss or kernel crash can lose writes from the last few seconds, and the [scrub](/docs/operate/scrub/) can then report missing or corrupted data. Turn it off only on a host with a UPS or for data you can recreate.
+
+### `[rate_limit]`
+
+The limit counts requests per client IP address over a window of `window_sec` seconds and answers `429` past `max`. It covers the native HTTP API only, not the S3 API. `/healthz` is never limited. Behind a reverse proxy every client shares the proxy's address, see [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
+
+### `[s3]`
+
+The S3 API runs on its own listener. `region` is the region clients must sign requests for. For `virtual_host_base`, see [Virtual-host addressing](/docs/s3/virtual-host/).
+
+### `[security]`
+
+The master key turns on SSE-S3. Without it, an upload that asks for SSE-S3 gets `503`. SSE-C does not need it. When a master key is set, Hangar also encrypts the S3 key secrets it stores. The first start with a master key creates the SSE keyring entry `default`; see [SSE key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
+
+### `[metrics]`, `[audit]`, `[lifecycle]`, `[scrub]`
+
+See [Metrics](/docs/operate/metrics/), [Audit log](/docs/operate/audit/), [Lifecycle](/docs/s3/lifecycle/) and [Scrub](/docs/operate/scrub/).
+
+## Validation
+
+The server checks the whole file before it opens the database. Any of these stops it with an error naming the key:
+
+- `data_directory` or `api.bind_addr` empty.
+- `api.bind_addr`, `s3.bind_addr` (when S3 is enabled), `metrics.bind_addr` (when metrics are enabled) or `cluster.listen` (when the cluster is enabled) not in `host:port` form, or with a port outside 0 to 65535. The host may be empty, as in `":9000"`.
+- `storage.min_free_pct` above 100.
+- `garbage_collection.interval_hours` below 1.
+- A negative value in any size, count, interval or rate key.
+- `rate_limit.max` or `rate_limit.window_sec` below 1 while `rate_limit.enabled = true`.
+- Only one of `tls.cert_file` and `tls.key_file` set, or a file that does not exist.
+- A master key that is not base64 or does not decode to 32 bytes.
+- With the cluster enabled: no `listen`, a missing or malformed `shared_secret_b64`, or only one of `ec_data_shards` and `ec_parity_shards` set.
+
+A rejected file does not create the data directory's database.
+
+## Health check
+
+`GET /healthz` on the native HTTP port answers `200 {"status":"ok"}` without authentication or rate limiting. Point load balancer probes and uptime monitors at it.
+
+`hangar healthcheck -c config.toml` calls that endpoint and exits `0` on `200`, `1` otherwise, within 2 seconds. It takes the port from `[api] bind_addr` and switches to HTTPS when `[tls]` is set, without verifying the certificate. When the host part of `bind_addr` is empty or `0.0.0.0`, it calls `127.0.0.1`. The Docker image uses it as its `HEALTHCHECK`.
+
+## Shutdown
+
+On `SIGTERM` or `SIGINT` the server stops accepting connections, waits for in-flight requests and background jobs, then closes the audit log and the database. The whole sequence has 25 seconds, which fits the default 30-second grace period of Docker and Kubernetes. If work is still running after 25 seconds, the server logs an error and exits with status `1`; the next start recovers the database on its own. A second signal during shutdown exits at once.
+
+## Memory
+
+In a container with a memory limit (cgroup v1 or v2) and no `GOMEMLIMIT` variable, Hangar sets the Go soft memory limit to 75% of the container limit and logs both values. It also sets the Go garbage collector target to `50` unless `GOGC` is set. Set `GOMEMLIMIT` or `GOGC` yourself to override either.
+
+## Connection timeouts
+
+The native HTTP API and the S3 API apply fixed timeouts to every connection:
+
+| Timeout | Value | What it bounds |
+|---|---|---|
+| Request head | 30 s | Time to receive the request line and headers, from the connection opening or from the first byte of the next keep-alive request. |
+| Transfer progress | 60 s | Longest pause while reading a request body or writing a response. The timer restarts whenever data moves, so large and slow transfers keep going. |
+| Keep-alive idle | 3 min | Time an idle keep-alive connection waits for its next request. |
+
+On the S3 API, a client that stalls an upload past the progress timeout gets `400 RequestTimeout`. Request heads, including headers and SigV4 signatures, can be up to 16 KiB.
+
+## Limits
+
+- The file is read once. Changing a key, the admin token or the TLS certificate needs a restart.
+- Connection timeouts are fixed and cannot be configured.
+- The rate limit has one setting for all clients and counts per IP address. There is no per-token or per-bucket limit.
+- `pprof` always binds to `127.0.0.1:6060`.
+
+## Next
+
+Create credentials for your applications: [Tokens and S3 keys](/docs/configure/access/).

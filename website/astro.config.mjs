@@ -2,13 +2,51 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import mdx from "@astrojs/mdx";
 
+const movedPages = {
+  "/introduction/": "/docs/start/introduction/",
+  "/getting-started/": "/docs/start/quickstart/",
+  "/guides/self-hosting/": "/docs/deploy/docker/",
+  "/configuration/": "/docs/configure/configuration/",
+  "/sse/": "/docs/s3/encryption/",
+  "/guides/spa-hosting/": "/docs/s3/spa-hosting/",
+  "/operations/sse-key-rotation/": "/docs/operate/key-rotation/",
+  "/observability/metrics/": "/docs/operate/metrics/",
+  "/cluster/": "/docs/cluster/overview/",
+  "/api/http/": "/docs/reference/http-api/",
+  "/api/s3/": "/docs/reference/s3-api/",
+  "/s3-compatibility/": "/docs/reference/s3-compatibility/",
+  "/architecture/": "/docs/start/introduction/",
+  "/operations/versioning/": "/docs/s3/versioning/",
+  "/operations/object-lock/": "/docs/s3/object-lock/",
+  "/operations/lifecycle/": "/docs/s3/lifecycle/",
+  "/operations/cors/": "/docs/s3/cors/",
+  "/operations/tagging/": "/docs/s3/tagging/",
+  "/operations/conditional-requests/": "/docs/s3/conditional-requests/",
+  "/operations/post-policy/": "/docs/s3/post-policy/",
+  "/operations/multipart-copy/": "/docs/s3/multipart-copy/",
+  "/operations/virtual-host/": "/docs/s3/virtual-host/",
+  "/operations/website/": "/docs/s3/website/",
+  "/operations/bucket-logging/": "/docs/s3/bucket-logging/",
+  "/operations/bucket-encryption/": "/docs/s3/bucket-encryption/",
+  "/operations/backup-restore/": "/docs/operate/backup-restore/",
+  "/operations/scrub/": "/docs/operate/scrub/",
+  "/operations/disk-safeguards/": "/docs/operate/disk-safeguards/",
+  "/operations/audit/": "/docs/operate/audit/",
+};
+
+const page = (label, slug) => ({ label, slug: `docs/${slug}` });
+
 export default defineConfig({
   site: "https://hangar.mth.lc",
+  redirects: {
+    "/docs/": "/docs/start/introduction/",
+    ...movedPages,
+  },
   integrations: [
     starlight({
       title: "Hangar",
       description:
-        "Self-hosted object storage in Go. Content-addressed, S3-compatible.",
+        "S3-compatible object storage in a single Go binary, with inline deduplication.",
       social: {
         github: "https://github.com/sowahq/hangar",
       },
@@ -17,69 +55,84 @@ export default defineConfig({
       },
       lastUpdated: true,
       pagination: true,
-      sidebar: [
-        { label: "Home", link: "/" },
-        { label: "Introduction", link: "/introduction/" },
-        { label: "Getting Started", link: "/getting-started/" },
-        { label: "Configuration", link: "/configuration/" },
-        { label: "Limitations", link: "/limitations/" },
-        { label: "S3 compatibility", link: "/s3-compatibility/" },
-        {
-          label: "API",
-          items: [
-            { label: "HTTP API", link: "/api/http/" },
-            { label: "S3 API", link: "/api/s3/" },
-          ],
-        },
-        { label: "Encryption (SSE)", link: "/sse/" },
-        {
-          label: "Guides",
-          items: [
-            { label: "Self-hosting with Docker", link: "/guides/self-hosting/" },
-            { label: "Host a SPA", link: "/guides/spa-hosting/" },
-          ],
-        },
-        {
-          label: "Operations",
-          items: [
-            { label: "Backup & restore", link: "/operations/backup-restore/" },
-            { label: "Integrity scrub", link: "/operations/scrub/" },
-            { label: "Lifecycle", link: "/operations/lifecycle/" },
-            { label: "CORS", link: "/operations/cors/" },
-            { label: "Bucket default encryption", link: "/operations/bucket-encryption/" },
-            { label: "Object Lock", link: "/operations/object-lock/" },
-            { label: "Object versioning", link: "/operations/versioning/" },
-            { label: "Bucket & object tagging", link: "/operations/tagging/" },
-            { label: "Conditional requests", link: "/operations/conditional-requests/" },
-            { label: "Browser POST uploads", link: "/operations/post-policy/" },
-            { label: "Server-side multipart copy", link: "/operations/multipart-copy/" },
-            { label: "Virtual-host addressing", link: "/operations/virtual-host/" },
-            { label: "Bucket access logging", link: "/operations/bucket-logging/" },
-            { label: "Static website hosting", link: "/operations/website/" },
-            { label: "SSE key rotation", link: "/operations/sse-key-rotation/" },
-            { label: "Disk safeguards", link: "/operations/disk-safeguards/" },
-            { label: "Audit log", link: "/operations/audit/" },
-          ],
-        },
-        {
-          label: "Observability",
-          items: [
-            { label: "Metrics (Prometheus)", link: "/observability/metrics/" },
-          ],
-        },
-        { label: "Cluster mode", link: "/cluster/" },
-        { label: "Architecture", link: "/architecture/" },
-        { label: "Roadmap", link: "/roadmap/" },
-      ],
-      customCss: ["./src/styles/custom.css"],
-      components: {},
-      head: [
-        {
-          tag: "meta",
-          attrs: { name: "theme-color", content: "#6366f1" },
-        },
-      ],
       credits: false,
+      customCss: ["./src/styles/custom.css"],
+      head: [
+        { tag: "meta", attrs: { name: "theme-color", content: "#6366f1" } },
+      ],
+      sidebar: [
+        {
+          label: "Start",
+          items: [
+            page("Introduction", "start/introduction"),
+            page("Quickstart", "start/quickstart"),
+          ],
+        },
+        {
+          label: "Deploy",
+          items: [
+            page("Docker", "deploy/docker"),
+            page("Reverse proxy and TLS", "deploy/tls"),
+          ],
+        },
+        {
+          label: "Configure",
+          items: [
+            page("Configuration file", "configure/configuration"),
+            page("Tokens and S3 keys", "configure/access"),
+          ],
+        },
+        {
+          label: "S3 features",
+          items: [
+            page("Versioning", "s3/versioning"),
+            page("Object Lock", "s3/object-lock"),
+            page("Lifecycle", "s3/lifecycle"),
+            page("Encryption", "s3/encryption"),
+            page("Bucket default encryption", "s3/bucket-encryption"),
+            page("Tagging", "s3/tagging"),
+            page("CORS", "s3/cors"),
+            page("Conditional requests", "s3/conditional-requests"),
+            page("Browser POST uploads", "s3/post-policy"),
+            page("Multipart copy", "s3/multipart-copy"),
+            page("Virtual-host addressing", "s3/virtual-host"),
+            page("Static website hosting", "s3/website"),
+            page("Host a single-page app", "s3/spa-hosting"),
+            page("Bucket access logging", "s3/bucket-logging"),
+          ],
+        },
+        {
+          label: "Operate",
+          items: [
+            page("Backup and restore", "operate/backup-restore"),
+            page("Integrity scrub", "operate/scrub"),
+            page("Disk safeguards", "operate/disk-safeguards"),
+            page("Encryption key rotation", "operate/key-rotation"),
+            page("Audit log", "operate/audit"),
+            page("Metrics", "operate/metrics"),
+          ],
+        },
+        {
+          label: "Cluster",
+          badge: { text: "Beta", variant: "caution" },
+          autogenerate: { directory: "docs/cluster" },
+        },
+        {
+          label: "Reference",
+          items: [
+            page("CLI", "reference/cli"),
+            page("HTTP API", "reference/http-api"),
+            page("S3 API", "reference/s3-api"),
+            page("S3 compatibility", "reference/s3-compatibility"),
+          ],
+        },
+        {
+          label: "Project",
+          items: [
+            page("Changelog", "project/changelog"),
+          ],
+        },
+      ],
     }),
     mdx(),
   ],
