@@ -34,6 +34,8 @@ const (
 	PermWrite  = "write"
 	PermDelete = "delete"
 	PermAdmin  = "admin"
+
+	PermReplication = "replication"
 )
 
 const sha256Prefix = "sha256$"

@@ -19,6 +19,7 @@ type DeleteObjectRequest struct {
 	OnlyIf           func(current *storage.Metadatas) bool
 	Initiator        DeleteInitiator
 	Origin           events.OriginSource
+	Replica          *ReplicaSource
 }
 
 type DeleteInitiator int
@@ -84,6 +85,9 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 
 	switch info.Versioning() {
 	case bucket.VersioningActive:
+		if req.Replica != nil {
+			return writeReplicaDeleteMarker(req, info, current)
+		}
 		return writeDeleteMarker(req, info, newVersionID(), legacyNullVersion(current))
 	case bucket.VersioningSuspended:
 		replaced, err := nullVersion(req.Bucket, req.Key, current)
@@ -139,16 +143,32 @@ func writeDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, versio
 		CreatedAt:      nowMillis(),
 	}
 
+	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
+	if archive != nil {
+		commit.ArchiveVersions = []*storage.Metadatas{archive}
+	}
+	return commitDeleteMarker(req, info, marker, commit)
+}
+
+func writeReplicaDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, current *storage.Metadatas) (*DeleteObjectResponse, error) {
+	marker := &storage.Metadatas{Key: req.Key, IsDeleteMarker: true}
+	req.Replica.stamp(marker)
+
+	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
+	if legacy := legacyNullVersion(current); legacy != nil {
+		commit.ArchiveVersions = []*storage.Metadatas{legacy}
+	}
+	placeReplica(&commit, current, marker)
+	return commitDeleteMarker(req, info, marker, commit)
+}
+
+func commitDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, marker *storage.Metadatas, commit storage.ObjectCommit) (*DeleteObjectResponse, error) {
 	pending, err := prepareEvent(info, req.Bucket, marker, req.Initiator.markerEvent(), req.Origin)
 	if err != nil {
 		return nil, err
 	}
 	defer pending.Release()
-
-	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker, Events: pending.Ops()}
-	if archive != nil {
-		commit.ArchiveVersions = []*storage.Metadatas{archive}
-	}
+	commit.Events = pending.Ops()
 
 	if err := storage.CommitObject(commit); err != nil {
 		return nil, fmt.Errorf("failed to store delete marker: %w", err)

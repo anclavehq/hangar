@@ -18,7 +18,7 @@ func Commands() []*cli.Command {
 				common.ServerFlag(),
 				&cli.StringSliceFlag{
 					Name:     "perm",
-					Usage:    "Permission (read, write, delete, admin). Repeatable.",
+					Usage:    "Permission (read, write, delete, admin, replication). Repeatable.",
 					Aliases:  []string{"p"},
 					Required: true,
 				},
@@ -38,7 +38,7 @@ func Commands() []*cli.Command {
 				common.ServerFlag(),
 				&cli.StringSliceFlag{
 					Name:     "perm",
-					Usage:    "Permission (read, write, delete, admin). Repeatable. Replaces existing.",
+					Usage:    "Permission (read, write, delete, admin, replication). Repeatable. Replaces existing.",
 					Aliases:  []string{"p"},
 					Required: true,
 				},

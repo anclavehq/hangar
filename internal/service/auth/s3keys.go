@@ -85,7 +85,7 @@ func validatePerms(perms []string) error {
 	}
 	for _, p := range perms {
 		switch p {
-		case PermRead, PermWrite, PermDelete, PermAdmin:
+		case PermRead, PermWrite, PermDelete, PermAdmin, PermReplication:
 		default:
 			return fmt.Errorf("%w: %s", ErrInvalidPermission, p)
 		}

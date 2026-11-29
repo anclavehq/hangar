@@ -51,8 +51,9 @@ type PutObjectRequest struct {
 
 	DeferObjectHash bool
 
-	Event  events.Name
-	Origin events.OriginSource
+	Event   events.Name
+	Origin  events.OriginSource
+	Replica *ReplicaSource
 }
 
 type PutObjectResponse struct {
@@ -211,7 +212,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 	}
 	sse.applyTo(metadata)
 
-	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions, event: putEvent(req.Event), origin: req.Origin}); err != nil {
+	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions, event: putEvent(req.Event), origin: req.Origin, replica: req.Replica}); err != nil {
 		return nil, err
 	}
 
@@ -225,7 +226,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ETag:              etag,
 		Size:              size,
 		ContentType:       contentType,
-		CreatedAt:         createdAt,
+		CreatedAt:         metadata.CreatedAt,
 		ObjectHash:        fileHash,
 		VersionID:         metadata.VersionID,
 		SSEResult:         sse.result(),

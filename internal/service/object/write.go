@@ -80,6 +80,7 @@ type objectWrite struct {
 	completedUpload *storage.UploadRef
 	event           events.Name
 	origin          events.OriginSource
+	replica         *ReplicaSource
 }
 
 func commitObjectWrite(w objectWrite) error {
@@ -109,6 +110,10 @@ func commitObjectWrite(w objectWrite) error {
 		w.object.VersionID = newVersionID()
 		if legacy := legacyNullVersion(current); legacy != nil {
 			commit.ArchiveVersions = []*storage.Metadatas{legacy}
+		}
+		if w.replica != nil {
+			w.replica.stamp(w.object)
+			placeReplica(&commit, current, w.object)
 		}
 	case bucket.VersioningSuspended:
 		w.object.VersionID = NullVersionID

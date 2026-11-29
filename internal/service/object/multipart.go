@@ -239,6 +239,7 @@ type CompleteMultipartRequest struct {
 	ExpectedETags map[int]string
 	Conditions    WriteConditions
 	Origin        events.OriginSource
+	Replica       *ReplicaSource
 }
 
 func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error) {
@@ -386,7 +387,7 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		}
 	}
 
-	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: &storage.UploadRef{Key: header.Key, UploadID: req.UploadID}, event: events.ObjectCreatedCompleteMultipartUpload, origin: req.Origin}
+	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: &storage.UploadRef{Key: header.Key, UploadID: req.UploadID}, event: events.ObjectCreatedCompleteMultipartUpload, origin: req.Origin, replica: req.Replica}
 	if err := commitObjectWrite(write); err != nil {
 		return nil, fmt.Errorf("complete multipart upload %s: %w", req.UploadID, err)
 	}

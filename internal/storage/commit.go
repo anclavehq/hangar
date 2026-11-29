@@ -40,6 +40,18 @@ func (c ObjectCommit) versionRecords() []*Metadatas {
 	return records
 }
 
+func (c ObjectCommit) carriesInline(id string) bool {
+	if c.Current.InlineID == id {
+		return true
+	}
+	for _, v := range c.ArchiveVersions {
+		if v.InlineID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func commitObjectLocal(c ObjectCommit) error {
 	db := database.LocalStore()
 	if db == nil {
@@ -48,7 +60,7 @@ func commitObjectLocal(c ObjectCommit) error {
 
 	ops := append([]database.BatchOp(nil), c.Events...)
 	if c.Inline != nil {
-		if c.Inline.ID != c.Current.InlineID {
+		if !c.carriesInline(c.Inline.ID) {
 			return fmt.Errorf("commit object %s/%s: %w", c.Bucket, c.Current.Key, ErrInlineMismatch)
 		}
 		ops = append(ops, database.BatchOp{Key: inlineKey(c.Inline.ID), Value: c.Inline.Data})

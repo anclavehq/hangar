@@ -473,6 +473,11 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		return writeError(c, fiber.StatusBadRequest, "EntityTooSmall", fmt.Sprintf("Your proposed upload is smaller than the minimum allowed object size (part %d).", tooSmall), "/"+bucketName+"/"+key)
 	}
 
+	replica, replicaErr := replicaSource(c)
+	if replicaErr != nil {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+bucketName+"/"+key)
+	}
+
 	res, err := object.CompleteMultipart(&object.CompleteMultipartRequest{
 		Bucket:        bucketName,
 		Key:           key,
@@ -481,6 +486,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		ExpectedETags: expectedETags,
 		Conditions:    writeConditions(c),
 		Origin:        requestOrigin{c: c},
+		Replica:       replica,
 	})
 	if err != nil {
 		switch {
@@ -1415,6 +1421,11 @@ func handlePutObject(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidTag", tagErr.Error(), "/"+name+"/"+key)
 	}
 
+	replica, replicaErr := replicaSource(c)
+	if replicaErr != nil {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
+	}
+
 	putReq := &object.PutObjectRequest{
 		Bucket:              name,
 		Key:                 key,
@@ -1432,6 +1443,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		DeferObjectHash:     true,
 		Ctx:                 c.Context(),
 		Origin:              requestOrigin{c: c},
+		Replica:             replica,
 	}
 	if retention != nil {
 		putReq.ObjectLockMode = retention.Mode
@@ -1602,6 +1614,11 @@ func handleDeleteObject(c *fiber.Ctx) error {
 
 	versionID := c.Query("versionId")
 
+	replica, replicaErr := replicaSource(c)
+	if replicaErr != nil {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
+	}
+
 	res, err := object.DeleteObject(&object.DeleteObjectRequest{
 		Bucket:           name,
 		Key:              key,
@@ -1609,6 +1626,7 @@ func handleDeleteObject(c *fiber.Ctx) error {
 		BypassGovernance: bypassGovernance(c),
 		IfMatch:          c.Get("If-Match"),
 		Origin:           requestOrigin{c: c},
+		Replica:          replica,
 	})
 	if err != nil {
 		if errors.Is(err, object.ErrObjectNotFound) {
