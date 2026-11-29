@@ -18,6 +18,7 @@ import (
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/sowahq/hangar/internal/service/replication"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/ioutils"
 )
@@ -168,6 +169,9 @@ func handleCreateBucket(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("notification") {
 		return handlePutBucketNotification(c)
 	}
+	if c.Request().URI().QueryArgs().Has("replication") {
+		return handlePutBucketReplication(c)
+	}
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handlePutBucketRequestPayment(c)
 	}
@@ -222,6 +226,9 @@ func handleDeleteBucket(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("publicAccessBlock") {
 		return handleDeletePublicAccessBlock(c)
 	}
+	if c.Request().URI().QueryArgs().Has("replication") {
+		return handleDeleteBucketReplication(c)
+	}
 	if sub, ok := findBucketSubresource(c); ok {
 		return handleUnsupportedBucketSubresource(c, sub)
 	}
@@ -245,6 +252,9 @@ func handleDeleteBucket(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", msg, "/"+name)
 	}
 
+	if err := replication.BucketDeleted(name); err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -884,6 +894,9 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	}
 	if c.Request().URI().QueryArgs().Has("notification") {
 		return handleGetBucketNotification(c)
+	}
+	if c.Request().URI().QueryArgs().Has("replication") {
+		return handleGetBucketReplication(c)
 	}
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handleGetBucketRequestPayment(c)

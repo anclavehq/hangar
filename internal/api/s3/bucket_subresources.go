@@ -54,14 +54,12 @@ type unconfiguredError struct {
 var unconfiguredGetErrors = map[string]unconfiguredError{
 	"publicAccessBlock": {fiber.StatusNotFound, "NoSuchPublicAccessBlockConfiguration", "The public access block configuration was not found"},
 	"ownershipControls": {fiber.StatusNotFound, "OwnershipControlsNotFoundError", "The bucket ownership controls were not found"},
-	"replication":       {fiber.StatusNotFound, "ReplicationConfigurationNotFoundError", "The replication configuration was not found"},
 	"policyStatus":      {fiber.StatusNotFound, "NoSuchBucketPolicy", "The bucket policy does not exist"},
 }
 
 var deletableWhenUnconfigured = map[string]bool{
 	"publicAccessBlock": true,
 	"ownershipControls": true,
-	"replication":       true,
 }
 
 type emptyConfigurationListXML struct {
