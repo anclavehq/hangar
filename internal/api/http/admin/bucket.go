@@ -61,7 +61,7 @@ func DeleteBucket(c *fiber.Ctx) error {
 
 	req := &bucketService.DeleteBucketRequest{
 		Name:  bucketName,
-		Force: false,
+		Force: c.QueryBool("force"),
 	}
 
 	err := bucketService.DeleteBucket(req)

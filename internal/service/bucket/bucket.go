@@ -19,6 +19,7 @@ var (
 	ErrBucketNotFound          = errors.New("bucket not found")
 	ErrBucketNotEmpty          = errors.New("bucket not empty")
 	ErrBucketHasPendingUploads = errors.New("bucket has pending multipart uploads")
+	ErrBucketObjectLocked      = errors.New("bucket has object lock enabled")
 )
 
 const bucketLockStripes = 64
@@ -189,6 +190,17 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrBucketNotFound, req.Name)
+	}
+
+	if req.Force {
+		info, err := GetBucket(req.Name)
+		if err != nil {
+			return fmt.Errorf("load bucket %s before force delete: %w", req.Name, err)
+		}
+
+		if info.ObjectLockEnabled {
+			return fmt.Errorf("%w: %s. Force delete would bypass retention", ErrBucketObjectLocked, req.Name)
+		}
 	}
 
 	metaPrefix := []byte(fmt.Sprintf("metadata:%s/", req.Name))

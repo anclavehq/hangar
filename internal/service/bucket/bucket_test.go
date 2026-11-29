@@ -2,6 +2,7 @@ package bucket
 
 import (
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -103,5 +104,33 @@ func TestDeleteBucketNonEmptyWithoutForceRefuses(t *testing.T) {
 
 	if !liveChunkSet(t).MayContain(h) {
 		t.Error("chunk dropped despite refused delete")
+	}
+}
+
+func TestDeleteBucketForceRefusedWhenObjectLockEnabled(t *testing.T) {
+	testutil.SetupDB(t)
+
+	if _, err := CreateBucket(&CreateBucketRequest{Name: "locked"}); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+	if _, err := UpdateVersioning("locked", true); err != nil {
+		t.Fatalf("enable versioning: %v", err)
+	}
+	if err := PutObjectLockConfig("locked", &ObjectLockConfig{Enabled: true}); err != nil {
+		t.Fatalf("PutObjectLockConfig: %v", err)
+	}
+
+	h := testChunkHash("locked-object")
+	if err := storage.StoreMetadataInBucket("locked", &storage.Metadatas{Key: "obj", ChunkHashes: []string{h}}); err != nil {
+		t.Fatalf("StoreMetadataInBucket: %v", err)
+	}
+
+	err := DeleteBucket(&DeleteBucketRequest{Name: "locked", Force: true})
+	if !errors.Is(err, ErrBucketObjectLocked) {
+		t.Fatalf("DeleteBucket force=true on object lock bucket: err=%v, want ErrBucketObjectLocked", err)
+	}
+
+	if !liveChunkSet(t).MayContain(h) {
+		t.Error("chunk dropped despite refused force delete")
 	}
 }

@@ -37,6 +37,7 @@ var clientValidationErrors = []error{
 	bucket.ErrBucketNotFound,
 	bucket.ErrBucketNotEmpty,
 	bucket.ErrBucketHasPendingUploads,
+	bucket.ErrBucketObjectLocked,
 	auth.ErrBucketRequired,
 	auth.ErrPermissionRequired,
 	auth.ErrInvalidPermission,
