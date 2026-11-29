@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/storage"
 )
 
@@ -56,6 +57,8 @@ type objectWrite struct {
 	inline          *storage.InlinePayload
 	conditions      WriteConditions
 	completedUpload *storage.UploadRef
+	event           events.Name
+	origin          events.OriginSource
 }
 
 func commitObjectWrite(w objectWrite) error {
@@ -99,10 +102,42 @@ func commitObjectWrite(w objectWrite) error {
 		}
 	}
 
+	pending, err := prepareEvent(w.info, w.bucket, w.object, w.event, w.origin)
+	if err != nil {
+		return err
+	}
+	defer pending.Release()
+	commit.Events = pending.Ops()
+
 	if err := storage.CommitObject(commit); err != nil {
 		return fmt.Errorf("commit %s/%s: %w", w.bucket, w.object.Key, err)
 	}
 	return nil
+}
+
+func prepareEvent(info *bucket.BucketInfo, bucketName string, m *storage.Metadatas, name events.Name, origin events.OriginSource) (*events.Pending, error) {
+	if info == nil || !info.EmitEvents {
+		return nil, nil
+	}
+
+	rec := events.Record{
+		Bucket:    bucketName,
+		Key:       m.Key,
+		VersionID: m.VersionID,
+		Name:      name,
+		TimeMilli: time.Now().UnixMilli(),
+	}
+	if name.IsCreation() {
+		rec.Size = m.Size
+		rec.ETag = stripETagQuotes(m.ETag)
+	}
+	rec.SetOrigin(origin)
+
+	pending, err := events.Prepare(rec)
+	if err != nil {
+		return nil, fmt.Errorf("prepare %s event for %s/%s: %w", name, bucketName, m.Key, err)
+	}
+	return pending, nil
 }
 
 func applyDefaultRetention(bucketName string, m *storage.Metadatas) error {

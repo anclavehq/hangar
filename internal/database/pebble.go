@@ -253,6 +253,16 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	return nil
 }
 
+func (p *PebbleDB) DeleteRange(start, end []byte) error {
+	slot, err := p.gate.enter("delete range")
+	if err != nil {
+		return err
+	}
+	defer p.gate.leave(slot)
+
+	return p.db.DeleteRange(start, end, p.writeOpts)
+}
+
 type BatchOp struct {
 	Key    []byte
 	Value  []byte

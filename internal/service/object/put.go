@@ -15,6 +15,7 @@ import (
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/pathutil"
 )
@@ -49,6 +50,9 @@ type PutObjectRequest struct {
 	Conditions WriteConditions
 
 	DeferObjectHash bool
+
+	Event  events.Name
+	Origin events.OriginSource
 }
 
 type PutObjectResponse struct {
@@ -67,6 +71,13 @@ type PutObjectResponse struct {
 }
 
 var versionSeq uint64
+
+func putEvent(requested events.Name) events.Name {
+	if requested == "" {
+		return events.ObjectCreatedPut
+	}
+	return requested
+}
 
 func newVersionID() string {
 	ns := time.Now().UnixNano()
@@ -200,7 +211,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 	}
 	sse.applyTo(metadata)
 
-	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions}); err != nil {
+	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions, event: putEvent(req.Event), origin: req.Origin}); err != nil {
 		return nil, err
 	}
 

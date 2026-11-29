@@ -15,6 +15,7 @@ type ObjectCommit struct {
 	ArchiveVersions []*Metadatas
 	CompletedUpload *UploadRef
 	Inline          *InlinePayload
+	Events          []database.BatchOp
 }
 
 type UploadRef struct {
@@ -45,7 +46,7 @@ func commitObjectLocal(c ObjectCommit) error {
 		return ErrDatabaseClosed
 	}
 
-	var ops []database.BatchOp
+	ops := append([]database.BatchOp(nil), c.Events...)
 	if c.Inline != nil {
 		if c.Inline.ID != c.Current.InlineID {
 			return fmt.Errorf("commit object %s/%s: %w", c.Bucket, c.Current.Key, ErrInlineMismatch)
@@ -96,6 +97,21 @@ func commitObjectRemote(c ObjectCommit) error {
 			return fmt.Errorf("cleanup multipart %s: %w", c.CompletedUpload.UploadID, err)
 		}
 	}
+	return appendLocalEvents(c.Events)
+}
+
+func appendLocalEvents(ops []database.BatchOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
+
+	db := database.LocalStore()
+	if db == nil {
+		return ErrDatabaseClosed
+	}
+	if err := db.ApplyBatch(ops); err != nil {
+		return fmt.Errorf("append object events: %w", err)
+	}
 	return nil
 }
 
@@ -114,6 +130,7 @@ type VersionRemoval struct {
 	VersionID   string
 	DropCurrent bool
 	Promote     *Metadatas
+	Events      []database.BatchOp
 }
 
 func RemoveObjectVersion(r VersionRemoval) error {
@@ -129,7 +146,7 @@ func removeObjectVersionLocal(r VersionRemoval) error {
 		return ErrDatabaseClosed
 	}
 
-	var ops []database.BatchOp
+	ops := append([]database.BatchOp(nil), r.Events...)
 	if r.VersionID != "" {
 		ops = append(ops, database.BatchOp{Key: versionKey(r.Bucket, r.Key, r.VersionID), Delete: true})
 	}
@@ -165,5 +182,5 @@ func removeObjectVersionRemote(r VersionRemoval) error {
 			return fmt.Errorf("drop current pointer %s/%s: %w", r.Bucket, r.Key, err)
 		}
 	}
-	return nil
+	return appendLocalEvents(r.Events)
 }

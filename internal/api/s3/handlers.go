@@ -481,6 +481,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		Parts:         parts,
 		ExpectedETags: expectedETags,
 		Conditions:    writeConditions(c),
+		Origin:        requestOrigin{c: c},
 	})
 	if err != nil {
 		switch {
@@ -773,6 +774,7 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 			VersionID:        obj.VersionID,
 			BypassGovernance: bypass,
 			IfMatch:          obj.ETag,
+			Origin:           requestOrigin{c: c},
 		})
 		if err != nil && !errors.Is(err, object.ErrObjectNotFound) {
 			out.Errors = append(out.Errors, DeleteErrorObject{
@@ -1428,6 +1430,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		Conditions:          writeConditions(c),
 		DeferObjectHash:     true,
 		Ctx:                 c.Context(),
+		Origin:              requestOrigin{c: c},
 	}
 	if retention != nil {
 		putReq.ObjectLockMode = retention.Mode
@@ -1509,6 +1512,7 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 	}
 	copyReq.SrcSSE = srcSSE
 	copyReq.DstSSE = dstSSE
+	copyReq.Origin = requestOrigin{c: c}
 
 	res, err := object.CopyObject(copyReq)
 	if err != nil {
@@ -1603,6 +1607,7 @@ func handleDeleteObject(c *fiber.Ctx) error {
 		VersionID:        versionID,
 		BypassGovernance: bypassGovernance(c),
 		IfMatch:          c.Get("If-Match"),
+		Origin:           requestOrigin{c: c},
 	})
 	if err != nil {
 		if errors.Is(err, object.ErrObjectNotFound) {

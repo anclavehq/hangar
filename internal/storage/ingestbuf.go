@@ -70,6 +70,14 @@ var activeIngestBuffers = sync.OnceValue(func() *ingestBufferPool {
 	return newIngestBufferPool(ingestSlotCount(memlimit.Effective(), config.ChunkSize()))
 })
 
+func IngestSaturated() bool {
+	return activeIngestBuffers().saturated()
+}
+
+func (p *ingestBufferPool) saturated() bool {
+	return len(p.tokens) == cap(p.tokens)
+}
+
 func (p *ingestBufferPool) acquire(ctx context.Context) (*ingestBuffers, error) {
 	select {
 	case p.tokens <- struct{}{}:

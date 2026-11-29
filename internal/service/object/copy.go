@@ -8,6 +8,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/storage"
 )
 
@@ -50,6 +51,8 @@ type CopyObjectRequest struct {
 	ObjectLockMode             string
 	ObjectLockRetainUntilMilli int64
 	ObjectLockLegalHold        bool
+
+	Origin events.OriginSource
 }
 
 func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
@@ -159,7 +162,7 @@ func fastCopy(req *CopyObjectRequest, info *bucket.BucketInfo, src, dst *storage
 		dst.InlineID = inline.ID
 	}
 
-	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: inline, conditions: req.DstConditions}); err != nil {
+	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: inline, conditions: req.DstConditions, event: events.ObjectCreatedCopy, origin: req.Origin}); err != nil {
 		return nil, err
 	}
 
@@ -200,7 +203,7 @@ func reencryptCopy(req *CopyObjectRequest, dstSSE *SSERequest, info *bucket.Buck
 	dst.InlineID = ingested.InlineID()
 	sse.applyTo(dst)
 
-	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: ingested.Inline, conditions: req.DstConditions}); err != nil {
+	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: ingested.Inline, conditions: req.DstConditions, event: events.ObjectCreatedCopy, origin: req.Origin}); err != nil {
 		return nil, err
 	}
 

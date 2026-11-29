@@ -193,7 +193,7 @@ func expireIfStillDue(bucketName, key string, cfg *bucket.LifecycleConfiguration
 	}
 
 	stillDue := func(m *storage.Metadatas) bool { return m != nil && isDue(cfg, m, at) }
-	_, err = object.DeleteObject(&object.DeleteObjectRequest{Bucket: bucketName, Key: key, OnlyIf: stillDue})
+	_, err = object.DeleteObject(&object.DeleteObjectRequest{Bucket: bucketName, Key: key, OnlyIf: stillDue, Initiator: object.DeleteByLifecycle})
 	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) {
 		return outcomeSkipped, nil
 	}
@@ -220,6 +220,7 @@ func removeExpiredDeleteMarker(bucketName string, marker *storage.Metadatas, cfg
 		Key:       marker.Key,
 		VersionID: marker.VersionID,
 		OnlyIf:    stillSameMarker,
+		Initiator: object.DeleteByLifecycle,
 	})
 	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) {
 		return outcomeSkipped, nil
@@ -386,6 +387,7 @@ func expireNoncurrentIfStillDue(bucketName string, c noncurrentCandidate) (bool,
 		Key:       c.key,
 		VersionID: c.versionID,
 		OnlyIf:    currentUnchanged,
+		Initiator: object.DeleteByLifecycle,
 	})
 	if errors.Is(err, object.ErrPreconditionFailed) || errors.Is(err, object.ErrObjectNotFound) || errors.Is(err, object.ErrObjectLockHeld) {
 		return false, nil

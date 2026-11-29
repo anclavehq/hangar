@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cockroachdb/pebble"
-
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/storage"
 )
 
@@ -18,6 +17,29 @@ type DeleteObjectRequest struct {
 	BypassGovernance bool
 	IfMatch          string
 	OnlyIf           func(current *storage.Metadatas) bool
+	Initiator        DeleteInitiator
+	Origin           events.OriginSource
+}
+
+type DeleteInitiator int
+
+const (
+	DeleteByRequest DeleteInitiator = iota
+	DeleteByLifecycle
+)
+
+func (i DeleteInitiator) removedEvent() events.Name {
+	if i == DeleteByLifecycle {
+		return events.LifecycleExpirationDelete
+	}
+	return events.ObjectRemovedDelete
+}
+
+func (i DeleteInitiator) markerEvent() events.Name {
+	if i == DeleteByLifecycle {
+		return events.LifecycleExpirationDeleteMarker
+	}
+	return events.ObjectRemovedDeleteMarkerCreated
 }
 
 type DeleteObjectResponse struct {
@@ -53,12 +75,12 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 	}
 
 	if req.VersionID != "" {
-		return deleteVersion(req, current)
+		return deleteVersion(req, info, current)
 	}
 
 	switch info.Versioning() {
 	case bucket.VersioningActive:
-		return writeDeleteMarker(req, current, newVersionID(), legacyNullVersion(current))
+		return writeDeleteMarker(req, info, newVersionID(), legacyNullVersion(current))
 	case bucket.VersioningSuspended:
 		replaced, err := nullVersion(req.Bucket, req.Key, current)
 		if err != nil {
@@ -67,7 +89,7 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 		if blocked := RetentionBlocks(replaced, req.BypassGovernance, time.Now().UnixMilli()); blocked != nil {
 			return nil, blocked
 		}
-		return writeDeleteMarker(req, current, NullVersionID, nil)
+		return writeDeleteMarker(req, info, NullVersionID, nil)
 	}
 
 	if current == nil {
@@ -77,10 +99,14 @@ func DeleteObject(req *DeleteObjectRequest) (*DeleteObjectResponse, error) {
 		return nil, blocked
 	}
 
-	if _, err := storage.DeleteMetadataFromBucket(req.Bucket, req.Key); err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			return nil, ErrObjectNotFound
-		}
+	pending, err := prepareEvent(info, req.Bucket, &storage.Metadatas{Key: req.Key}, req.Initiator.removedEvent(), req.Origin)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.Release()
+
+	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, DropCurrent: true, Events: pending.Ops()}
+	if err := storage.RemoveObjectVersion(removal); err != nil {
 		return nil, fmt.Errorf("failed to delete object: %w", err)
 	}
 	return &DeleteObjectResponse{}, nil
@@ -101,7 +127,7 @@ func checkDeleteIfMatch(ifMatch string, current *storage.Metadatas) error {
 	return nil
 }
 
-func writeDeleteMarker(req *DeleteObjectRequest, current *storage.Metadatas, versionID string, archive *storage.Metadatas) (*DeleteObjectResponse, error) {
+func writeDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, versionID string, archive *storage.Metadatas) (*DeleteObjectResponse, error) {
 	marker := &storage.Metadatas{
 		Key:            req.Key,
 		VersionID:      versionID,
@@ -109,7 +135,13 @@ func writeDeleteMarker(req *DeleteObjectRequest, current *storage.Metadatas, ver
 		CreatedAt:      nowMillis(),
 	}
 
-	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
+	pending, err := prepareEvent(info, req.Bucket, marker, req.Initiator.markerEvent(), req.Origin)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.Release()
+
+	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker, Events: pending.Ops()}
 	if archive != nil {
 		commit.ArchiveVersions = []*storage.Metadatas{archive}
 	}
@@ -120,7 +152,7 @@ func writeDeleteMarker(req *DeleteObjectRequest, current *storage.Metadatas, ver
 	return &DeleteObjectResponse{VersionID: marker.VersionID, IsDeleteMarker: true}, nil
 }
 
-func deleteVersion(req *DeleteObjectRequest, current *storage.Metadatas) (*DeleteObjectResponse, error) {
+func deleteVersion(req *DeleteObjectRequest, info *bucket.BucketInfo, current *storage.Metadatas) (*DeleteObjectResponse, error) {
 	target, err := lookupVersion(req.Bucket, req.Key, req.VersionID, current)
 	if errors.Is(err, storage.ErrVersionNotFound) {
 		return nil, ErrObjectNotFound
@@ -133,7 +165,13 @@ func deleteVersion(req *DeleteObjectRequest, current *storage.Metadatas) (*Delet
 		return nil, blocked
 	}
 
-	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID}
+	pending, err := prepareEvent(info, req.Bucket, target, req.Initiator.removedEvent(), req.Origin)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.Release()
+
+	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID, Events: pending.Ops()}
 
 	if current != nil && current.VersionID == target.VersionID {
 		versions, err := storage.ListObjectVersions(req.Bucket, req.Key)

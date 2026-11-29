@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/storage"
 )
@@ -172,6 +173,8 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		Headers:             headers,
 		DeferObjectHash:     true,
 		Ctx:                 c.Context(),
+		Event:               events.ObjectCreatedPost,
+		Origin:              requestOrigin{c: c},
 	}
 	if fields.retention != nil {
 		putReq.ObjectLockMode = fields.retention.Mode

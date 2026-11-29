@@ -33,6 +33,7 @@ import (
 	"github.com/sowahq/hangar/internal/memlimit"
 	"github.com/sowahq/hangar/internal/service/accesslog"
 	"github.com/sowahq/hangar/internal/service/audit"
+	"github.com/sowahq/hangar/internal/service/events"
 	gcService "github.com/sowahq/hangar/internal/service/gc"
 	lifecycleService "github.com/sowahq/hangar/internal/service/lifecycle"
 	metricsService "github.com/sowahq/hangar/internal/service/metrics"
@@ -172,6 +173,13 @@ func Execute() {
 						log.Error().Err(err).Msg("Failed to prepare bucket usage counters.")
 						return err
 					}
+
+					outbox, err := events.Open(database.LocalStore())
+					if err != nil {
+						log.Error().Err(err).Msg("Failed to open the object event outbox.")
+						return err
+					}
+					events.Install(outbox)
 
 					if err := sse.Bootstrap(config.MasterKey()); err != nil {
 						log.Error().Err(err).Msg("Failed to bootstrap sse keyring.")

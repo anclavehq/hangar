@@ -52,6 +52,8 @@ type BucketInfo struct {
 
 	HasPolicy         bool               `json:"has_policy,omitempty"`
 	PublicAccessBlock *PublicAccessBlock `json:"public_access_block,omitempty"`
+
+	EmitEvents bool `json:"emit_events,omitempty"`
 }
 
 type CreateBucketRequest struct {

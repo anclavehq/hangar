@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
@@ -96,5 +97,69 @@ func TestCommitObjectCompletesMultipartAtomically(t *testing.T) {
 	}
 	if _, err := GetMetadataFromBucket("b", "k"); err != nil {
 		t.Errorf("completed object missing: %v", err)
+	}
+}
+
+func TestCommitEventsLandIffTheObjectCommits(t *testing.T) {
+	eventKey := []byte("evq:r:test")
+
+	tests := []struct {
+		name       string
+		commit     ObjectCommit
+		wantErr    error
+		wantObject bool
+	}{
+		{
+			name:       "committed object carries its event",
+			commit:     ObjectCommit{Bucket: "b", Current: &Metadatas{Key: "k"}},
+			wantObject: true,
+		},
+		{
+			name:    "rejected commit drops its event",
+			commit:  ObjectCommit{Bucket: "b", Current: &Metadatas{Key: "k", InlineID: "a"}, Inline: &InlinePayload{ID: "b"}},
+			wantErr: ErrInlineMismatch,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+
+			tt.commit.Events = []database.BatchOp{{Key: eventKey, Value: []byte("event")}}
+			if err := CommitObject(tt.commit); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("CommitObject err=%v want %v", err, tt.wantErr)
+			}
+
+			_, objErr := GetMetadataFromBucket("b", "k")
+			hasEvent, err := database.LocalStore().Exist(eventKey)
+			if err != nil {
+				t.Fatalf("Exist: %v", err)
+			}
+
+			if (objErr == nil) != tt.wantObject || hasEvent != tt.wantObject {
+				t.Fatalf("object committed=%v event present=%v, want both %v", objErr == nil, hasEvent, tt.wantObject)
+			}
+		})
+	}
+}
+
+func TestRemoveObjectVersionCommitsEventsWithTheRemoval(t *testing.T) {
+	testutil.SetupDB(t)
+	eventKey := []byte("evq:r:removal")
+
+	if err := CommitObject(ObjectCommit{Bucket: "b", Current: &Metadatas{Key: "k"}}); err != nil {
+		t.Fatalf("CommitObject: %v", err)
+	}
+
+	removal := VersionRemoval{Bucket: "b", Key: "k", DropCurrent: true, Events: []database.BatchOp{{Key: eventKey, Value: []byte("event")}}}
+	if err := RemoveObjectVersion(removal); err != nil {
+		t.Fatalf("RemoveObjectVersion: %v", err)
+	}
+
+	if _, err := GetMetadataFromBucket("b", "k"); !errors.Is(err, ErrMetadataNotFound) {
+		t.Fatalf("pointer still present: err=%v", err)
+	}
+	if ok, err := database.LocalStore().Exist(eventKey); err != nil || !ok {
+		t.Fatalf("removal event present=%v err=%v", ok, err)
 	}
 }

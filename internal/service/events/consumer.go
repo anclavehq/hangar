@@ -1,0 +1,187 @@
+package events
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/phuslu/log"
+)
+
+var ErrSkip = errors.New("event not relevant to this consumer")
+
+type Handler interface {
+	Deliver(ctx context.Context, rec Record) error
+}
+
+type HandlerFunc func(ctx context.Context, rec Record) error
+
+func (f HandlerFunc) Deliver(ctx context.Context, rec Record) error {
+	return f(ctx, rec)
+}
+
+type ConsumerOptions struct {
+	BatchSize   int
+	Concurrency int
+	MaxBacklog  uint64
+	MinBackoff  time.Duration
+	MaxBackoff  time.Duration
+	Saturated   func() bool
+}
+
+const (
+	defaultBatchSize   = 128
+	defaultConcurrency = 4
+	defaultMinBackoff  = time.Second
+	defaultMaxBackoff  = 5 * time.Minute
+)
+
+func (o ConsumerOptions) withDefaults() ConsumerOptions {
+	if o.BatchSize <= 0 {
+		o.BatchSize = defaultBatchSize
+	}
+	if o.Concurrency <= 0 {
+		o.Concurrency = defaultConcurrency
+	}
+	if o.MinBackoff <= 0 {
+		o.MinBackoff = defaultMinBackoff
+	}
+	if o.MaxBackoff < o.MinBackoff {
+		o.MaxBackoff = max(defaultMaxBackoff, o.MinBackoff)
+	}
+	return o
+}
+
+func (o ConsumerOptions) backoff(attempt int) time.Duration {
+	delay := o.MinBackoff
+	for range attempt {
+		delay *= 2
+		if delay >= o.MaxBackoff {
+			return o.MaxBackoff
+		}
+	}
+	return delay
+}
+
+func Consume(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions) {
+	opts = opts.withDefaults()
+
+	for attempt := 0; ctx.Err() == nil; {
+		if err := consumeBatch(ctx, sub, h, opts); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			sub.recordFailure(err)
+			log.Warn().Err(err).Str("consumer", sub.name).Msg("event outbox consumer failed, retrying")
+			if !sleep(ctx, opts.backoff(attempt)) {
+				return
+			}
+			attempt++
+			continue
+		}
+		attempt = 0
+	}
+}
+
+func consumeBatch(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions) error {
+	if !waitWhileSaturated(ctx, opts) {
+		return ctx.Err()
+	}
+
+	if opts.MaxBacklog > 0 {
+		dropped, err := sub.trimBacklog(opts.MaxBacklog)
+		if err != nil {
+			return err
+		}
+		if dropped > 0 {
+			log.Warn().Str("consumer", sub.name).Uint64("dropped", dropped).Msg("event backlog over its limit, oldest events dropped")
+		}
+	}
+
+	records, err := sub.Next(ctx, opts.BatchSize)
+	if err != nil {
+		return err
+	}
+
+	if err := deliverInLanes(ctx, sub, h, opts, records); err != nil {
+		return err
+	}
+	return sub.Ack(records[len(records)-1].Sequence)
+}
+
+func waitWhileSaturated(ctx context.Context, opts ConsumerOptions) bool {
+	for attempt := 0; opts.Saturated != nil && opts.Saturated(); attempt++ {
+		if !sleep(ctx, opts.backoff(attempt)) {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func deliverInLanes(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, records []Record) error {
+	lanes := map[string][]Record{}
+	var order []string
+	for _, rec := range records {
+		if _, ok := lanes[rec.Bucket]; !ok {
+			order = append(order, rec.Bucket)
+		}
+		lanes[rec.Bucket] = append(lanes[rec.Bucket], rec)
+	}
+
+	slots := make(chan struct{}, opts.Concurrency)
+	var wg sync.WaitGroup
+	for _, bucket := range order {
+		lane := lanes[bucket]
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			deliverLane(ctx, sub, h, opts, lane)
+		})
+	}
+	wg.Wait()
+
+	return ctx.Err()
+}
+
+func deliverLane(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, lane []Record) {
+	for _, rec := range lane {
+		if !deliverWithRetry(ctx, sub, h, opts, rec) {
+			return
+		}
+	}
+}
+
+func deliverWithRetry(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, rec Record) bool {
+	for attempt := 0; ; attempt++ {
+		err := h.Deliver(ctx, rec)
+		if errors.Is(err, ErrSkip) {
+			return true
+		}
+		if err == nil {
+			sub.recordSuccess()
+			return true
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			return false
+		}
+
+		sub.recordFailure(err)
+		log.Warn().Err(err).Str("consumer", sub.name).Uint64("seq", rec.Sequence).Str("bucket", rec.Bucket).Msg("event delivery failed, retrying")
+		if !sleep(ctx, opts.backoff(attempt)) {
+			return false
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

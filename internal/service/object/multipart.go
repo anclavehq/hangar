@@ -14,6 +14,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/sowahq/hangar/internal/service/events"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/pathutil"
@@ -242,6 +243,7 @@ type CompleteMultipartRequest struct {
 	Parts         []int
 	ExpectedETags map[int]string
 	Conditions    WriteConditions
+	Origin        events.OriginSource
 }
 
 func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error) {
@@ -386,7 +388,7 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		}
 	}
 
-	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: &storage.UploadRef{Key: header.Key, UploadID: req.UploadID}}
+	write := objectWrite{bucket: req.Bucket, info: info, object: metadata, conditions: req.Conditions, completedUpload: &storage.UploadRef{Key: header.Key, UploadID: req.UploadID}, event: events.ObjectCreatedCompleteMultipartUpload, origin: req.Origin}
 	if err := commitObjectWrite(write); err != nil {
 		return nil, fmt.Errorf("complete multipart upload %s: %w", req.UploadID, err)
 	}
