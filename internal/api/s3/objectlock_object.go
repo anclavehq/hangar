@@ -34,9 +34,13 @@ type LegalHoldXML struct {
 }
 
 func parseObjectLockPutHeaders(c *fiber.Ctx) (*object.RetentionInput, bool, error) {
-	mode := c.Get(hdrObjectLockMode)
-	retain := c.Get(hdrObjectLockRetainUntilDate)
-	hold := c.Get(hdrObjectLockLegalHold)
+	return parseObjectLockFields(requestHeaderLookup(c))
+}
+
+func parseObjectLockFields(get fieldLookup) (*object.RetentionInput, bool, error) {
+	mode := get(hdrObjectLockMode)
+	retain := get(hdrObjectLockRetainUntilDate)
+	hold := get(hdrObjectLockLegalHold)
 
 	var retention *object.RetentionInput
 	if mode != "" || retain != "" {

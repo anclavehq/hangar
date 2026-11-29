@@ -14,20 +14,38 @@ import (
 	"github.com/sowahq/hangar/internal/service/bucket"
 )
 
+type postPolicyForm struct {
+	key        string
+	fields     map[string]string
+	conditions []interface{}
+	amzDate    string
+}
+
 func buildPostPolicyForm(t *testing.T, accessKey, secret, bucketName, keyName string, fileBody []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	return buildPostPolicyFormWith(t, accessKey, secret, bucketName, postPolicyForm{key: keyName}, fileBody)
+}
+
+func buildPostPolicyFormWith(t *testing.T, accessKey, secret, bucketName string, form postPolicyForm, fileBody []byte) (*bytes.Buffer, string) {
 	t.Helper()
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
+	if form.amzDate != "" {
+		amzDate = form.amzDate
+	}
 	date := now.Format("20060102")
 	region := "us-east-1"
 
+	conditions := []interface{}{
+		map[string]string{"bucket": bucketName},
+		[]interface{}{"starts-with", "$key", ""},
+		[]interface{}{"content-length-range", 0, 1048576},
+	}
+	conditions = append(conditions, form.conditions...)
+
 	policy := map[string]interface{}{
 		"expiration": now.Add(1 * time.Hour).Format(time.RFC3339),
-		"conditions": []interface{}{
-			map[string]string{"bucket": bucketName},
-			[]interface{}{"starts-with", "$key", ""},
-			[]interface{}{"content-length-range", 0, 1048576},
-		},
+		"conditions": conditions,
 	}
 	pj, _ := json.Marshal(policy)
 	policyB64 := base64.StdEncoding.EncodeToString(pj)
@@ -39,12 +57,15 @@ func buildPostPolicyForm(t *testing.T, accessKey, secret, bucketName, keyName st
 
 	buf := &bytes.Buffer{}
 	mw := multipart.NewWriter(buf)
-	_ = mw.WriteField("key", keyName)
+	_ = mw.WriteField("key", form.key)
 	_ = mw.WriteField("policy", policyB64)
 	_ = mw.WriteField("x-amz-algorithm", "AWS4-HMAC-SHA256")
 	_ = mw.WriteField("x-amz-credential", credential)
 	_ = mw.WriteField("x-amz-date", amzDate)
 	_ = mw.WriteField("x-amz-signature", sig)
+	for name, value := range form.fields {
+		_ = mw.WriteField(name, value)
+	}
 	fw, _ := mw.CreateFormFile("file", "upload.bin")
 	fw.Write(fileBody)
 	mw.Close()

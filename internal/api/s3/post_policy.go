@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"mime/multipart"
+	"net/url"
 	"strings"
 	"time"
 
@@ -15,9 +17,13 @@ import (
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/sowahq/hangar/internal/storage"
 )
 
-const filenamePlaceholder = "${filename}"
+const (
+	filenamePlaceholder = "${filename}"
+	postDateLayout      = "20060102T150405Z"
+)
 
 type postPolicyDoc struct {
 	Expiration string            `json:"expiration"`
@@ -67,6 +73,10 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "credential service must be s3", "/"+bucketName)
 	}
 
+	if err := checkPostDate(amzDate, date); err != nil {
+		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+bucketName)
+	}
+
 	k, kErr := auth.GetS3Key(accessKey)
 	if kErr != nil {
 		return writeError(c, fiber.StatusForbidden, "InvalidAccessKeyId", "unknown access key", "/"+bucketName)
@@ -110,6 +120,11 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+objectKey)
 	}
 
+	redirectField, redirectTarget := postRedirectField(get)
+	if redirectField != "" && !policyCoversField(doc.Conditions, redirectField) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Invalid according to Policy: Extra input fields: "+redirectField, "/"+bucketName+"/"+objectKey)
+	}
+
 	if !k.HasPermission(auth.PermAdmin) && !k.HasPermission(auth.PermWrite) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName)
 	}
@@ -119,6 +134,11 @@ func handlePostPolicy(c *fiber.Ctx) error {
 
 	if _, err := bucket.GetBucket(bucketName); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+bucketName)
+	}
+
+	fields, fieldsResp := parsePostObjectFields(c, get, bucketName, objectKey)
+	if fieldsResp != nil {
+		return fieldsResp()
 	}
 
 	src, openErr := fileHdr.Open()
@@ -140,16 +160,25 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return metadataTooLargeResponse(c, headersErr, "/"+bucketName+"/"+objectKey)
 	}
 
-	res, putErr := object.PutObject(&object.PutObjectRequest{
-		Bucket:          bucketName,
-		Key:             objectKey,
-		Body:            src,
-		ContentLength:   fileHdr.Size,
-		ContentType:     contentType,
-		Headers:         headers,
-		DeferObjectHash: true,
-		Ctx:             c.Context(),
-	})
+	putReq := &object.PutObjectRequest{
+		Bucket:              bucketName,
+		Key:                 objectKey,
+		Body:                src,
+		ContentLength:       fileHdr.Size,
+		ContentType:         contentType,
+		SSE:                 fields.sse,
+		Tags:                fields.tags,
+		ObjectLockLegalHold: fields.legalHold,
+		Headers:             headers,
+		DeferObjectHash:     true,
+		Ctx:                 c.Context(),
+	}
+	if fields.retention != nil {
+		putReq.ObjectLockMode = fields.retention.Mode
+		putReq.ObjectLockRetainUntilMilli = fields.retention.RetainUntilMilli
+	}
+
+	res, putErr := object.PutObject(putReq)
 	if putErr != nil {
 		if ok, r := sseErrorResponse(c, putErr, "/"+bucketName+"/"+objectKey); ok {
 			return r
@@ -160,6 +189,9 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		if errors.Is(putErr, object.ErrQuotaExceeded) {
 			return writeError(c, fiber.StatusRequestEntityTooLarge, "EntityTooLarge", "Quota exceeded", "/"+bucketName+"/"+objectKey)
 		}
+		if ok, r := sseErrorResponse(c, putErr, "/"+bucketName+"/"+objectKey); ok {
+			return r
+		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", putErr.Error(), "/"+bucketName+"/"+objectKey)
 	}
 
@@ -167,12 +199,145 @@ func handlePostPolicy(c *fiber.Ctx) error {
 	if res.VersionID != "" {
 		c.Set("x-amz-version-id", res.VersionID)
 	}
+	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+
+	if location, ok := postRedirectLocation(redirectTarget, bucketName, objectKey, res.ETag); ok {
+		c.Set("Location", location)
+		return c.SendStatus(fiber.StatusSeeOther)
+	}
 	c.Set("Location", "/"+bucketName+"/"+objectKey)
 
 	if status := get("success_action_status"); status == "201" {
 		return c.SendStatus(fiber.StatusCreated)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+type postObjectFields struct {
+	sse       *object.SSERequest
+	tags      []storage.Tag
+	retention *object.RetentionInput
+	legalHold bool
+}
+
+func parsePostObjectFields(c *fiber.Ctx, get fieldLookup, bucketName, objectKey string) (postObjectFields, errorResponse) {
+	resource := "/" + bucketName + "/" + objectKey
+
+	sseReq, err := parseSSEFields(get)
+	if err != nil {
+		return postObjectFields{}, func() error {
+			if ok, r := sseErrorResponse(c, err, resource); ok {
+				return r
+			}
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), resource)
+		}
+	}
+
+	tags, tagsResp := parsePostTagging(c, get("tagging"), resource)
+	if tagsResp != nil {
+		return postObjectFields{}, tagsResp
+	}
+
+	retention, legalHold, err := parseObjectLockFields(get)
+	if err != nil {
+		return postObjectFields{}, func() error {
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), resource)
+		}
+	}
+
+	if lockResp := requireObjectLockBucket(c, bucketName, objectKey, retention, legalHold); lockResp != nil {
+		return postObjectFields{}, lockResp
+	}
+
+	return postObjectFields{
+		sse:       sseReq,
+		tags:      tags,
+		retention: retention,
+		legalHold: legalHold,
+	}, nil
+}
+
+func parsePostTagging(c *fiber.Ctx, document, resource string) ([]storage.Tag, errorResponse) {
+	if document == "" {
+		return nil, nil
+	}
+
+	var in TaggingXML
+	if err := xml.Unmarshal([]byte(document), &in); err != nil {
+		return nil, func() error { return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), resource) }
+	}
+
+	tags := storageTagsFromXML(&in)
+	if err := bucket.ValidateTags(tags); err != nil {
+		return nil, func() error { return writeError(c, fiber.StatusBadRequest, "InvalidTag", err.Error(), resource) }
+	}
+	return tags, nil
+}
+
+func checkPostDate(amzDate, scopeDate string) error {
+	requestTime, err := time.Parse(postDateLayout, amzDate)
+	if err != nil {
+		return fmt.Errorf("invalid x-amz-date %q: must be ISO8601 basic format", amzDate)
+	}
+
+	if err := checkScopeDate(scopeDate, requestTime); err != nil {
+		return fmt.Errorf("invalid credential date, date is not the same as x-amz-date: %w", err)
+	}
+	return nil
+}
+
+func postRedirectField(get fieldLookup) (string, string) {
+	if target := get("success_action_redirect"); target != "" {
+		return "success_action_redirect", target
+	}
+	if target := get("redirect"); target != "" {
+		return "redirect", target
+	}
+	return "", ""
+}
+
+func postRedirectLocation(target, bucketName, objectKey, etag string) (string, bool) {
+	if target == "" {
+		return "", false
+	}
+
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+
+	query := u.Query()
+	query.Set("bucket", bucketName)
+	query.Set("key", objectKey)
+	query.Set("etag", etag)
+	u.RawQuery = query.Encode()
+	return u.String(), true
+}
+
+func policyCoversField(conditions []json.RawMessage, field string) bool {
+	for _, raw := range conditions {
+		var arr []interface{}
+		if err := json.Unmarshal(raw, &arr); err == nil {
+			if len(arr) == 3 {
+				name, _ := arr[1].(string)
+				if strings.EqualFold(strings.TrimPrefix(name, "$"), field) {
+					return true
+				}
+			}
+			continue
+		}
+
+		var obj map[string]interface{}
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			continue
+		}
+		for name := range obj {
+			if strings.EqualFold(name, field) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func pickFormFile(form *multipart.Form) (*multipart.FileHeader, error) {

@@ -18,20 +18,30 @@ const (
 	hdrCopySrcCKeyMD5   = "x-amz-copy-source-server-side-encryption-customer-key-md5"
 )
 
+type fieldLookup func(name string) string
+
+func requestHeaderLookup(c *fiber.Ctx) fieldLookup {
+	return func(name string) string { return c.Get(name) }
+}
+
 func parseSSERequest(c *fiber.Ctx) (*object.SSERequest, error) {
-	if a := c.Get(hdrSSEAlgorithm); a != "" {
+	return parseSSEFields(requestHeaderLookup(c))
+}
+
+func parseSSEFields(get fieldLookup) (*object.SSERequest, error) {
+	if a := get(hdrSSEAlgorithm); a != "" {
 		if a != "AES256" {
 			return nil, object.ErrSSEAlgorithmInvalid
 		}
 		return &object.SSERequest{Algorithm: object.SSEAlgoS3}, nil
 	}
 
-	if c.Get(hdrSSECAlgorithm) != "" || c.Get(hdrSSECKey) != "" || c.Get(hdrSSECKeyMD5) != "" {
-		if c.Get(hdrSSECAlgorithm) != "AES256" {
+	if get(hdrSSECAlgorithm) != "" || get(hdrSSECKey) != "" || get(hdrSSECKeyMD5) != "" {
+		if get(hdrSSECAlgorithm) != "AES256" {
 			return nil, object.ErrSSEAlgorithmInvalid
 		}
 
-		key, md5, err := object.ParseCustomerKey(c.Get(hdrSSECKey), c.Get(hdrSSECKeyMD5))
+		key, md5, err := object.ParseCustomerKey(get(hdrSSECKey), get(hdrSSECKeyMD5))
 		if err != nil {
 			return nil, err
 		}
