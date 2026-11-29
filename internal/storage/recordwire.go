@@ -73,6 +73,9 @@ const (
 const (
 	fieldPairKey   protowire.Number = 1
 	fieldPairValue protowire.Number = 2
+
+	fieldReplicationAttempts protowire.Number = 3
+	fieldReplicationRetryAt  protowire.Number = 4
 )
 
 var errMalformedRecord = errors.New("malformed binary record")
@@ -161,6 +164,28 @@ func (w *recordWriter) pair(num protowire.Number, key, value string) {
 	w.buf = protowire.AppendString(w.buf, key)
 	w.buf = protowire.AppendTag(w.buf, fieldPairValue, protowire.BytesType)
 	w.buf = protowire.AppendString(w.buf, value)
+}
+
+// replicationState extends the key/value pair of a target with its retry fields, which readers
+// that predate them skip.
+func (w *recordWriter) replicationState(st ReplicationState) {
+	size := protowire.SizeTag(fieldPairKey) + protowire.SizeBytes(len(st.Target)) +
+		protowire.SizeTag(fieldPairValue) + protowire.SizeBytes(len(st.Status))
+	if st.Attempts != 0 {
+		size += protowire.SizeTag(fieldReplicationAttempts) + protowire.SizeVarint(protowire.EncodeZigZag(st.Attempts))
+	}
+	if st.RetryAt != 0 {
+		size += protowire.SizeTag(fieldReplicationRetryAt) + protowire.SizeVarint(protowire.EncodeZigZag(st.RetryAt))
+	}
+
+	w.buf = protowire.AppendTag(w.buf, fieldReplicationTarget, protowire.BytesType)
+	w.buf = protowire.AppendVarint(w.buf, uint64(size))
+	w.buf = protowire.AppendTag(w.buf, fieldPairKey, protowire.BytesType)
+	w.buf = protowire.AppendString(w.buf, st.Target)
+	w.buf = protowire.AppendTag(w.buf, fieldPairValue, protowire.BytesType)
+	w.buf = protowire.AppendString(w.buf, st.Status)
+	w.int64(fieldReplicationAttempts, st.Attempts)
+	w.int64(fieldReplicationRetryAt, st.RetryAt)
 }
 
 func (w *recordWriter) tags(tags []Tag) {
@@ -387,6 +412,31 @@ func (r *recordReader) pair() (string, string) {
 		r.err = inner.err
 	}
 	return key, value
+}
+
+func (r *recordReader) replicationState() ReplicationState {
+	if !r.expect(protowire.BytesType) {
+		return ReplicationState{}
+	}
+
+	inner := &recordReader{buf: r.value}
+	var st ReplicationState
+	for inner.next() {
+		switch inner.num {
+		case fieldPairKey:
+			st.Target = inner.string()
+		case fieldPairValue:
+			st.Status = inner.string()
+		case fieldReplicationAttempts:
+			st.Attempts = inner.int64()
+		case fieldReplicationRetryAt:
+			st.RetryAt = inner.int64()
+		}
+	}
+	if inner.err != nil {
+		r.err = inner.err
+	}
+	return st
 }
 
 func (r *recordReader) chunkDigests() []byte {

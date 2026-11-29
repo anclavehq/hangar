@@ -3,6 +3,7 @@ package object
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/storage"
@@ -85,16 +86,42 @@ func SetReplicationState(bucketName, key, versionID, target, status string) erro
 	return nil
 }
 
+// RecordReplicationFailure marks the version FAILED for target, counts the attempt and stores the
+// earliest time, from retryAt and the attempt count, at which a heal pass sends it again.
+func RecordReplicationFailure(bucketName, key, versionID, target string, retryAt func(attempts int64) time.Time) error {
+	_, err := mutateMetadata(bucketName, key, versionID, func(m *storage.Metadatas) error {
+		attempts := int64(1)
+		for _, st := range m.ReplicationStates {
+			if st.Target == target {
+				attempts = st.Attempts + 1
+			}
+		}
+		setReplicationState(m, storage.ReplicationState{Target: target, Status: ReplicationFailed, Attempts: attempts, RetryAt: retryAt(attempts).UnixMilli()})
+		return nil
+	})
+	if errors.Is(err, storage.ErrMetadataNotFound) || errors.Is(err, storage.ErrVersionNotFound) {
+		return ErrObjectNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("record replication failure of %s/%s@%s: %w", bucketName, key, versionID, err)
+	}
+	return nil
+}
+
 func applyReplicationState(m *storage.Metadatas, target, status string) {
+	setReplicationState(m, storage.ReplicationState{Target: target, Status: status})
+}
+
+func setReplicationState(m *storage.Metadatas, state storage.ReplicationState) {
 	found := false
 	for i := range m.ReplicationStates {
-		if m.ReplicationStates[i].Target == target {
-			m.ReplicationStates[i].Status = status
+		if m.ReplicationStates[i].Target == state.Target {
+			m.ReplicationStates[i] = state
 			found = true
 		}
 	}
 	if !found {
-		m.ReplicationStates = append(m.ReplicationStates, storage.ReplicationState{Target: target, Status: status})
+		m.ReplicationStates = append(m.ReplicationStates, state)
 	}
 
 	m.ReplicationStatus = ReplicationCompleted

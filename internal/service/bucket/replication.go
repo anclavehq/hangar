@@ -143,6 +143,10 @@ func ReplicationResyncKey(bucket string) []byte {
 	return []byte("replresync:" + bucket)
 }
 
+func ReplicationHealKey(bucket string) []byte {
+	return []byte("replheal:" + bucket)
+}
+
 func GetReplication(name string) (ReplicationConfiguration, error) {
 	db := database.LocalStore()
 	if db == nil {
@@ -224,6 +228,7 @@ func DeleteReplication(name string) error {
 	return storeEventSettings(info,
 		database.BatchOp{Key: replicationKey(name), Delete: true},
 		database.BatchOp{Key: ReplicationResyncKey(name), Delete: true},
+		database.BatchOp{Key: ReplicationHealKey(name), Delete: true},
 	)
 }
 

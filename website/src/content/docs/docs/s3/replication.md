@@ -144,7 +144,7 @@ Other S3 stores (AWS S3, MinIO, RustFS) ignore those headers and give each versi
 |---|---|
 | `PENDING` | Written, not yet sent to every target |
 | `COMPLETED` | Every target acknowledged it |
-| `FAILED` | A target refused it or could not be reached. Hangar keeps retrying, and a resync sends it again |
+| `FAILED` | A target refused it or could not be reached. Hangar keeps retrying, and the heal pass and a resync send it again |
 | `REPLICA` | On a Hangar target: this version was written by replication |
 
 ## Delivery
@@ -152,8 +152,19 @@ Other S3 stores (AWS S3, MinIO, RustFS) ignore those headers and give each versi
 - Hangar records each change together with the write itself. An acknowledged write is never forgotten, even across a crash or restart; changes made while a target is unreachable wait on disk and are sent once it is back.
 - A version is marked `COMPLETED` only after the target acknowledged it. Sends are checked against the source at send time: a version deleted in the meantime is skipped.
 - Connection errors, `403`, `408`, `429` and `5xx` answers are retried with a backoff that doubles from 1 second up to 5 minutes. Other `4xx` answers will not change on retry: the version is marked `FAILED` and the next versions are sent.
+- Each target keeps up to `[replication] queue_limit` changes waiting (1,000,000 by default). During a long outage, the oldest changes past the limit are dropped from the queue; the versions they describe stay `PENDING` and the heal pass sends them.
 - Replication pauses while the server is refusing uploads with `503 SlowDown`, and resumes when the load drops.
-- A bucket without replication rules records nothing and costs nothing.
+- A bucket without replication rules records nothing and costs nothing: no queue, no heal pass.
+
+## Heal pass
+
+Every `[replication] heal_interval` (15 minutes by default), Hangar scans each bucket that has enabled rules for versions still `PENDING` or `FAILED` for a target and sends them again through the same checks as a normal send:
+
+- A `PENDING` version is sent once it is more than 5 minutes old, so the heal pass does not race the queue.
+- A `FAILED` version waits between attempts: 5 minutes after the first failure, then twice as long after each new one, up to 24 hours. A version the target keeps rejecting is retried once a day, not on every pass.
+- A pass scans up to 100,000 versions and sends up to 1,000. Its position is saved, so the next pass, or the next start, continues where it stopped.
+- The heal pass pauses while the server is refusing uploads with `503 SlowDown`, and sends one version at a time per target.
+- SSE-C versions are never retried.
 
 ## Resync and existing objects
 
@@ -164,7 +175,7 @@ hangar bucket replication resync photos
 hangar bucket replication resync --target arn:hangar:replication::3f9c2a7d1b4e8f60:photos-copy photos
 ```
 
-Run it after restoring or wiping a target, or to retry `FAILED` versions. Setting a rule with `ExistingObjectReplication` on a new target starts the same pass. Its progress is saved, so a restart continues where it stopped.
+Run it after restoring or wiping a target, or to retry `FAILED` versions without waiting for the heal pass. Setting a rule with `ExistingObjectReplication` on a new target starts the same pass. Its progress is saved, so a restart continues where it stopped.
 
 On a Hangar target, every version is checked by its id. On other stores, only the current version of each key can be compared, by key.
 
@@ -186,13 +197,14 @@ On a Hangar target, every version is checked by its id. On other stores, only th
       "bytes_sent": 734003200,
       "last_error": "raw.cr2@1764412200000000000-42: target answered 503",
       "last_error_at": "2026-11-29T10:31:02Z",
-      "resync": { "running": false, "scanned": 5400, "sent": 280, "failed": 0, "started_at": "2026-11-29T09:00:00Z", "finished_at": "2026-11-29T09:04:10Z" }
+      "resync": { "running": false, "scanned": 5400, "sent": 280, "failed": 0, "started_at": "2026-11-29T09:00:00Z", "finished_at": "2026-11-29T09:04:10Z" },
+      "heal": { "last_pass_at": "2026-11-29T10:45:00Z", "scanned": 5400, "resent": 3 }
     }
   ]
 }
 ```
 
-`backlog` counts the changes not processed yet. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, `backlog` and `oldest_pending_seconds` are published as gauges and the four totals as `hangar_replication_*_total` counters.
+`backlog` counts the changes not processed yet. `heal` gives the time and size of the last heal pass and the versions it resent since the server started. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, `backlog` and `oldest_pending_seconds` are published as gauges and the four totals as `hangar_replication_*_total` counters.
 
 ## Limits
 
@@ -204,6 +216,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 - An object sent as a multipart upload gets a different ETag on the target.
 - Changing a rule only starts an existing-object pass for a target the bucket did not replicate to before; run a resync to cover the others.
 - Targets declared before secrets were sealed through the KMS stay readable with the master key. Hangar re-seals each one through the KMS the first time it opens it, so keep the master key until every target has replicated once. Changing the KMS default key does not affect existing targets: the key that sealed them must stay available.
-- Deleting the bucket removes its targets, rules and resync progress.
+- A permanent version deletion dropped by the queue limit is not sent: the version no longer exists on the source for the heal pass to find.
+- Deleting the bucket removes its targets, rules, resync and heal progress.
 
 Next: watch your server with [Metrics](/docs/operate/metrics/).

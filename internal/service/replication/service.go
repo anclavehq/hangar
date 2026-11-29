@@ -27,6 +27,10 @@ type Config struct {
 	Saturated   func() bool
 	MinBackoff  time.Duration
 	MaxBackoff  time.Duration
+	QueueLimit  uint64
+
+	HealInterval time.Duration
+	HealGrace    time.Duration
 
 	MetricsInterval time.Duration
 	Observe         func(TargetStatus)
@@ -57,6 +61,12 @@ func New(outbox *events.Outbox, cfg Config) (*Service, error) {
 	}
 	if cfg.MetricsInterval <= 0 {
 		cfg.MetricsInterval = defaultMetricsInterval
+	}
+	if cfg.HealInterval <= 0 {
+		cfg.HealInterval = defaultHealInterval
+	}
+	if cfg.HealGrace <= 0 {
+		cfg.HealGrace = defaultHealGrace
 	}
 
 	s := &Service{outbox: outbox, cfg: cfg, http: newHTTPClient(cfg.Concurrency), streams: map[string]*stream{}}
@@ -244,6 +254,9 @@ func (s *Service) dropStreams(streams []*stream) error {
 		if err := forgetResync(st.bucket, st.target.ID); err != nil {
 			errs = append(errs, err)
 		}
+		if err := forgetHealCursor(st.bucket, st.target.ID); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -253,6 +266,7 @@ func (s *Service) consumerOptions() events.ConsumerOptions {
 		Concurrency: s.cfg.Concurrency,
 		MinBackoff:  s.cfg.MinBackoff,
 		MaxBackoff:  s.cfg.MaxBackoff,
+		MaxBacklog:  s.cfg.QueueLimit,
 		Saturated:   s.cfg.Saturated,
 		LaneKey:     func(rec events.Record) string { return rec.Key },
 	}
@@ -315,6 +329,7 @@ type stream struct {
 	lastErrorAt time.Time
 
 	resync resyncRunner
+	heal   healStats
 }
 
 func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget, sub *events.Subscription) *stream {
@@ -327,8 +342,12 @@ func (st *stream) run(ctx context.Context) {
 	if err := st.resync.resume(ctx); err != nil {
 		log.Warn().Err(err).Str("consumer", st.name).Msg("resume replication resync")
 	}
+	var healer sync.WaitGroup
+	healer.Go(func() { st.healLoop(ctx) })
+
 	events.Consume(ctx, st.sub, st, st.svc.consumerOptions())
 	st.resync.wait()
+	healer.Wait()
 }
 
 // connect opens the target secret on first use rather than at startup, so an unreachable KMS
@@ -357,23 +376,43 @@ func (st *stream) connect(ctx context.Context) error {
 }
 
 func (st *stream) awaitConnect(ctx context.Context) error {
-	opts := st.svc.consumerOptions()
-	delay := max(opts.MinBackoff, time.Millisecond)
-	for {
+	for delay := st.svc.firstBackoff(); ; delay = st.svc.nextBackoff(delay) {
 		err := st.connect(ctx)
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
 
 		log.Warn().Err(err).Str("consumer", st.name).Msg("replication target not reachable yet, retrying")
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !sleepContext(ctx, delay) {
 			return ctx.Err()
-		case <-timer.C:
 		}
-		delay = min(2*delay, max(opts.MaxBackoff, delay))
+	}
+}
+
+func (s *Service) firstBackoff() time.Duration {
+	if s.cfg.MinBackoff > 0 {
+		return s.cfg.MinBackoff
+	}
+	return time.Second
+}
+
+func (s *Service) nextBackoff(delay time.Duration) time.Duration {
+	ceiling := s.cfg.MaxBackoff
+	if ceiling <= 0 {
+		ceiling = 5 * time.Minute
+	}
+	return min(2*delay, max(ceiling, delay))
+}
+
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

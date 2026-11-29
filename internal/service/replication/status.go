@@ -31,6 +31,7 @@ type TargetStatus struct {
 	LastError            string        `json:"last_error,omitempty"`
 	LastErrorAt          *time.Time    `json:"last_error_at,omitempty"`
 	Resync               *ResyncStatus `json:"resync,omitempty"`
+	Heal                 HealStatus    `json:"heal"`
 }
 
 func (s *Service) Status(bucketName string) ([]TargetStatus, error) {
@@ -74,6 +75,7 @@ func (st *stream) status(now time.Time) (TargetStatus, error) {
 		Failed:      st.counters.failed.Load(),
 		SkippedSSEC: st.counters.skippedSSEC.Load(),
 		BytesSent:   st.counters.bytesSent.Load(),
+		Heal:        st.heal.status(),
 	}
 	if !cs.OldestPending.IsZero() {
 		ts.OldestPendingSeconds = max(now.Sub(cs.OldestPending).Seconds(), 0)

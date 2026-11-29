@@ -58,8 +58,10 @@ type Metadatas struct {
 }
 
 type ReplicationState struct {
-	Target string `json:"target"`
-	Status string `json:"status"`
+	Target   string `json:"target"`
+	Status   string `json:"status"`
+	Attempts int64  `json:"attempts,omitempty"`
+	RetryAt  int64  `json:"retry_at,omitempty"`
 }
 
 type ObjectHeaders struct {

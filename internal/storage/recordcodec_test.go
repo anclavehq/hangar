@@ -36,7 +36,7 @@ func fullMetadata() *Metadatas {
 	m.Expires = "Wed, 21 Oct 2026 07:28:00 GMT"
 	m.WebsiteRedirectLocation = "/moved.html"
 	m.ReplicationStatus = "PENDING"
-	m.ReplicationStates = []ReplicationState{{Target: "arn:hangar:replication::t1:dst", Status: "COMPLETED"}, {Target: "arn:hangar:replication::t2:dst", Status: "PENDING"}}
+	m.ReplicationStates = []ReplicationState{{Target: "arn:hangar:replication::t1:dst", Status: "COMPLETED"}, {Target: "arn:hangar:replication::t2:dst", Status: "FAILED", Attempts: 3, RetryAt: 1764240000000}}
 	return m
 }
 
@@ -451,6 +451,50 @@ func TestLiveChunkSetGrowsWithoutFalseNegatives(t *testing.T) {
 			}
 			if falsePositives > 100 {
 				t.Fatalf("false positives=%d of 10000, bloom is degenerate", falsePositives)
+			}
+		})
+	}
+}
+
+func TestReplicationStateRetryFieldsStayCompatible(t *testing.T) {
+	const target = "arn:hangar:replication::t1:dst"
+
+	tests := []struct {
+		name   string
+		encode func(w *recordWriter)
+		want   ReplicationState
+	}{
+		{
+			name:   "pair written before the retry fields",
+			encode: func(w *recordWriter) { w.pair(fieldReplicationTarget, target, "FAILED") },
+			want:   ReplicationState{Target: target, Status: "FAILED"},
+		},
+		{
+			name:   "state with retry fields",
+			encode: func(w *recordWriter) { w.replicationState(ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99}) },
+			want:   ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newRecordWriter(64)
+			tt.encode(w)
+
+			var m Metadatas
+			if err := decodeBinaryMetadata(w.buf, &m); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if len(m.ReplicationStates) != 1 || m.ReplicationStates[0] != tt.want {
+				t.Fatalf("states = %+v, want %+v", m.ReplicationStates, tt.want)
+			}
+
+			r := newRecordReader(w.buf)
+			if !r.next() {
+				t.Fatalf("no field: %v", r.err)
+			}
+			if key, value := r.pair(); key != target || value != "FAILED" {
+				t.Fatalf("pair reader = %q, %q; a reader without the retry fields must still read the target", key, value)
 			}
 		})
 	}

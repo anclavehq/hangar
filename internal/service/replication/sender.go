@@ -104,7 +104,7 @@ func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *stor
 }
 
 // sendFailed retries transient failures through the consumer backoff and gives up on
-// answers that will not change, leaving the version FAILED for a resync to pick up.
+// answers that will not change, leaving the version FAILED for the heal pass to retry later.
 func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -112,10 +112,9 @@ func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause er
 
 	st.counters.failed.Add(1)
 	st.recordError(fmt.Errorf("%s@%s: %w", m.Key, m.VersionID, cause))
-	if targetStatus(m, st.target.ARN()) != object.ReplicationFailed {
-		if err := st.markStatus(m, object.ReplicationFailed); err != nil {
-			return errors.Join(cause, err)
-		}
+	err := object.RecordReplicationFailure(st.bucket, m.Key, m.VersionID, st.target.ARN(), st.svc.healRetryAt)
+	if err != nil && !errors.Is(err, object.ErrObjectNotFound) {
+		return errors.Join(cause, err)
 	}
 
 	if isPermanent(cause) {

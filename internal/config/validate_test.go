@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/database"
 )
@@ -51,6 +52,10 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.listen"},
 		{name: "notify concurrency too high", extra: "\n[notify]\nconcurrency = 1000\n", wantErr: "notify.concurrency"},
 		{name: "replication concurrency too high", extra: "\n[replication]\nconcurrency = 1000\n", wantErr: "replication.concurrency"},
+		{name: "replication negative queue limit", extra: "\n[replication]\nqueue_limit = -1\n", wantErr: "replication.queue_limit"},
+		{name: "replication heal interval too short", extra: "\n[replication]\nheal_interval = \"10s\"\n", wantErr: "replication.heal_interval"},
+		{name: "replication heal interval too long", extra: "\n[replication]\nheal_interval = \"48h\"\n", wantErr: "replication.heal_interval"},
+		{name: "replication heal interval unparsable", extra: "\n[replication]\nheal_interval = \"soon\"\n", wantErr: "heal_interval"},
 		{name: "webhook without id", extra: "\n[[notify.webhook]]\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook id with spaces", extra: "\n[[notify.webhook]]\nid = \"a b\"\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook duplicate id", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n", wantErr: "used by another webhook"},
@@ -135,6 +140,39 @@ func TestLoadServerConfigNotifyWebhooks(t *testing.T) {
 				if got[i] != tt.wantWebhooks[i] {
 					t.Errorf("webhook %d = %+v want %+v", i, got[i], tt.wantWebhooks[i])
 				}
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigReplication(t *testing.T) {
+	tests := []struct {
+		name             string
+		extra            string
+		wantQueueLimit   uint64
+		wantHealInterval time.Duration
+	}{
+		{name: "defaults", wantQueueLimit: defaultReplicationQueueLimit, wantHealInterval: defaultReplicationHealInterval},
+		{
+			name:             "explicit values kept",
+			extra:            "\n[replication]\nqueue_limit = 5000\nheal_interval = \"1h30m\"\n",
+			wantQueueLimit:   5000,
+			wantHealInterval: 90 * time.Minute,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			if err := LoadServerConfig(writeConfigFile(t, t.TempDir(), tt.extra)); err != nil {
+				t.Fatalf("LoadServerConfig: %v", err)
+			}
+			if got := ReplicationQueueLimit(); got != tt.wantQueueLimit {
+				t.Errorf("ReplicationQueueLimit=%d want %d", got, tt.wantQueueLimit)
+			}
+			if got := ReplicationHealInterval(); got != tt.wantHealInterval {
+				t.Errorf("ReplicationHealInterval=%s want %s", got, tt.wantHealInterval)
 			}
 		})
 	}

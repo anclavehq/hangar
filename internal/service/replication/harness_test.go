@@ -40,6 +40,7 @@ const (
 
 type targetProxy struct {
 	down    atomic.Bool
+	reject  atomic.Bool
 	mu      sync.Mutex
 	puts    map[string]int
 	heads   map[string]int
@@ -90,6 +91,7 @@ type harness struct {
 	target  replication.TargetView
 	secret  string
 	dataDir string
+	cfg     replication.Config
 }
 
 func setupServerConfig(t *testing.T) string {
@@ -158,6 +160,10 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.puts, key)
 		case key != "" && r.Method == http.MethodHead:
 			proxy.count(proxy.heads, key)
+		}
+		if key != "" && r.Method == http.MethodPut && proxy.reject.Load() {
+			http.Error(w, "rejected", http.StatusBadRequest)
+			return
 		}
 		if hold := proxy.holdKey.Load(); hold != nil && *hold == key && r.Method == http.MethodPut {
 			proxy.held <- struct{}{}
@@ -251,7 +257,12 @@ func (h *harness) openOutbox() {
 
 func (h *harness) start() {
 	h.t.Helper()
-	svc, err := replication.New(h.outbox, replication.Config{MinBackoff: time.Millisecond, MaxBackoff: 5 * time.Millisecond})
+	cfg := h.cfg
+	cfg.MinBackoff, cfg.MaxBackoff = time.Millisecond, 5*time.Millisecond
+	if cfg.HealInterval == 0 {
+		cfg.HealInterval = time.Hour
+	}
+	svc, err := replication.New(h.outbox, cfg)
 	if err != nil {
 		h.t.Fatalf("replication.New: %v", err)
 	}

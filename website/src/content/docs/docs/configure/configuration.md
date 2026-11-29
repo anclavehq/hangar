@@ -147,6 +147,8 @@ queue_limit = 100000  # 0 = 100000
 [replication]
 # Parallel requests per replication target.
 concurrency = 4
+queue_limit = 1000000   # changes kept waiting per target; 0 = 1000000
+heal_interval = "15m"   # how often unsent versions are looked for again
 ```
 
 A file written by the server on first start also contains `[storage] chunk_size` and a `[cluster]` section. Leave `chunk_size` at its default. The cluster keys are described in [Cluster](/docs/cluster/overview/).
@@ -219,6 +221,8 @@ Settings for [bucket replication](/docs/s3/replication/). Targets and rules are 
 | Key | Default | Meaning |
 |---|---|---|
 | `concurrency` | `4` | Requests in flight per replication target, 1 to 256. |
+| `queue_limit` | `1000000` | Changes kept waiting per target. Past it, the oldest are dropped from the queue; their versions stay `PENDING` and the heal pass sends them. `0` uses the default. |
+| `heal_interval` | `"15m"` | How often each replicated bucket is scanned for versions still `PENDING` or `FAILED`, 1 minute to 24 hours. |
 
 ### `[metrics]`, `[audit]`, `[lifecycle]`, `[scrub]`
 
@@ -237,7 +241,7 @@ The server checks the whole file before it opens the database. Any of these stop
 - Only one of `tls.cert_file` and `tls.key_file` set, or a file that does not exist.
 - A master key that is not base64 or does not decode to 32 bytes.
 - `kms.backend` other than `local`, `vault` or `kes`, or an empty `kms.default_key`. With `vault`: an endpoint that is not an `http` or `https` URL, an empty `mount`, an `auth` other than `token` or `approle`, or an empty environment variable for the chosen auth. With `kes`: an endpoint that is not an `https` URL, or a missing `cert_file` or `key_file`. With either, a certificate or CA file that cannot be read.
-- `replication.concurrency` outside 1 to 256.
+- `replication.concurrency` outside 1 to 256, a negative `replication.queue_limit`, or a `replication.heal_interval` that is not a duration or is outside 1 minute to 24 hours.
 - `notify.concurrency` outside 1 to 256, a `[[notify.webhook]]` with a missing, malformed or duplicate `id`, an `endpoint` that is not an `http` or `https` URL with a host, or a negative `queue_limit`.
 - With the cluster enabled: no `listen`, a missing or malformed `shared_secret_b64`, or only one of `ec_data_shards` and `ec_parity_shards` set.
 

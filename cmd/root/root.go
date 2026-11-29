@@ -70,7 +70,12 @@ func observeReplication(st replication.TargetStatus) {
 }
 
 func replicationConfig() replication.Config {
-	cfg := replication.Config{Concurrency: config.ReplicationConcurrency(), Saturated: storage.IngestSaturated}
+	cfg := replication.Config{
+		Concurrency:  config.ReplicationConcurrency(),
+		Saturated:    storage.IngestSaturated,
+		QueueLimit:   config.ReplicationQueueLimit(),
+		HealInterval: config.ReplicationHealInterval(),
+	}
 	if config.MetricsEnabled() {
 		cfg.MetricsInterval = notifyMetricsInterval
 		cfg.Observe = observeReplication

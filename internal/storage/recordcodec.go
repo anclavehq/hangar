@@ -51,7 +51,7 @@ func metadataSizeHint(m *Metadatas) int {
 	}
 	size += stringsSize(m.ReplicationStatus)
 	for _, st := range m.ReplicationStates {
-		size += len(st.Target) + len(st.Status) + 3*fieldOverhead
+		size += len(st.Target) + len(st.Status) + 5*fieldOverhead
 	}
 	return size + chunkHashesSize(m.ChunkHashes) + pairsSize(m.Tags, m.UserMetadata) + headersSize(&m.ObjectHeaders)
 }
@@ -97,7 +97,7 @@ func encodeMetadata(m *Metadatas) []byte {
 	w.tags(m.Tags)
 	w.string(fieldReplicationStatus, m.ReplicationStatus)
 	for _, st := range m.ReplicationStates {
-		w.pair(fieldReplicationTarget, st.Target, st.Status)
+		w.replicationState(st)
 	}
 	w.headers(&m.ObjectHeaders)
 
@@ -182,8 +182,7 @@ func decodeBinaryMetadata(raw []byte, m *Metadatas) error {
 		case fieldReplicationStatus:
 			m.ReplicationStatus = r.string()
 		case fieldReplicationTarget:
-			target, status := r.pair()
-			m.ReplicationStates = append(m.ReplicationStates, ReplicationState{Target: target, Status: status})
+			m.ReplicationStates = append(m.ReplicationStates, r.replicationState())
 		default:
 			r.header(&m.ObjectHeaders)
 		}

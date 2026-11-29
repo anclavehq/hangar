@@ -327,6 +327,7 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		replicationKey(name),
 		remoteTargetsKey(name),
 		ReplicationResyncKey(name),
+		ReplicationHealKey(name),
 		bucketKey(name),
 	}
 

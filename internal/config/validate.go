@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -33,6 +34,12 @@ const (
 
 	defaultReplicationConcurrency = 4
 	maxReplicationConcurrency     = 256
+
+	defaultReplicationQueueLimit   = 1_000_000
+	defaultReplicationHealInterval = 15 * time.Minute
+	minReplicationHealInterval     = time.Minute
+	maxReplicationHealInterval     = 24 * time.Hour
+
 	defaultNotifyQueueLimit  = 100000
 )
 
@@ -214,6 +221,20 @@ func validateReplication(cfg *serverConfig) error {
 	}
 	if cfg.Replication.Concurrency < 1 || cfg.Replication.Concurrency > maxReplicationConcurrency {
 		return fmt.Errorf("replication.concurrency must be between 1 and %d (got %d)", maxReplicationConcurrency, cfg.Replication.Concurrency)
+	}
+
+	if cfg.Replication.QueueLimit < 0 {
+		return fmt.Errorf("replication.queue_limit must be >= 0 (got %d)", cfg.Replication.QueueLimit)
+	}
+	if cfg.Replication.QueueLimit == 0 {
+		cfg.Replication.QueueLimit = defaultReplicationQueueLimit
+	}
+
+	if cfg.Replication.HealInterval == 0 {
+		cfg.Replication.HealInterval = defaultReplicationHealInterval
+	}
+	if cfg.Replication.HealInterval < minReplicationHealInterval || cfg.Replication.HealInterval > maxReplicationHealInterval {
+		return fmt.Errorf("replication.heal_interval must be between %s and %s (got %s)", minReplicationHealInterval, maxReplicationHealInterval, cfg.Replication.HealInterval)
 	}
 	return nil
 }

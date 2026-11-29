@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -112,7 +113,9 @@ type serverConfig struct {
 	} `toml:"notify"`
 
 	Replication struct {
-		Concurrency int `toml:"concurrency"`
+		Concurrency  int           `toml:"concurrency"`
+		QueueLimit   int64         `toml:"queue_limit"`
+		HealInterval time.Duration `toml:"heal_interval"`
 	} `toml:"replication"`
 }
 
@@ -178,6 +181,8 @@ func DefaultServerConfig() *serverConfig {
 
 	config.Notify.Concurrency = defaultNotifyConcurrency
 	config.Replication.Concurrency = defaultReplicationConcurrency
+	config.Replication.QueueLimit = defaultReplicationQueueLimit
+	config.Replication.HealInterval = defaultReplicationHealInterval
 
 	config.KMS = defaultKMSConfig()
 
@@ -223,6 +228,18 @@ func ReplicationConcurrency() int {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Replication.Concurrency
+}
+
+func ReplicationQueueLimit() uint64 {
+	mu.RLock()
+	defer mu.RUnlock()
+	return uint64(c.Replication.QueueLimit)
+}
+
+func ReplicationHealInterval() time.Duration {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Replication.HealInterval
 }
 
 func LifecycleEnabled() bool {
