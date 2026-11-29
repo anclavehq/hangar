@@ -334,7 +334,7 @@ func TestConsumeEnforcesMaxBacklogWhileRetrying(t *testing.T) {
 		appendRecord(t, o, Record{Bucket: "b", Key: k, Name: ObjectCreatedPut})
 	}
 
-	st := waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Backlog <= 2 })
+	st := waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Backlog <= 2 && st.Dropped >= 4 })
 	if st.Dropped != 4 {
 		t.Fatalf("Dropped=%d want 4", st.Dropped)
 	}
@@ -346,5 +346,49 @@ func TestConsumeEnforcesMaxBacklogWhileRetrying(t *testing.T) {
 	defer h.mu.Unlock()
 	if h.delivered[0].Key != "e" || h.delivered[1].Key != "f" {
 		t.Fatalf("delivered %s,%s want the two newest", h.delivered[0].Key, h.delivered[1].Key)
+	}
+}
+
+func TestTrimDoesNotCountDeliveredUnackedRecordsAsDropped(t *testing.T) {
+	o := openTestOutbox(t)
+	sub, err := o.Subscribe("exact")
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	appendRecord(t, o, Record{Bucket: "a", Key: "a1", Name: ObjectCreatedPut})
+	appendRecord(t, o, Record{Bucket: "b", Key: "b1", Name: ObjectCreatedPut})
+
+	h := newRecordingHandler(4, 0)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	held := HandlerFunc(func(ctx context.Context, rec Record) error {
+		if rec.Key == "b1" {
+			close(entered)
+			<-release
+		}
+		return h.Deliver(ctx, rec)
+	})
+	runConsumer(t, sub, held, ConsumerOptions{Concurrency: 2, MinBackoff: time.Hour})
+	waitDone(t, entered)
+	waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Delivered == 1 })
+
+	for _, k := range []string{"c", "d", "e", "f"} {
+		appendRecord(t, o, Record{Bucket: "c", Key: k, Name: ObjectCreatedPut})
+	}
+
+	dropped, err := sub.trimBacklog(2)
+	if err != nil {
+		t.Fatalf("trimBacklog: %v", err)
+	}
+	if dropped != 2 {
+		t.Fatalf("trim dropped %d, want 2: a1 was delivered and b1 is being delivered", dropped)
+	}
+
+	close(release)
+	waitDone(t, h.done)
+
+	st := waitForStatus(t, sub, func(st ConsumerStatus) bool { return st.Backlog == 0 })
+	if st.Dropped != 2 || st.Delivered != 4 {
+		t.Fatalf("status=%+v want 2 dropped and 4 delivered", st)
 	}
 }

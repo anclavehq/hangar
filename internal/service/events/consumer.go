@@ -109,10 +109,16 @@ func consumeBatch(ctx context.Context, sub *Subscription, h Handler, opts Consum
 		return err
 	}
 
+	last := records[len(records)-1].Sequence
 	if err := deliverInLanes(ctx, sub, h, opts, records); err != nil {
+		sub.releaseClaims(last)
 		return err
 	}
-	return sub.Ack(records[len(records)-1].Sequence)
+	if err := sub.Ack(last); err != nil {
+		return err
+	}
+	sub.releaseClaims(last)
+	return nil
 }
 
 func enforceMaxBacklog(sub *Subscription, opts ConsumerOptions) error {
@@ -167,7 +173,7 @@ func deliverInLanes(ctx context.Context, sub *Subscription, h Handler, opts Cons
 
 func deliverLane(ctx context.Context, sub *Subscription, h Handler, opts ConsumerOptions, lane []Record) {
 	for _, rec := range lane {
-		if sub.passed(rec.Sequence) {
+		if !sub.claim(rec.Sequence) {
 			continue
 		}
 		if !deliverWithRetry(ctx, sub, h, opts, rec) {
@@ -203,6 +209,7 @@ func deliverWithRetry(ctx context.Context, sub *Subscription, h Handler, opts Co
 			log.Warn().Err(err).Str("consumer", sub.name).Msg("enforce event backlog limit")
 		}
 		if sub.passed(rec.Sequence) {
+			sub.recordAbandoned()
 			return true
 		}
 	}

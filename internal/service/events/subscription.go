@@ -11,6 +11,7 @@ type Subscription struct {
 	outbox *Outbox
 	name   string
 	cursor uint64
+	claims map[uint64]struct{}
 
 	trimMu sync.Mutex
 
@@ -99,6 +100,36 @@ func (s *Subscription) passed(seq uint64) bool {
 	return seq <= s.cursor
 }
 
+// claim marks a record as taken by a delivery, so a backlog trim that passes over it before the
+// batch is acked does not count it as dropped. It fails when a trim already passed the record.
+func (s *Subscription) claim(seq uint64) bool {
+	s.outbox.mu.Lock()
+	defer s.outbox.mu.Unlock()
+
+	if seq <= s.cursor {
+		return false
+	}
+	if s.claims == nil {
+		s.claims = map[uint64]struct{}{}
+	}
+	s.claims[seq] = struct{}{}
+	return true
+}
+
+func (s *Subscription) releaseClaims(upTo uint64) uint64 {
+	s.outbox.mu.Lock()
+	defer s.outbox.mu.Unlock()
+
+	var released uint64
+	for seq := range s.claims {
+		if seq <= upTo {
+			delete(s.claims, seq)
+			released++
+		}
+	}
+	return released
+}
+
 func (s *Subscription) trimBacklog(limit uint64) (uint64, error) {
 	s.trimMu.Lock()
 	defer s.trimMu.Unlock()
@@ -119,7 +150,7 @@ func (s *Subscription) trimBacklog(limit uint64) (uint64, error) {
 		return 0, err
 	}
 
-	dropped := skipTo - cursor
+	dropped := skipTo - cursor - s.releaseClaims(skipTo)
 	s.statusMu.Lock()
 	s.status.dropped += dropped
 	s.statusMu.Unlock()
@@ -137,6 +168,12 @@ func (s *Subscription) recordFailure(err error) {
 	defer s.statusMu.Unlock()
 	s.status.lastError = err.Error()
 	s.status.lastErrorAt = time.Now()
+}
+
+func (s *Subscription) recordAbandoned() {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	s.status.dropped++
 }
 
 func (s *Subscription) recordDrop(err error) {
