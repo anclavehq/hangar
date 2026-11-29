@@ -28,6 +28,7 @@ type ConsumerOptions struct {
 	MinBackoff  time.Duration
 	MaxBackoff  time.Duration
 	Saturated   func() bool
+	LaneKey     func(Record) string
 }
 
 const (
@@ -50,7 +51,14 @@ func (o ConsumerOptions) withDefaults() ConsumerOptions {
 	if o.MaxBackoff < o.MinBackoff {
 		o.MaxBackoff = max(defaultMaxBackoff, o.MinBackoff)
 	}
+	if o.LaneKey == nil {
+		o.LaneKey = bucketLane
+	}
 	return o
+}
+
+func bucketLane(rec Record) string {
+	return rec.Bucket
 }
 
 func (o ConsumerOptions) backoff(attempt int) time.Duration {
@@ -123,16 +131,17 @@ func deliverInLanes(ctx context.Context, sub *Subscription, h Handler, opts Cons
 	lanes := map[string][]Record{}
 	var order []string
 	for _, rec := range records {
-		if _, ok := lanes[rec.Bucket]; !ok {
-			order = append(order, rec.Bucket)
+		key := opts.LaneKey(rec)
+		if _, ok := lanes[key]; !ok {
+			order = append(order, key)
 		}
-		lanes[rec.Bucket] = append(lanes[rec.Bucket], rec)
+		lanes[key] = append(lanes[key], rec)
 	}
 
 	slots := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
-	for _, bucket := range order {
-		lane := lanes[bucket]
+	for _, key := range order {
+		lane := lanes[key]
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()

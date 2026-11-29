@@ -154,6 +154,18 @@ func (o *Outbox) Subscribe(name string) (*Subscription, error) {
 	return sub, nil
 }
 
+func (o *Outbox) Unsubscribe(name string) error {
+	o.mu.Lock()
+	delete(o.subs, name)
+	lowest := o.minCursorLocked()
+	o.mu.Unlock()
+
+	if err := o.db.Delete(cursorKey(name)); err != nil {
+		return fmt.Errorf("drop outbox cursor %q: %w", name, err)
+	}
+	return o.prune(lowest)
+}
+
 func (o *Outbox) HasConsumers() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
