@@ -3,6 +3,7 @@ package s3
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -68,6 +69,7 @@ func accessLogMiddleware(c *fiber.Ctx) error {
 		Key:          uriEncode(objectKey(c), false),
 		Status:       c.Response().StatusCode(),
 		BytesSent:    responseBodyBytes(c.Response()),
+		ObjectSize:   loggedObjectSize(c),
 		TotalMillis:  time.Since(start).Milliseconds(),
 		UserAgent:    string(c.Request().Header.UserAgent()),
 		Referer:      string(c.Request().Header.Referer()),
@@ -98,6 +100,54 @@ func responseBodyBytes(resp *fasthttp.Response) int64 {
 		return int64(len(resp.Body()))
 	}
 	if n := resp.Header.ContentLength(); n > 0 {
+		return int64(n)
+	}
+	return 0
+}
+
+func loggedObjectSize(c *fiber.Ctx) int64 {
+	if objectKey(c) == "" {
+		return 0
+	}
+
+	switch c.Method() {
+	case fiber.MethodGet, fiber.MethodHead:
+		return servedObjectSize(c.Response())
+	case fiber.MethodPut, fiber.MethodPost:
+		return uploadedObjectSize(c)
+	}
+	return 0
+}
+
+func servedObjectSize(resp *fasthttp.Response) int64 {
+	if contentRange := string(resp.Header.Peek(fiber.HeaderContentRange)); contentRange != "" {
+		slash := strings.LastIndexByte(contentRange, '/')
+		if total, err := strconv.ParseInt(contentRange[slash+1:], 10, 64); slash >= 0 && err == nil {
+			return total
+		}
+		return 0
+	}
+
+	if resp.StatusCode() != fiber.StatusOK {
+		return 0
+	}
+	if n := resp.Header.ContentLength(); n > 0 {
+		return int64(n)
+	}
+	if !resp.IsBodyStream() {
+		return int64(len(resp.Body()))
+	}
+	return 0
+}
+
+func uploadedObjectSize(c *fiber.Ctx) int64 {
+	if decoded := c.Get("x-amz-decoded-content-length"); decoded != "" {
+		if n, err := strconv.ParseInt(decoded, 10, 64); err == nil {
+			return n
+		}
+	}
+
+	if n := c.Request().Header.ContentLength(); n > 0 {
 		return int64(n)
 	}
 	return 0

@@ -65,7 +65,7 @@ One record per line, modelled on the S3 server access log format:
 - `<request-id>` matches the `x-amz-request-id` response header.
 - `<access-key>` is `-` for anonymous requests.
 - `<key>` is URI-encoded, and `-` for bucket-level requests.
-- `<object-size>` is always `0`.
+- `<object-size>` is the full size of the object for `GET` and `HEAD`, including ranged reads, and the uploaded size for `PUT` and `POST`. It is `0` for bucket-level requests.
 - An empty user agent or referer is written as `""`.
 
 Example:

@@ -7,6 +7,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Fix: bucket access log records carry the object size.
 - Fix: turning on erasure coding in a cluster that holds replicated data no longer makes that data unreadable; anti-entropy converts it to shards over time.
 - Fix: dropping the previous cluster secret after a rotation no longer stops nodes from starting.
 - Fix: `hangar cluster layout apply` sends the admin token, and `cluster anti-entropy run` and `deep-scrub run` no longer time out in the CLI after 30 seconds.
