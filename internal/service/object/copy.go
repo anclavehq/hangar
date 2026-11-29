@@ -14,6 +14,7 @@ import (
 var (
 	ErrCopySourceNotFound     = errors.New("copy source not found")
 	ErrCopyPreconditionFailed = errors.New("copy source precondition failed")
+	ErrInvalidCopyRange       = errors.New("copy source range is not satisfiable")
 )
 
 type CopyConditions struct {

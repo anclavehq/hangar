@@ -49,6 +49,7 @@ func TestS3UploadPartCopy(t *testing.T) {
 		{"full copy", 1, "/upcsrc/source.bin", "", http.StatusOK, 1024},
 		{"range copy", 2, "/upcsrc/source.bin", "bytes=0-511", http.StatusOK, 512},
 		{"missing source", 3, "/upcsrc/missing.bin", "", http.StatusNotFound, 0},
+		{"range past source end", 4, "/upcsrc/source.bin", "bytes=0-4096", http.StatusBadRequest, 0},
 	}
 
 	partETags := map[int]string{}

@@ -137,7 +137,7 @@ func resolveCopyRange(srcSize int64, hasRange bool, start, end int64) (int64, in
 		return 0, srcSize, nil
 	}
 	if start < 0 || end < start || end >= srcSize {
-		return 0, 0, fmt.Errorf("invalid copy-source range")
+		return 0, 0, fmt.Errorf("%w: bytes=%d-%d for a %d-byte source", ErrInvalidCopyRange, start, end, srcSize)
 	}
 	return start, end - start + 1, nil
 }

@@ -84,6 +84,8 @@ func handleUploadPartCopy(c *fiber.Ctx, dstBucket, dstKey, uploadID string, part
 		switch {
 		case errors.Is(err, object.ErrCopyPreconditionFailed):
 			return writeError(c, fiber.StatusPreconditionFailed, "PreconditionFailed", "At least one of the preconditions you specified did not hold", "/"+srcBucket+"/"+srcKey)
+		case errors.Is(err, object.ErrInvalidCopyRange):
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "Range specified is not valid for source object", "/"+srcBucket+"/"+srcKey)
 		case errors.Is(err, object.ErrCopySourceNotFound):
 			return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+srcBucket+"/"+srcKey)
 		case errors.Is(err, object.ErrMultipartNotFound):
