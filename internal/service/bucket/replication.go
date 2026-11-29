@@ -96,6 +96,23 @@ func (c ReplicationConfiguration) RuleFor(target string, accepts func(Replicatio
 	return best, found
 }
 
+// RuleForVersion applies the S3 rules for delete markers: only prefix rules can carry them, and the
+// winning rule must opt in with DeleteMarkers.
+func (c ReplicationConfiguration) RuleForVersion(target string, m *storage.Metadatas) (ReplicationRule, bool) {
+	if !m.IsDeleteMarker {
+		return c.RuleFor(target, func(r ReplicationRule) bool { return r.Matches(m.Key, m.Tags) })
+	}
+
+	rule, ok := c.RuleFor(target, func(r ReplicationRule) bool { return len(r.Tags) == 0 && r.MatchesKey(m.Key) })
+	return rule, ok && rule.DeleteMarkers
+}
+
+func (c ReplicationConfiguration) ExistingObjectsFor(target string) bool {
+	return slices.ContainsFunc(c.Rules, func(r ReplicationRule) bool {
+		return r.Enabled && r.ExistingObjects && r.TargetARN == target
+	})
+}
+
 func (c ReplicationConfiguration) Targets() []string {
 	var out []string
 	for _, r := range c.Rules {

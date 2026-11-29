@@ -143,6 +143,10 @@ func writeDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, versio
 		CreatedAt:      nowMillis(),
 	}
 
+	if err := markReplicationPending(info, req.Bucket, marker); err != nil {
+		return nil, err
+	}
+
 	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
 	if archive != nil {
 		commit.ArchiveVersions = []*storage.Metadatas{archive}

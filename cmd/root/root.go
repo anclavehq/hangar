@@ -39,6 +39,7 @@ import (
 	metricsService "github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/service/notify"
 	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/sowahq/hangar/internal/service/replication"
 	scrubService "github.com/sowahq/hangar/internal/service/scrub"
 	"github.com/sowahq/hangar/internal/service/sse"
 	ssebackend "github.com/sowahq/hangar/internal/service/sse/backend"
@@ -53,6 +54,28 @@ const (
 
 func observeNotify(st notify.TargetStatus) {
 	metricsService.ObserveNotify(st.ID, st.Backlog, st.OldestPendingSeconds)
+}
+
+func observeReplication(st replication.TargetStatus) {
+	metricsService.ObserveReplication(metricsService.ReplicationSample{
+		Bucket:               st.Bucket,
+		Target:               st.Target,
+		Backlog:              st.Backlog,
+		OldestPendingSeconds: st.OldestPendingSeconds,
+		Completed:            st.Completed,
+		Failed:               st.Failed,
+		BytesSent:            st.BytesSent,
+	})
+}
+
+func replicationConfig() replication.Config {
+	cfg := replication.Config{Saturated: storage.IngestSaturated}
+	if config.MetricsEnabled() {
+		cfg.MetricsInterval = notifyMetricsInterval
+		cfg.Observe = observeReplication
+		cfg.Forget = metricsService.ForgetReplication
+	}
+	return cfg
 }
 
 func applyMemoryLimit() {
@@ -200,11 +223,17 @@ func Execute() {
 						log.Error().Err(err).Msg("Failed to start event notifications.")
 						return err
 					}
-					if err := outbox.RetainConsumers(notifier.ConsumerNames()); err != nil {
+					replicator, err := replication.New(outbox, replicationConfig())
+					if err != nil {
+						log.Error().Err(err).Msg("Failed to start bucket replication.")
+						return err
+					}
+					if err := outbox.RetainConsumers(append(notifier.ConsumerNames(), replicator.ConsumerNames()...)); err != nil {
 						log.Error().Err(err).Msg("Failed to drop stale event consumers.")
 						return err
 					}
 					notify.Install(notifier)
+					replication.Install(replicator)
 
 					if err := sse.Bootstrap(config.MasterKey()); err != nil {
 						log.Error().Err(err).Msg("Failed to bootstrap sse keyring.")
@@ -353,6 +382,7 @@ func Execute() {
 					if notifier.HasTargets() && config.MetricsEnabled() {
 						jobs.Go(func() { notifier.SampleMetrics(ctx, notifyMetricsInterval, observeNotify) })
 					}
+					replicator.Start(ctx)
 
 					signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 					defer stopSignals()
@@ -438,6 +468,7 @@ func Execute() {
 							return jobs.Wait(stepCtx)
 						}},
 						{name: "kms rewrap", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, rewrapper.Wait) }},
+						{name: "replication", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, replicator.Wait) }},
 						{name: "cluster runtime", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, clusterRuntime.Stop) }},
 					}, database.Close)
 

@@ -1,0 +1,363 @@
+package replication
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/phuslu/log"
+
+	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/events"
+)
+
+const (
+	consumerPrefix     = "repl:"
+	defaultConcurrency = 4
+
+	defaultMetricsInterval = 15 * time.Second
+)
+
+type Config struct {
+	Concurrency int
+	Saturated   func() bool
+	MinBackoff  time.Duration
+	MaxBackoff  time.Duration
+
+	MetricsInterval time.Duration
+	Observe         func(TargetStatus)
+	Forget          func(bucketName, target string)
+}
+
+type Service struct {
+	outbox *events.Outbox
+	cfg    Config
+	http   *http.Client
+
+	configMu sync.Mutex
+
+	mu       sync.Mutex
+	ctx      context.Context
+	wg       sync.WaitGroup
+	streams  map[string]*stream
+	sampling bool
+}
+
+func consumerName(bucketName, targetID string) string {
+	return consumerPrefix + bucketName + "/" + targetID
+}
+
+func New(outbox *events.Outbox, cfg Config) (*Service, error) {
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = defaultConcurrency
+	}
+	if cfg.MetricsInterval <= 0 {
+		cfg.MetricsInterval = defaultMetricsInterval
+	}
+
+	s := &Service{outbox: outbox, cfg: cfg, http: newHTTPClient(cfg.Concurrency), streams: map[string]*stream{}}
+
+	buckets, err := bucket.ListBuckets()
+	if err != nil {
+		return nil, fmt.Errorf("list buckets for replication: %w", err)
+	}
+	for _, info := range buckets.Buckets {
+		if !info.HasReplication {
+			continue
+		}
+		if err := s.reconcile(info.Name); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Service) ConsumerNames() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	names := make([]string, 0, len(s.streams))
+	for name := range s.streams {
+		names = append(names, name)
+	}
+	return names
+}
+
+func (s *Service) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.ctx = ctx
+	for _, st := range s.streams {
+		s.launchLocked(st)
+	}
+}
+
+func (s *Service) Wait() {
+	s.wg.Wait()
+}
+
+func (s *Service) launchLocked(st *stream) {
+	if s.ctx == nil || st.cancel != nil {
+		return
+	}
+
+	if s.cfg.Observe != nil && !s.sampling {
+		s.sampling = true
+		s.wg.Go(func() { s.sampleMetrics(s.ctx, s.cfg.MetricsInterval, s.cfg.Observe) })
+	}
+
+	ctx, cancel := context.WithCancel(s.ctx)
+	st.cancel = cancel
+	st.done = make(chan struct{})
+
+	s.wg.Go(func() {
+		defer close(st.done)
+		st.run(ctx)
+	})
+}
+
+func (s *Service) configure(bucketName string, cfg bucket.ReplicationConfiguration) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+
+	added, err := s.subscribeTargets(bucketName, cfg)
+	if err != nil {
+		return err
+	}
+
+	if err := bucket.PutReplication(bucketName, cfg); err != nil {
+		return errors.Join(err, s.dropStreams(added))
+	}
+
+	if err := s.reconcileLocked(bucketName); err != nil {
+		return err
+	}
+	return s.resyncExisting(bucketName, cfg, added)
+}
+
+func (s *Service) subscribeTargets(bucketName string, cfg bucket.ReplicationConfiguration) ([]*stream, error) {
+	var added []*stream
+	for _, arn := range cfg.Targets() {
+		st, created, err := s.ensureStream(bucketName, arn)
+		if err != nil {
+			return nil, errors.Join(err, s.dropStreams(added))
+		}
+		if created {
+			added = append(added, st)
+		}
+	}
+	return added, nil
+}
+
+func (s *Service) resyncExisting(bucketName string, cfg bucket.ReplicationConfiguration, added []*stream) error {
+	for _, st := range added {
+		if !cfg.ExistingObjectsFor(st.target.ARN()) {
+			continue
+		}
+		if err := st.startResync(); err != nil {
+			return fmt.Errorf("start existing object replication of %s to %s: %w", bucketName, st.target.ARN(), err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) reconcile(bucketName string) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.reconcileLocked(bucketName)
+}
+
+func (s *Service) reconcileLocked(bucketName string) error {
+	cfg, err := bucket.GetReplication(bucketName)
+	if err != nil && !errors.Is(err, bucket.ErrReplicationNotFound) {
+		return err
+	}
+
+	wanted := map[string]bool{}
+	for _, arn := range cfg.Targets() {
+		st, _, err := s.ensureStream(bucketName, arn)
+		if err != nil {
+			return err
+		}
+		wanted[st.name] = true
+	}
+
+	var stale []*stream
+	s.mu.Lock()
+	for name, st := range s.streams {
+		if st.bucket == bucketName && !wanted[name] {
+			stale = append(stale, st)
+		}
+	}
+	for _, st := range s.streams {
+		s.launchLocked(st)
+	}
+	s.mu.Unlock()
+
+	return s.dropStreams(stale)
+}
+
+func (s *Service) ensureStream(bucketName, arn string) (*stream, bool, error) {
+	target, err := bucket.RemoteTargetByARN(bucketName, arn)
+	if err != nil {
+		return nil, false, err
+	}
+
+	name := consumerName(bucketName, target.ID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if st, ok := s.streams[name]; ok {
+		return st, false, nil
+	}
+
+	client, err := clientFor(bucketName, target, s.http)
+	if err != nil {
+		return nil, false, err
+	}
+	sub, err := s.outbox.Subscribe(name)
+	if err != nil {
+		return nil, false, fmt.Errorf("subscribe replication of %s to %s: %w", bucketName, arn, err)
+	}
+
+	st := newStream(s, name, bucketName, target, client, sub)
+	s.streams[name] = st
+	return st, true, nil
+}
+
+func (s *Service) dropStreams(streams []*stream) error {
+	var errs []error
+	for _, st := range streams {
+		s.mu.Lock()
+		delete(s.streams, st.name)
+		s.mu.Unlock()
+
+		st.stop()
+		if s.cfg.Forget != nil {
+			s.cfg.Forget(st.bucket, st.target.ARN())
+		}
+		if err := s.outbox.Unsubscribe(st.name); err != nil {
+			errs = append(errs, err)
+		}
+		if err := forgetResync(st.bucket, st.target.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) consumerOptions() events.ConsumerOptions {
+	return events.ConsumerOptions{
+		Concurrency: s.cfg.Concurrency,
+		MinBackoff:  s.cfg.MinBackoff,
+		MaxBackoff:  s.cfg.MaxBackoff,
+		Saturated:   s.cfg.Saturated,
+		LaneKey:     func(rec events.Record) string { return rec.Key },
+	}
+}
+
+func (s *Service) streamsOf(bucketName, targetARN string) []*stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var out []*stream
+	for _, st := range s.streams {
+		if st.bucket == bucketName && (targetARN == "" || st.target.ARN() == targetARN) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+func (s *Service) allStreams() []*stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]*stream, 0, len(s.streams))
+	for _, st := range s.streams {
+		out = append(out, st)
+	}
+	return out
+}
+
+func (s *Service) HasStreams() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.streams) > 0
+}
+
+type counters struct {
+	completed   atomic.Uint64
+	failed      atomic.Uint64
+	skippedSSEC atomic.Uint64
+	bytesSent   atomic.Uint64
+}
+
+type stream struct {
+	svc    *Service
+	name   string
+	bucket string
+	target bucket.RemoteTarget
+	client *s3Client
+	sub    *events.Subscription
+
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	counters counters
+
+	errMu       sync.Mutex
+	lastError   string
+	lastErrorAt time.Time
+
+	resync resyncRunner
+}
+
+func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget, client *s3Client, sub *events.Subscription) *stream {
+	st := &stream{svc: svc, name: name, bucket: bucketName, target: target, client: client, sub: sub}
+	st.resync.stream = st
+	return st
+}
+
+func (st *stream) run(ctx context.Context) {
+	if err := st.resync.resume(ctx); err != nil {
+		log.Warn().Err(err).Str("consumer", st.name).Msg("resume replication resync")
+	}
+	events.Consume(ctx, st.sub, st, st.svc.consumerOptions())
+	st.resync.wait()
+}
+
+func (st *stream) stop() {
+	if st.cancel == nil {
+		return
+	}
+	st.cancel()
+	<-st.done
+}
+
+func (st *stream) recordError(err error) {
+	st.errMu.Lock()
+	defer st.errMu.Unlock()
+	st.lastError = err.Error()
+	st.lastErrorAt = time.Now()
+}
+
+func (st *stream) startResync() error {
+	return st.resync.request()
+}
+
+var active atomic.Pointer[Service]
+
+func Install(s *Service) {
+	active.Store(s)
+}
+
+func Active() *Service {
+	return active.Load()
+}

@@ -42,6 +42,12 @@ var (
 	notifyBacklog       *prometheus.GaugeVec
 	notifyOldestPending *prometheus.GaugeVec
 
+	replicationBacklog       *prometheus.GaugeVec
+	replicationOldestPending *prometheus.GaugeVec
+	replicationCompleted     *prometheus.GaugeVec
+	replicationFailed        *prometheus.GaugeVec
+	replicationBytesSent     *prometheus.GaugeVec
+
 	clusterViewVersion   prometheus.Gauge
 	clusterLayoutVersion prometheus.Gauge
 	clusterAlivePeers    prometheus.Gauge
@@ -195,6 +201,28 @@ func Init() {
 			Help: "Age of the oldest object event waiting for a notification target.",
 		}, []string{"target"})
 
+		replicationLabels := []string{"bucket", "target"}
+		replicationBacklog = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "backlog",
+			Help: "Object events not yet processed for a replication target.",
+		}, replicationLabels)
+		replicationOldestPending = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "oldest_pending_seconds",
+			Help: "Age of the oldest object event waiting for a replication target.",
+		}, replicationLabels)
+		replicationCompleted = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "completed",
+			Help: "Versions and deletes replicated to a target since the server started.",
+		}, replicationLabels)
+		replicationFailed = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "failed",
+			Help: "Failed replication attempts to a target since the server started.",
+		}, replicationLabels)
+		replicationBytesSent = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "bytes_sent",
+			Help: "Object bytes sent to a replication target since the server started.",
+		}, replicationLabels)
+
 		registry.MustRegister(
 			requestsTotal,
 			requestDuration,
@@ -205,6 +233,7 @@ func Init() {
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
 			notifyBacklog, notifyOldestPending,
+			replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationBytesSent,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
 			clusterGCLeader, clusterECDataShards, clusterECParityShards,
 			collectors.NewGoCollector(),
@@ -314,6 +343,32 @@ func ObserveNotify(target string, backlog uint64, oldestPendingSeconds float64) 
 	Init()
 	notifyBacklog.WithLabelValues(target).Set(float64(backlog))
 	notifyOldestPending.WithLabelValues(target).Set(oldestPendingSeconds)
+}
+
+type ReplicationSample struct {
+	Bucket               string
+	Target               string
+	Backlog              uint64
+	OldestPendingSeconds float64
+	Completed            uint64
+	Failed               uint64
+	BytesSent            uint64
+}
+
+func ObserveReplication(s ReplicationSample) {
+	Init()
+	replicationBacklog.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Backlog))
+	replicationOldestPending.WithLabelValues(s.Bucket, s.Target).Set(s.OldestPendingSeconds)
+	replicationCompleted.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Completed))
+	replicationFailed.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Failed))
+	replicationBytesSent.WithLabelValues(s.Bucket, s.Target).Set(float64(s.BytesSent))
+}
+
+func ForgetReplication(bucket, target string) {
+	Init()
+	for _, g := range []*prometheus.GaugeVec{replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationBytesSent} {
+		g.DeleteLabelValues(bucket, target)
+	}
 }
 
 func ObserveCluster(viewVersion, layoutVersion uint64, alivePeers, totalPeers int, gcLeader bool, ecData, ecParity int) {

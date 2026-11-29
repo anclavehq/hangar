@@ -125,6 +125,12 @@ func commitObjectWrite(w objectWrite) error {
 		replaced = current
 	}
 
+	if w.replica == nil {
+		if err := markReplicationPending(w.info, w.bucket, w.object); err != nil {
+			return err
+		}
+	}
+
 	if w.info != nil && w.info.ObjectLockEnabled {
 		if blocked := RetentionBlocks(replaced, false, time.Now().UnixMilli()); blocked != nil {
 			return blocked
