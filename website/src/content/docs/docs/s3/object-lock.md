@@ -9,7 +9,16 @@ Two retention modes are supported. `GOVERNANCE` can be overridden by an S3 key w
 
 ## Enable Object Lock on a bucket
 
-Object Lock requires versioning. Enable versioning first, then send the lock configuration:
+The simplest way is to turn it on when you create the bucket. `CreateBucket` with `x-amz-bucket-object-lock-enabled: true` creates a bucket with versioning enabled and Object Lock on, without a default retention rule:
+
+```bash
+aws --endpoint-url http://127.0.0.1:9000 \
+  s3api create-bucket --bucket records --object-lock-enabled-for-bucket
+```
+
+The header is ignored when the bucket already exists. Add a default rule later with `PutObjectLockConfiguration`.
+
+On an existing bucket, Object Lock requires versioning. Enable versioning first, then send the lock configuration:
 
 ```bash
 aws --endpoint-url http://127.0.0.1:9000 \
@@ -118,7 +127,6 @@ Lifecycle expiration goes through the same checks. On a versioned bucket it adds
 
 ## Limits
 
-- The `x-amz-bucket-object-lock-enabled` header on `CreateBucket` is ignored. Enable versioning, then send `PutObjectLockConfiguration`.
 - Versioning cannot be suspended once Object Lock is on: the request gets `409 InvalidBucketState`. Buckets suspended before this rule existed still refuse writes and deletes of locked `null` versions, as shown above.
 
 Next: expire objects automatically with [Lifecycle](/docs/s3/lifecycle/).

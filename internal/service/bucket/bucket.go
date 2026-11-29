@@ -52,8 +52,9 @@ type BucketInfo struct {
 }
 
 type CreateBucketRequest struct {
-	Name   string `json:"name"`
-	Public bool   `json:"public"`
+	Name              string `json:"name"`
+	Public            bool   `json:"public"`
+	ObjectLockEnabled bool   `json:"object_lock_enabled,omitempty"`
 }
 
 type CreateBucketResponse struct {
@@ -101,14 +102,19 @@ func CreateBucket(req *CreateBucketRequest) (*CreateBucketResponse, error) {
 		UpdatedAt: now,
 		Public:    req.Public,
 	}
-
-	data, err := json.Marshal(bucket)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal bucket: %w", err)
+	if req.ObjectLockEnabled {
+		bucket.VersioningEnabled = true
+		bucket.VersioningConfigured = true
+		bucket.ObjectLockEnabled = true
 	}
 
-	if err := db.Put(key, data); err != nil {
-		return nil, fmt.Errorf("failed to store bucket: %w", err)
+	ops, err := bucketCreationOps(bucket)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := db.ApplyBatch(ops); err != nil {
+		return nil, fmt.Errorf("failed to store bucket %s: %w", req.Name, err)
 	}
 
 	return &CreateBucketResponse{BucketInfo: bucket}, nil
@@ -277,6 +283,24 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 
 	invalidateLoggingCache(req.Name)
 	return nil
+}
+
+func bucketCreationOps(info *BucketInfo) ([]database.BatchOp, error) {
+	data, err := json.Marshal(info)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal bucket %s: %w", info.Name, err)
+	}
+
+	ops := []database.BatchOp{{Key: bucketKey(info.Name), Value: data}}
+	if !info.ObjectLockEnabled {
+		return ops, nil
+	}
+
+	lockData, err := json.Marshal(&ObjectLockConfig{Enabled: true})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal object lock config for %s: %w", info.Name, err)
+	}
+	return append(ops, database.BatchOp{Key: objectLockKey(info.Name), Value: lockData}), nil
 }
 
 func bucketRecordDeletions(name string) []database.BatchOp {

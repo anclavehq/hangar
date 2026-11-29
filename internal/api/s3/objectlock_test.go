@@ -80,3 +80,62 @@ func TestS3ObjectLockGetMissing(t *testing.T) {
 		t.Fatalf("expected 404, got %d", resp.StatusCode)
 	}
 }
+
+func TestS3CreateBucketObjectLockHeader(t *testing.T) {
+	tests := []struct {
+		name           string
+		header         string
+		wantLockStatus int
+		wantVersioning string
+	}{
+		{name: "header true", header: "true", wantLockStatus: http.StatusOK, wantVersioning: "Enabled"},
+		{name: "header uppercase", header: "TRUE", wantLockStatus: http.StatusOK, wantVersioning: "Enabled"},
+		{name: "header false", header: "false", wantLockStatus: http.StatusNotFound, wantVersioning: ""},
+		{name: "header absent", header: "", wantLockStatus: http.StatusNotFound, wantVersioning: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newS3TestServer(t)
+
+			req := s.sign(t, http.MethodPut, "/olhdr", "", nil)
+			if tt.header != "" {
+				req.Header.Set("x-amz-bucket-object-lock-enabled", tt.header)
+			}
+
+			resp, err := s.client.Do(req)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("create status = %d", resp.StatusCode)
+			}
+
+			resp = s.do(t, http.MethodGet, "/olhdr", "object-lock=", nil)
+			var lock ObjectLockConfigurationXML
+			if resp.StatusCode == http.StatusOK {
+				if err := xml.NewDecoder(resp.Body).Decode(&lock); err != nil {
+					t.Fatalf("decode lock: %v", err)
+				}
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tt.wantLockStatus {
+				t.Fatalf("get object-lock status = %d, want %d", resp.StatusCode, tt.wantLockStatus)
+			}
+			if tt.wantLockStatus == http.StatusOK && (lock.ObjectLockEnabled != "Enabled" || lock.Rule != nil) {
+				t.Fatalf("lock config = %+v, want Enabled without rule", lock)
+			}
+
+			resp = s.do(t, http.MethodGet, "/olhdr", "versioning=", nil)
+			var versioning VersioningConfigurationXML
+			if err := xml.NewDecoder(resp.Body).Decode(&versioning); err != nil {
+				t.Fatalf("decode versioning: %v", err)
+			}
+			resp.Body.Close()
+			if versioning.Status != tt.wantVersioning {
+				t.Fatalf("versioning status = %q, want %q", versioning.Status, tt.wantVersioning)
+			}
+		})
+	}
+}

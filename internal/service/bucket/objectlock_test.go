@@ -168,3 +168,50 @@ func TestSuspendVersioningRefusedWhenObjectLockEnabled(t *testing.T) {
 		t.Fatal("versioning was suspended despite object lock")
 	}
 }
+
+func TestCreateBucketWithObjectLock(t *testing.T) {
+	tests := []struct {
+		name           string
+		objectLock     bool
+		wantVersioning VersioningState
+	}{
+		{name: "object lock requested", objectLock: true, wantVersioning: VersioningActive},
+		{name: "plain bucket", objectLock: false, wantVersioning: VersioningUnversioned},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testutil.SetupDB(t)
+
+			if _, err := CreateBucket(&CreateBucketRequest{Name: "olcreate", ObjectLockEnabled: tt.objectLock}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+
+			info, err := GetBucket("olcreate")
+			if err != nil {
+				t.Fatalf("get bucket: %v", err)
+			}
+			if info.ObjectLockEnabled != tt.objectLock {
+				t.Fatalf("ObjectLockEnabled = %v, want %v", info.ObjectLockEnabled, tt.objectLock)
+			}
+			if got := info.Versioning(); got != tt.wantVersioning {
+				t.Fatalf("versioning = %v, want %v", got, tt.wantVersioning)
+			}
+
+			cfg, err := GetObjectLockConfig("olcreate")
+			if !tt.objectLock {
+				if !errors.Is(err, ErrObjectLockNotConfigured) {
+					t.Fatalf("expected ErrObjectLockNotConfigured, got %v", err)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("get lock config: %v", err)
+			}
+			if !cfg.Enabled || cfg.DefaultRetention != nil {
+				t.Fatalf("lock config = %+v, want enabled without default retention", cfg)
+			}
+		})
+	}
+}

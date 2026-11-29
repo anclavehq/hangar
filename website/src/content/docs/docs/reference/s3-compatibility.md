@@ -30,7 +30,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | Operation | Status | Notes |
 |-----------|--------|-------|
 | `ListBuckets` | Supported | Lists only the buckets the key may access |
-| `CreateBucket` | Supported | Location constraint and ACL headers are ignored. Creating a bucket that exists returns `200` |
+| `CreateBucket` | Supported | `x-amz-bucket-object-lock-enabled: true` creates the bucket with versioning and Object Lock on. Location constraint and ACL headers are ignored. Creating a bucket that exists returns `200` |
 | `DeleteBucket` | Supported | Bucket must be empty, otherwise `409 BucketNotEmpty` |
 | `HeadBucket` | Supported | Returns `x-amz-bucket-region` |
 | `GetBucketLocation` | Supported | Returns the configured `region`, empty for `us-east-1` |

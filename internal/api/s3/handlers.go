@@ -170,7 +170,10 @@ func handleCreateBucket(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
 	}
 
-	_, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: name})
+	_, err := bucket.CreateBucket(&bucket.CreateBucketRequest{
+		Name:              name,
+		ObjectLockEnabled: strings.EqualFold(strings.TrimSpace(c.Get("x-amz-bucket-object-lock-enabled")), "true"),
+	})
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			c.Set("Location", "/"+name)
