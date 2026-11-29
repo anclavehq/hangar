@@ -13,7 +13,7 @@ For every SSE-S3 or SSE-KMS object, Hangar generates a random 256-bit data key a
 
 The KMS is one of three [backends](/docs/operate/kms-keys/#choose-a-backend): the built-in local KMS, HashiCorp Vault Transit or MinIO KES. With Vault or KES, the KMS root keys never leave the KMS.
 
-Each sealed data key is bound to its bucket, object key and encryption context. A sealed key copied to another object, or an object whose stored context was changed, fails to open with `403 AccessDenied`. Copies get a fresh data key for the destination.
+Each sealed data key is bound to its bucket, object key and encryption context. A sealed key copied to another object, or an object whose stored context was changed, fails to open: the request gets `500 InternalError` with a generic message, and the server logs an `object tampered` error naming the bucket, key, version id and KMS key id, never key material. Copies get a fresh data key for the destination.
 
 SSE-S3 uses the KMS default key: `hangar-default`, or the key set in [`[kms] default_key`](/docs/configure/configuration/#kms).
 
@@ -144,7 +144,7 @@ A copy without any destination encryption header uses the [bucket default](/docs
 |---------------------------------------------------------------------|--------|---------------------------------------------------|
 | SSE-S3 or SSE-KMS write, or read of such an object, with the local backend and no master key set | 503 | `ServerSideEncryptionConfigurationNotFoundError` |
 | SSE-S3 or SSE-KMS write, or read of such an object, while the KMS is unreachable | 503 | `ServiceUnavailable` |
-| Sealed data key that does not open for this object (copied from another object, or context changed) | 403 | `AccessDenied` |
+| Sealed data key that does not open for this object (copied from another object, context changed, record corrupted) | 500 | `InternalError` |
 | Algorithm other than `AES256` or `aws:kms`                          | 400    | `InvalidArgument`                                 |
 | KMS key id that does not exist                                      | 400    | `KMS.NotFoundException`                           |
 | SSE-KMS write, or read of an SSE-KMS object, with a disabled key    | 400    | `KMS.DisabledException`                           |

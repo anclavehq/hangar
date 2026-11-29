@@ -162,7 +162,7 @@ func sseErrorResponse(c *fiber.Ctx, err error, resource string) (bool, error) {
 	case errors.Is(err, object.ErrSSEKMSUnavailable):
 		return true, writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The KMS is unreachable; retry later", resource)
 	case errors.Is(err, object.ErrSSEDataKeyMismatch):
-		return true, writeError(c, fiber.StatusForbidden, "AccessDenied", "The object's data key does not open for this object", resource)
+		return true, writeError(c, fiber.StatusInternalServerError, "InternalError", "We encountered an internal error. Please try again.", resource)
 	case errors.Is(err, object.ErrSSECustomerKeyRequired),
 		errors.Is(err, object.ErrSSECustomerOnUnencrypted),
 		errors.Is(err, object.ErrSSECustomerForS3Object):

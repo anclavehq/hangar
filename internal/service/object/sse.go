@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/phuslu/log"
+
 	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/crypto"
@@ -212,12 +214,14 @@ func newEnvelopeParams(ctx context.Context, target sseTarget, req *SSERequest) (
 }
 
 type envelopeKey struct {
-	bucket  string
-	key     string
-	keyID   string
-	sealed  []byte
-	check   []byte
-	userCtx string
+	bucket    string
+	key       string
+	versionID string
+	uploadID  string
+	keyID     string
+	sealed    []byte
+	check     []byte
+	userCtx   string
 }
 
 func openEnvelopeKey(ctx context.Context, e envelopeKey) ([]byte, error) {
@@ -232,21 +236,36 @@ func openEnvelopeKey(ctx context.Context, e envelopeKey) ([]byte, error) {
 
 	dek, err := sse.OpenDataKey(ctx, e.keyID, e.sealed, encCtx)
 	if err != nil {
-		return nil, kmsError(err)
+		err = kmsError(err)
+		if errors.Is(err, ErrSSEDataKeyMismatch) {
+			logTamperedKey(e)
+		}
+		return nil, err
 	}
 
 	if _, err := crypto.EnvelopeOpen(dek, e.check, keyCheckAAD(encCtx)); err != nil {
+		logTamperedKey(e)
 		return nil, fmt.Errorf("%w: %s/%s", ErrSSEDataKeyMismatch, e.bucket, e.key)
 	}
 	return dek, nil
 }
 
+func logTamperedKey(e envelopeKey) {
+	log.Error().
+		Str("bucket", e.bucket).
+		Str("key", e.key).
+		Str("version_id", e.versionID).
+		Str("upload_id", e.uploadID).
+		Str("kms_key_id", e.keyID).
+		Msg("object tampered: its sealed data key does not open for this bucket, key and encryption context")
+}
+
 func metadataEnvelopeKey(m *storage.Metadatas) envelopeKey {
-	return envelopeKey{bucket: m.Bucket, key: m.Key, keyID: m.SSEKeyID, sealed: m.SSESealedKey, check: m.SSEKeyCheck, userCtx: m.SSEContext}
+	return envelopeKey{bucket: m.Bucket, key: m.Key, versionID: m.VersionID, keyID: m.SSEKeyID, sealed: m.SSESealedKey, check: m.SSEKeyCheck, userCtx: m.SSEContext}
 }
 
 func multipartEnvelopeKey(h *storage.MultipartHeader) envelopeKey {
-	return envelopeKey{bucket: h.Bucket, key: h.Key, keyID: h.SSEKeyID, sealed: h.SSESealedKey, check: h.SSEKeyCheck, userCtx: h.SSEContext}
+	return envelopeKey{bucket: h.Bucket, key: h.Key, uploadID: h.UploadID, keyID: h.SSEKeyID, sealed: h.SSESealedKey, check: h.SSEKeyCheck, userCtx: h.SSEContext}
 }
 
 func NewSSEParams(req *SSERequest) (key []byte, salt, noncePrefix []byte, customerMD5 string, err error) {

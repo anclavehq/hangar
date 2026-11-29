@@ -3,12 +3,18 @@ package object
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/phuslu/log"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -200,11 +206,50 @@ func TestSealedDataKeyBoundToObject(t *testing.T) {
 				t.Fatalf("store tampered metadata: %v", err)
 			}
 
+			logged := captureLog(t)
 			if _, err := GetObject(&GetObjectRequest{Bucket: "bkt", Key: "dst"}); !errors.Is(err, ErrSSEDataKeyMismatch) {
 				t.Fatalf("err=%v want ErrSSEDataKeyMismatch", err)
 			}
+
+			line := logged.String()
+			for _, want := range []string{"object tampered", `"bucket":"bkt"`, `"key":"dst"`, `"version_id":"` + dst.VersionID + `"`, `"kms_key_id":"` + dst.SSEKeyID + `"`} {
+				if !strings.Contains(line, want) {
+					t.Fatalf("log %q lacks %s", line, want)
+				}
+			}
+			for _, secret := range [][]byte{dst.SSESealedKey, dst.SSEKeyCheck} {
+				if strings.Contains(line, base64.StdEncoding.EncodeToString(secret)) || strings.Contains(line, hex.EncodeToString(secret)) {
+					t.Fatalf("log %q carries key material", line)
+				}
+			}
 		})
 	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	out := &lockedBuffer{}
+	previous := log.DefaultLogger.Writer
+	log.DefaultLogger.Writer = &log.IOWriter{Writer: out}
+	t.Cleanup(func() { log.DefaultLogger.Writer = previous })
+	return out
 }
 
 type contextBlindBackend struct {
