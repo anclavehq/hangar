@@ -367,11 +367,30 @@ func (e *Env) bucketConfigSnapshot() map[string]string {
 	return snap
 }
 
+type lifecycleRuleSnapshot struct {
+	ID             string
+	Status         string
+	Prefix         string
+	ExpirationDays int32
+}
+
 func lifecycleRules(out *s3.GetBucketLifecycleConfigurationOutput) any {
 	if out == nil {
 		return nil
 	}
-	return out.Rules
+
+	rules := make([]lifecycleRuleSnapshot, 0, len(out.Rules))
+	for _, r := range out.Rules {
+		snap := lifecycleRuleSnapshot{ID: aws.ToString(r.ID), Status: string(r.Status), Prefix: aws.ToString(r.Prefix)}
+		if r.Filter != nil && r.Filter.Prefix != nil {
+			snap.Prefix = aws.ToString(r.Filter.Prefix)
+		}
+		if r.Expiration != nil {
+			snap.ExpirationDays = aws.ToInt32(r.Expiration.Days)
+		}
+		rules = append(rules, snap)
+	}
+	return rules
 }
 
 func corsRules(out *s3.GetBucketCorsOutput) any {
