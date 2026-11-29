@@ -69,3 +69,28 @@ func TestOriginMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestCORSRuleMatchesAnyOrigin(t *testing.T) {
+	tests := []struct {
+		name    string
+		origins []string
+		origin  string
+		want    bool
+	}{
+		{name: "wildcard", origins: []string{"*"}, origin: "https://a.com", want: true},
+		{name: "exact", origins: []string{"https://a.com"}, origin: "https://a.com", want: false},
+		{name: "glob", origins: []string{"https://*.a.com"}, origin: "https://x.a.com", want: false},
+		{name: "exact-before-wildcard", origins: []string{"https://a.com", "*"}, origin: "https://a.com", want: false},
+		{name: "wildcard-fallback", origins: []string{"https://a.com", "*"}, origin: "https://b.com", want: true},
+		{name: "no-match", origins: []string{"https://a.com"}, origin: "https://b.com", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule := &CORSRule{AllowedOrigins: tt.origins}
+			if got := rule.MatchesAnyOrigin(tt.origin); got != tt.want {
+				t.Fatalf("got %v want %v", got, tt.want)
+			}
+		})
+	}
+}

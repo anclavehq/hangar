@@ -107,10 +107,20 @@ func MatchCORS(cfg *CORSConfiguration, origin, method string, requestHeaders []s
 	return nil, false
 }
 
+func (r *CORSRule) MatchesAnyOrigin(origin string) bool {
+	pattern, ok := matchOrigin(r.AllowedOrigins, origin)
+	return ok && pattern == "*"
+}
+
 func originMatches(patterns []string, origin string) bool {
+	_, ok := matchOrigin(patterns, origin)
+	return ok
+}
+
+func matchOrigin(patterns []string, origin string) (string, bool) {
 	for _, p := range patterns {
 		if p == "*" || strings.EqualFold(p, origin) {
-			return true
+			return p, true
 		}
 		if star := strings.IndexByte(p, '*'); star >= 0 {
 			prefix := p[:star]
@@ -118,11 +128,11 @@ func originMatches(patterns []string, origin string) bool {
 			if len(origin) >= len(prefix)+len(suffix) &&
 				strings.EqualFold(origin[:len(prefix)], prefix) &&
 				strings.EqualFold(origin[len(origin)-len(suffix):], suffix) {
-				return true
+				return p, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 func methodMatches(methods []string, m string) bool {

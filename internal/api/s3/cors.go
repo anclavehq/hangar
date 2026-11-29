@@ -130,6 +130,8 @@ func handleDeleteBucketCORS(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+const corsVary = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method"
+
 func handleCORSPreflight(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 	if name == "" {
@@ -193,8 +195,13 @@ func requestBucketName(c *fiber.Ctx) string {
 }
 
 func applyCORSResponse(c *fiber.Ctx, rule *bucket.CORSRule, origin string, requested []string) {
-	c.Set("Access-Control-Allow-Origin", allowOriginFor(rule, origin))
-	c.Set("Vary", "Origin")
+	if rule.MatchesAnyOrigin(origin) {
+		c.Set("Access-Control-Allow-Origin", "*")
+	} else {
+		c.Set("Access-Control-Allow-Origin", origin)
+		c.Set("Access-Control-Allow-Credentials", "true")
+	}
+	c.Set("Vary", corsVary)
 
 	if len(rule.AllowedMethods) > 0 {
 		c.Set("Access-Control-Allow-Methods", strings.Join(rule.AllowedMethods, ", "))
@@ -202,8 +209,6 @@ func applyCORSResponse(c *fiber.Ctx, rule *bucket.CORSRule, origin string, reque
 
 	if len(requested) > 0 {
 		c.Set("Access-Control-Allow-Headers", strings.Join(requested, ", "))
-	} else if len(rule.AllowedHeaders) > 0 {
-		c.Set("Access-Control-Allow-Headers", strings.Join(rule.AllowedHeaders, ", "))
 	}
 
 	if len(rule.ExposeHeaders) > 0 {
@@ -213,15 +218,6 @@ func applyCORSResponse(c *fiber.Ctx, rule *bucket.CORSRule, origin string, reque
 	if rule.MaxAgeSeconds > 0 {
 		c.Set("Access-Control-Max-Age", strconv.Itoa(rule.MaxAgeSeconds))
 	}
-}
-
-func allowOriginFor(rule *bucket.CORSRule, origin string) string {
-	for _, p := range rule.AllowedOrigins {
-		if p == "*" {
-			return "*"
-		}
-	}
-	return origin
 }
 
 func splitCSV(s string) []string {

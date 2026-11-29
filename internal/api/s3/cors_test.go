@@ -59,6 +59,23 @@ func TestS3CORSPutGetDelete(t *testing.T) {
 	resp.Body.Close()
 }
 
+func putTestCORS(t *testing.T, s *s3TestServer, name string, rules ...CORSRuleXML) {
+	t.Helper()
+
+	if r := s.do(t, http.MethodPut, "/"+name, "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create bucket: %d", r.StatusCode)
+	}
+
+	body, err := xml.Marshal(CORSConfigurationXML{Rules: rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if r := s.do(t, http.MethodPut, "/"+name, "cors=", body); r.StatusCode != http.StatusOK {
+		t.Fatalf("put cors: %d", r.StatusCode)
+	}
+}
+
 func TestS3CORSPreflight(t *testing.T) {
 	s := newS3TestServer(t)
 
@@ -122,44 +139,107 @@ func TestS3CORSPreflight(t *testing.T) {
 	}
 }
 
-func TestS3CORSResponseEcho(t *testing.T) {
+func TestS3CORSResponseHeaders(t *testing.T) {
 	s := newS3TestServer(t)
-	if r := s.do(t, http.MethodPut, "/corse", "", nil); r.StatusCode != http.StatusOK {
-		t.Fatalf("create: %d", r.StatusCode)
-	}
 
-	cfg := CORSConfigurationXML{Rules: []CORSRuleXML{{
+	putTestCORS(t, s, "corse", CORSRuleXML{
 		AllowedOrigins: []string{"*"},
 		AllowedMethods: []string{"GET"},
+		AllowedHeaders: []string{"*"},
 		ExposeHeaders:  []string{"ETag"},
-	}}}
-	body, _ := xml.Marshal(cfg)
-	if r := s.do(t, http.MethodPut, "/corse", "cors=", body); r.StatusCode != http.StatusOK {
-		t.Fatalf("put cors: %d", r.StatusCode)
+		MaxAgeSeconds:  300,
+	})
+	putTestCORS(t, s, "corsc", CORSRuleXML{
+		AllowedOrigins: []string{"https://*.example.com"},
+		AllowedMethods: []string{"GET"},
+		ExposeHeaders:  []string{"ETag"},
+	})
+
+	for _, name := range []string{"corse", "corsc"} {
+		if r := s.do(t, http.MethodPut, "/"+name+"/k", "", []byte("hi")); r.StatusCode != http.StatusOK {
+			t.Fatalf("put obj: %d", r.StatusCode)
+		}
 	}
 
-	if r := s.do(t, http.MethodPut, "/corse/k", "", []byte("hi")); r.StatusCode != http.StatusOK {
-		t.Fatalf("put obj: %d", r.StatusCode)
+	tests := []struct {
+		name        string
+		path        string
+		origin      string
+		wantHeaders map[string]string
+	}{
+		{
+			name:   "wildcard-origin",
+			path:   "/corse/k",
+			origin: "https://foo.bar",
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":      "*",
+				"Access-Control-Allow-Credentials": "",
+				"Access-Control-Allow-Methods":     "GET",
+				"Access-Control-Allow-Headers":     "",
+				"Access-Control-Expose-Headers":    "ETag",
+				"Access-Control-Max-Age":           "300",
+				"Vary":                             corsVary,
+			},
+		},
+		{
+			name:   "specific-origin",
+			path:   "/corsc/k",
+			origin: "https://app.example.com",
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":      "https://app.example.com",
+				"Access-Control-Allow-Credentials": "true",
+				"Access-Control-Expose-Headers":    "ETag",
+				"Access-Control-Max-Age":           "",
+				"Vary":                             corsVary,
+			},
+		},
+		{
+			name:   "unmatched-origin",
+			path:   "/corsc/k",
+			origin: "https://evil.com",
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin":      "",
+				"Access-Control-Allow-Credentials": "",
+				"Vary":                             "",
+			},
+		},
+		{
+			name: "no-origin",
+			path: "/corsc/k",
+			wantHeaders: map[string]string{
+				"Access-Control-Allow-Origin": "",
+				"Vary":                        "",
+			},
+		},
 	}
 
-	req := s.sign(t, http.MethodGet, "/corse/k", "", nil)
-	req.Header.Set("Origin", "https://foo.bar")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("get obj: %d", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Fatalf("allow-origin=%q want *", got)
-	}
-	if got := resp.Header.Get("Access-Control-Expose-Headers"); got != "ETag" {
-		t.Fatalf("expose=%q", got)
-	}
-	got, _ := io.ReadAll(resp.Body)
-	if !bytes.Equal(got, []byte("hi")) {
-		t.Fatalf("body=%q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := s.sign(t, http.MethodGet, tt.path, "", nil)
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+
+			resp, err := s.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("get obj: %d", resp.StatusCode)
+			}
+
+			for k, want := range tt.wantHeaders {
+				if got := resp.Header.Get(k); got != want {
+					t.Fatalf("%s=%q want %q", k, got, want)
+				}
+			}
+
+			got, _ := io.ReadAll(resp.Body)
+			if !bytes.Equal(got, []byte("hi")) {
+				t.Fatalf("body=%q", got)
+			}
+		})
 	}
 }
