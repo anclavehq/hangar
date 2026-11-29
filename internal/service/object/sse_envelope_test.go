@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,10 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/sowahq/hangar/internal/service/sse/kes"
+	"github.com/sowahq/hangar/internal/service/sse/kes/kestest"
+	"github.com/sowahq/hangar/internal/service/sse/vault"
+	"github.com/sowahq/hangar/internal/service/sse/vault/vaulttest"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/internal/testutil"
 )
@@ -114,8 +119,35 @@ func envelopeRoundTrip(t *testing.T, bc kmsBackendCase, req *SSERequest) {
 	}
 }
 
+func vaultBackendCase(derived bool) kmsBackendCase {
+	name := "vault"
+	if derived {
+		name = "vault-derived"
+	}
+	return kmsBackendCase{name: name, install: func(t *testing.T) sse.Backend {
+		srv := vaulttest.NewServer(t)
+		srv.AddKey("hangar-default", derived)
+		b, err := vault.New(vault.Config{Endpoint: srv.URL, Mount: vaulttest.Mount, DefaultKey: "hangar-default", Auth: vault.StaticToken(vaulttest.RootToken), HTTPClient: srv.Client()})
+		if err != nil {
+			t.Fatalf("vault backend: %v", err)
+		}
+		return b
+	}}
+}
+
+func kesBackendCase() kmsBackendCase {
+	return kmsBackendCase{name: "kes", install: func(t *testing.T) sse.Backend {
+		srv := kestest.NewServer(t)
+		b, err := kes.New(kes.Config{Endpoint: srv.URL, DefaultKey: "hangar-default", HTTPClient: &http.Client{Transport: &http.Transport{TLSClientConfig: srv.ClientTLS(t)}}})
+		if err != nil {
+			t.Fatalf("kes backend: %v", err)
+		}
+		return b
+	}}
+}
+
 func envelopeBackendCases() []kmsBackendCase {
-	return []kmsBackendCase{localBackendCase()}
+	return []kmsBackendCase{localBackendCase(), vaultBackendCase(false), vaultBackendCase(true), kesBackendCase()}
 }
 
 func TestEnvelopeRoundTrip(t *testing.T) {

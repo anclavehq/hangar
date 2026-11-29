@@ -70,6 +70,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 		return loadedSecrets{}, err
 	}
 
+	if err := validateKMS(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
 	var secrets loadedSecrets
 
 	if cfg.Cluster.Enabled {
@@ -328,9 +332,12 @@ func decodeMasterKey(cfg *serverConfig) ([]byte, error) {
 }
 
 func logSecurityPosture(cfg *serverConfig, secrets loadedSecrets) {
-	if secrets.masterKey == nil {
+	switch {
+	case cfg.KMS.Backend != KMSBackendLocal:
+		log.Printf("SSE-S3 and SSE-KMS use the %s KMS at %s (default key %s)", cfg.KMS.Backend, kmsEndpoint(&cfg.KMS), cfg.KMS.DefaultKey)
+	case secrets.masterKey == nil:
 		log.Printf("SSE-S3 disabled: no master key configured ([security] master_key_b64 or HANGAR_MASTER_KEY)")
-	} else {
+	default:
 		log.Printf("SSE-S3 enabled: master key loaded")
 	}
 

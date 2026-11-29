@@ -41,6 +41,7 @@ import (
 	"github.com/sowahq/hangar/internal/service/object"
 	scrubService "github.com/sowahq/hangar/internal/service/scrub"
 	"github.com/sowahq/hangar/internal/service/sse"
+	ssebackend "github.com/sowahq/hangar/internal/service/sse/backend"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/urfave/cli/v2"
 )
@@ -209,6 +210,14 @@ func Execute() {
 						log.Error().Err(err).Msg("Failed to bootstrap sse keyring.")
 						return err
 					}
+
+					kmsBackend, err := ssebackend.FromConfig(config.KMS())
+					if err != nil {
+						log.Error().Err(err).Msg("Failed to open the KMS backend.")
+						return err
+					}
+					sse.Install(kmsBackend)
+					probeKMS(kmsBackend)
 
 					if config.AuditEnabled() {
 						if err := audit.Init(audit.Options{
@@ -489,4 +498,25 @@ func prepareUsageCounters() error {
 		return storage.InvalidateUsageCounters()
 	}
 	return storage.BackfillUsageCounters()
+}
+
+const kmsProbeTimeout = 5 * time.Second
+
+func probeKMS(b sse.Backend) {
+	if b.Name() == sse.LocalBackendName {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), kmsProbeTimeout)
+	defer cancel()
+
+	_, err := b.KeyStatus(ctx, b.DefaultKeyID())
+	switch {
+	case err == nil:
+		log.Info().Str("backend", b.Name()).Str("default_key", b.DefaultKeyID()).Msg("KMS backend reachable.")
+	case errors.Is(err, sse.ErrKMSKeyNotFound):
+		log.Info().Str("backend", b.Name()).Str("default_key", b.DefaultKeyID()).Msg("KMS backend reachable; the default key is created on first use.")
+	default:
+		log.Warn().Err(err).Str("backend", b.Name()).Msg("KMS backend unreachable at startup; encrypted reads and writes fail until it answers.")
+	}
 }

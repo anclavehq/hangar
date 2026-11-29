@@ -4,9 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,10 +53,29 @@ type Server struct {
 func NewServer(t *testing.T) *Server {
 	t.Helper()
 
-	s := &Server{tokens: map[string]bool{RootToken: true}, keys: map[string]*transitKey{}}
+	s := newServer()
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	return s
+}
+
+func NewTLSServer(t *testing.T) (*Server, string) {
+	t.Helper()
+
+	s := newServer()
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	t.Cleanup(s.Close)
+
+	caFile := filepath.Join(t.TempDir(), "vault-ca.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		t.Fatalf("write vault ca: %v", err)
+	}
+	return s, caFile
+}
+
+func newServer() *Server {
+	return &Server{tokens: map[string]bool{RootToken: true}, keys: map[string]*transitKey{}}
 }
 
 func (s *Server) RevokeTokens() {

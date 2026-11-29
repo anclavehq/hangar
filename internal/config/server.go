@@ -66,6 +66,8 @@ type serverConfig struct {
 		MasterKeyB64 string `toml:"master_key_b64"`
 	} `toml:"security"`
 
+	KMS KMSConfig `toml:"kms"`
+
 	Metrics struct {
 		Enabled  bool   `toml:"enabled"`
 		BindAddr string `toml:"bind_addr"`
@@ -171,6 +173,8 @@ func DefaultServerConfig() *serverConfig {
 	config.Cluster.HeartbeatMS = 500
 
 	config.Notify.Concurrency = defaultNotifyConcurrency
+
+	config.KMS = defaultKMSConfig()
 
 	return config
 }
