@@ -168,6 +168,9 @@ func TestS3LifecycleRejectsInvalid(t *testing.T) {
 		{name: "noncurrent zero days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>0</NoncurrentDays></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
 		{name: "zero newer noncurrent versions", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays><NewerNoncurrentVersions>0</NewerNoncurrentVersions></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
 		{name: "too many newer noncurrent versions", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays><NewerNoncurrentVersions>101</NewerNoncurrentVersions></NoncurrentVersionExpiration>`), wantCode: "InvalidArgument"},
+		{name: "transition", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Transition><Days>30</Days><StorageClass>GLACIER</StorageClass></Transition>`), wantCode: "InvalidStorageClass"},
+		{name: "transition next to expiration", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Days>60</Days></Expiration><Transition><Days>30</Days><StorageClass>STANDARD_IA</StorageClass></Transition>`), wantCode: "InvalidStorageClass"},
+		{name: "noncurrent transition", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><NoncurrentVersionTransition><NoncurrentDays>30</NoncurrentDays><StorageClass>GLACIER</StorageClass></NoncurrentVersionTransition>`), wantCode: "InvalidStorageClass"},
 		{name: "rule id too long", body: lifecycleBody(`<ID>` + strings.Repeat("a", 256) + `</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
 	}
 

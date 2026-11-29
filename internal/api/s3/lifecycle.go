@@ -24,6 +24,10 @@ type lifecycleNoncurrentExpirationXML struct {
 	NewerNoncurrentVersions *int `xml:"NewerNoncurrentVersions,omitempty"`
 }
 
+type lifecycleTransitionXML struct {
+	StorageClass string `xml:"StorageClass"`
+}
+
 type lifecycleAbortMultipartXML struct {
 	DaysAfterInitiation *int `xml:"DaysAfterInitiation,omitempty"`
 }
@@ -56,7 +60,11 @@ type lifecycleRuleXML struct {
 	Expiration                     *lifecycleExpirationXML           `xml:"Expiration,omitempty"`
 	NoncurrentVersionExpiration    *lifecycleNoncurrentExpirationXML `xml:"NoncurrentVersionExpiration,omitempty"`
 	AbortIncompleteMultipartUpload *lifecycleAbortMultipartXML       `xml:"AbortIncompleteMultipartUpload,omitempty"`
+	Transitions                    []lifecycleTransitionXML          `xml:"Transition"`
+	NoncurrentVersionTransitions   []lifecycleTransitionXML          `xml:"NoncurrentVersionTransition"`
 }
+
+const lifecycleCodeInvalidStorageClass = "InvalidStorageClass"
 
 type lifecycleConfigurationXML struct {
 	XMLName xml.Name           `xml:"LifecycleConfiguration"`
@@ -170,6 +178,10 @@ func fromLifecycleXML(in *lifecycleConfigurationXML) (*bucket.LifecycleConfigura
 func fromLifecycleRuleXML(r *lifecycleRuleXML) (bucket.LifecycleRule, error) {
 	if r.Status != "Enabled" && r.Status != "Disabled" {
 		return bucket.LifecycleRule{}, malformedLifecycleXML("Status must be Enabled or Disabled")
+	}
+
+	if len(r.Transitions) > 0 || len(r.NoncurrentVersionTransitions) > 0 {
+		return bucket.LifecycleRule{}, &bucket.LifecycleConfigError{Code: lifecycleCodeInvalidStorageClass, Message: "The storage class you specified is not valid"}
 	}
 
 	rule := bucket.LifecycleRule{ID: r.ID, Enabled: r.Status == "Enabled"}
