@@ -126,7 +126,11 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 		ObjectHeaders: req.Headers,
 	}
 
-	if sseReq := withBucketDefaultSSE(req.Bucket, req.SSE); sseReq != nil && sseReq.Algorithm != SSEAlgoNone {
+	sseReq, err := withBucketDefaultSSE(req.Bucket, req.SSE)
+	if err != nil {
+		return nil, err
+	}
+	if sseReq != nil && sseReq.Algorithm != SSEAlgoNone {
 		setup, sErr := setupSSEWrite(context.Background(), sseTarget{bucket: req.Bucket, key: req.Key}, sseReq)
 		if sErr != nil {
 			return nil, sErr

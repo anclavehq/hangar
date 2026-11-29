@@ -72,7 +72,10 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 	}
 
 	srcEncrypted := src.SSEAlgorithm != SSEAlgoNone
-	dstSSE := withBucketDefaultSSE(req.DstBucket, req.DstSSE)
+	dstSSE, err := withBucketDefaultSSE(req.DstBucket, req.DstSSE)
+	if err != nil {
+		return nil, err
+	}
 	dstWantsEncryption := dstSSE != nil && dstSSE.Algorithm != SSEAlgoNone
 
 	var reservation *diskspace.Reservation
