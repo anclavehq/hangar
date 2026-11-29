@@ -46,7 +46,12 @@ func PutNotification(name string, cfg NotificationConfiguration) error {
 		return err
 	}
 
-	info.EmitEvents = len(cfg.Rules) > 0
+	replicating, err := replicationEmitsEvents(name)
+	if err != nil {
+		return err
+	}
+
+	info.EmitEvents = len(cfg.Rules) > 0 || replicating
 	info.UpdatedAt = time.Now().UnixMilli()
 
 	infoData, err := json.Marshal(info)

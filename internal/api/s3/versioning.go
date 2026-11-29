@@ -67,6 +67,9 @@ func handlePutBucketVersioning(c *fiber.Ctx) error {
 		if errors.Is(err, bucket.ErrVersioningLocked) {
 			return writeError(c, fiber.StatusConflict, "InvalidBucketState", "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.", "/"+name)
 		}
+		if errors.Is(err, bucket.ErrVersioningReplicated) {
+			return writeError(c, fiber.StatusConflict, "InvalidBucketState", "A replication configuration is present on this bucket, so the versioning state cannot be changed.", "/"+name)
+		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 

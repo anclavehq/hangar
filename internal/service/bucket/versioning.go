@@ -32,6 +32,9 @@ func UpdateVersioning(name string, enabled bool) (*BucketInfo, error) {
 		if !enabled && info.ObjectLockEnabled {
 			return fmt.Errorf("%w: %s", ErrVersioningLocked, name)
 		}
+		if !enabled && info.HasReplication {
+			return fmt.Errorf("%w: %s", ErrVersioningReplicated, name)
+		}
 
 		setVersioningFields(info, enabled)
 		return nil

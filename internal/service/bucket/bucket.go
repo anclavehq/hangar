@@ -53,7 +53,8 @@ type BucketInfo struct {
 	HasPolicy         bool               `json:"has_policy,omitempty"`
 	PublicAccessBlock *PublicAccessBlock `json:"public_access_block,omitempty"`
 
-	EmitEvents bool `json:"emit_events,omitempty"`
+	EmitEvents     bool `json:"emit_events,omitempty"`
+	HasReplication bool `json:"has_replication,omitempty"`
 
 	eventSettingsGen uint64
 }
@@ -323,6 +324,9 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		websiteKey(name),
 		policyKey(name),
 		notificationKey(name),
+		replicationKey(name),
+		remoteTargetsKey(name),
+		ReplicationResyncKey(name),
 		bucketKey(name),
 	}
 
