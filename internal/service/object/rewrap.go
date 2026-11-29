@@ -1,6 +1,7 @@
 package object
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,6 +216,12 @@ func runRewrap(ctx context.Context, status RewrapStatus) RewrapStatus {
 type rewrapJob struct {
 	status RewrapStatus
 	latest map[string]int64
+	last   resealedKey
+}
+
+type resealedKey struct {
+	from []byte
+	to   sse.SealedKey
 }
 
 func (j *rewrapJob) run(ctx context.Context) error {
@@ -310,11 +317,26 @@ func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error
 			return err
 		}
 
+		scanned, failed := j.status.Scanned, j.status.Failed
+
 		var halted error
 		next, err := storage.ScanObjectVersionGroups(bucketName, j.status.Cursor.VersionCursor, rewrapBatchSize, func(versions []*storage.Metadatas) {
+			if halted != nil || len(versions) == 0 {
+				return
+			}
+
+			currentID, err := currentVersionID(bucketName, versions[0].Key)
+			if err != nil {
+				halted = err
+				return
+			}
+
 			for _, m := range versions {
 				if halted != nil {
 					return
+				}
+				if m.VersionID == currentID {
+					continue
 				}
 				halted = j.rewrapRecord(ctx, bucketName, m, m.VersionID)
 			}
@@ -323,6 +345,7 @@ func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error
 			return fmt.Errorf("kms rewrap: scan versions of %s: %w", bucketName, err)
 		}
 		if halted != nil {
+			j.status.Scanned, j.status.Failed = scanned, failed
 			return j.stop(halted)
 		}
 
@@ -375,6 +398,17 @@ func (j *rewrapJob) resealRecord(ctx context.Context, bucketName string, m *stor
 	return err
 }
 
+func currentVersionID(bucketName, key string) (string, error) {
+	cur, err := storage.GetMetadataFromBucket(bucketName, key)
+	switch {
+	case err == nil:
+		return cur.VersionID, nil
+	case errors.Is(err, storage.ErrMetadataNotFound):
+		return "", nil
+	}
+	return "", fmt.Errorf("kms rewrap: load current %s/%s: %w", bucketName, key, err)
+}
+
 func retryableRewrapError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, sse.ErrKMSUnavailable) || errors.Is(err, storage.ErrDatabaseClosed)
@@ -393,6 +427,12 @@ func (j *rewrapJob) reseal(ctx context.Context, bucketName string, m *storage.Me
 		return errRewrapNoNewerVersion
 	}
 
+	if bytes.Equal(j.last.from, m.SSESealedKey) {
+		m.SSESealedKey = j.last.to.Sealed
+		m.SSEKeyVersion = j.last.to.Version
+		return nil
+	}
+
 	encCtx, err := encryptionContext(bucketName, m.Key, m.SSEContext)
 	if err != nil {
 		return err
@@ -403,6 +443,7 @@ func (j *rewrapJob) reseal(ctx context.Context, bucketName string, m *storage.Me
 		return kmsError(err)
 	}
 
+	j.last = resealedKey{from: m.SSESealedKey, to: resealed}
 	m.SSESealedKey = resealed.Sealed
 	m.SSEKeyVersion = resealed.Version
 	return nil

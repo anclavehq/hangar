@@ -369,3 +369,66 @@ func TestKMSRewrapWithFailedRecordsEndsFailed(t *testing.T) {
 		t.Fatalf("k2 version=%d want 2 after the rerun", v)
 	}
 }
+
+func TestKMSRewrapCountsEachVersionOnce(t *testing.T) {
+	const versions = 4
+
+	tests := []struct {
+		name     string
+		failCall int
+	}{
+		{name: "uninterrupted"},
+		{name: "backend unreachable on the current object", failCall: 1},
+		{name: "backend unreachable at the first noncurrent version", failCall: 2},
+		{name: "backend unreachable in the middle of the version pass", failCall: 3},
+		{name: "backend unreachable at the last version", failCall: 4},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := &faultyRewrapBackend{}
+			if tt.failCall > 0 {
+				backend.fail = func(call int, _ context.Context) error {
+					if call == tt.failCall {
+						return sse.ErrKMSUnavailable
+					}
+					return nil
+				}
+			}
+			setupEnvelope(t, kmsBackendCase{name: "faulty", install: func(t *testing.T) sse.Backend {
+				setMaster(t)
+				return backend
+			}})
+			enableVersioning(t, "bkt")
+			for range versions {
+				putKMS(t, "bkt", "doc", randBytes(t, 100))
+			}
+			rotateDefault(t)
+
+			r := startRewrapper(t)
+			status := runRewrapToEnd(t, r)
+			if tt.failCall > 0 {
+				if status.State != RewrapFailed {
+					t.Fatalf("status=%+v want failed at the unreachable backend", status)
+				}
+				backend.heal()
+				status = runRewrapToEnd(t, r)
+			}
+
+			if status.State != RewrapDone || status.Failed != 0 {
+				t.Fatalf("status=%+v want done without failures", status)
+			}
+			if status.Scanned != versions || status.Rewrapped != versions {
+				t.Fatalf("scanned=%d rewrapped=%d want %d each", status.Scanned, status.Rewrapped, versions)
+			}
+
+			wantCalls := versions
+			if tt.failCall > 0 {
+				wantCalls++
+			}
+			if backend.calls != wantCalls {
+				t.Fatalf("kms rewrap calls=%d want %d", backend.calls, wantCalls)
+			}
+		})
+	}
+}
