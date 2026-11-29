@@ -144,41 +144,6 @@ func handlePutObjectACL(c *fiber.Ctx) error {
 	return sendEmptyOK(c)
 }
 
-func handleGetBucketPolicy(c *fiber.Ctx) error {
-	name := c.Params("bucket")
-
-	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
-	}
-	return writeError(c, fiber.StatusNotFound, "NoSuchBucketPolicy", "The bucket policy does not exist", "/"+name)
-}
-
-func handlePutBucketPolicy(c *fiber.Ctx) error {
-	name := c.Params("bucket")
-	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
-	}
-	return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "bucket policies are not supported", "/"+name)
-}
-
-func handleDeleteBucketPolicy(c *fiber.Ctx) error {
-	name := c.Params("bucket")
-	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
-	}
-	return c.SendStatus(fiber.StatusNoContent)
-}
-
 func handleGetBucketLogging(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {

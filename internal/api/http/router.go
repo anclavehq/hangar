@@ -122,6 +122,12 @@ func Router() *fiber.App {
 	adminGroup.Put("/buckets/:bucket/lifecycle", admin.PutBucketLifecycleAdmin)
 	adminGroup.Get("/buckets/:bucket/lifecycle", admin.GetBucketLifecycleAdmin)
 	adminGroup.Delete("/buckets/:bucket/lifecycle", admin.DeleteBucketLifecycleAdmin)
+	adminGroup.Put("/buckets/:bucket/policy", admin.PutBucketPolicy)
+	adminGroup.Get("/buckets/:bucket/policy", admin.GetBucketPolicy)
+	adminGroup.Delete("/buckets/:bucket/policy", admin.DeleteBucketPolicy)
+	adminGroup.Put("/buckets/:bucket/public-access-block", admin.PutPublicAccessBlock)
+	adminGroup.Get("/buckets/:bucket/public-access-block", admin.GetPublicAccessBlock)
+	adminGroup.Delete("/buckets/:bucket/public-access-block", admin.DeletePublicAccessBlock)
 
 	router.Get("/:bucket", middleware.RequireAuth(auth.PermRead), handlers.ListObjects)
 	router.Get("/:bucket/*", middleware.RequireAuth(auth.PermRead), handlers.Download)

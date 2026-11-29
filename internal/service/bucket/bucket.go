@@ -49,6 +49,9 @@ type BucketInfo struct {
 	VersioningEnabled    bool   `json:"versioning_enabled,omitempty"`
 	VersioningConfigured bool   `json:"versioning_configured,omitempty"`
 	ObjectLockEnabled    bool   `json:"object_lock_enabled,omitempty"`
+
+	HasPolicy         bool               `json:"has_policy,omitempty"`
+	PublicAccessBlock *PublicAccessBlock `json:"public_access_block,omitempty"`
 }
 
 type CreateBucketRequest struct {
@@ -312,6 +315,7 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		taggingKey(name),
 		loggingKey(name),
 		websiteKey(name),
+		policyKey(name),
 		bucketKey(name),
 	}
 

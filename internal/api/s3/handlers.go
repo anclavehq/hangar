@@ -70,10 +70,17 @@ func formatS3Time(unixMilli int64) string {
 }
 
 func currentKey(c *fiber.Ctx) string {
-	return c.Locals("s3_key").(*auth.S3Key).AccessKeyID
+	if k, ok := c.Locals("s3_key").(*auth.S3Key); ok && k != nil {
+		return k.AccessKeyID
+	}
+	return ""
 }
 
 func hasPerm(c *fiber.Ctx, perm string) bool {
+	if policyAllows(c) {
+		return true
+	}
+
 	k, ok := c.Locals("s3_key").(*auth.S3Key)
 	if !ok || k == nil {
 		return false
@@ -87,6 +94,10 @@ func hasPerm(c *fiber.Ctx, perm string) bool {
 }
 
 func keyAllowsBucket(c *fiber.Ctx, name string) bool {
+	if policyAllows(c) {
+		return true
+	}
+
 	k, ok := c.Locals("s3_key").(*auth.S3Key)
 	if !ok || k == nil {
 		return false
@@ -160,6 +171,9 @@ func handleCreateBucket(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handlePutBucketRequestPayment(c)
 	}
+	if c.Request().URI().QueryArgs().Has("publicAccessBlock") {
+		return handlePutPublicAccessBlock(c)
+	}
 	if sub, ok := findBucketSubresource(c); ok {
 		return handleUnsupportedBucketSubresource(c, sub)
 	}
@@ -204,6 +218,9 @@ func handleDeleteBucket(c *fiber.Ctx) error {
 	}
 	if c.Request().URI().QueryArgs().Has("website") {
 		return handleDeleteBucketWebsite(c)
+	}
+	if c.Request().URI().QueryArgs().Has("publicAccessBlock") {
+		return handleDeletePublicAccessBlock(c)
 	}
 	if sub, ok := findBucketSubresource(c); ok {
 		return handleUnsupportedBucketSubresource(c, sub)
@@ -862,6 +879,12 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("requestPayment") {
 		return handleGetBucketRequestPayment(c)
 	}
+	if c.Request().URI().QueryArgs().Has("policyStatus") {
+		return handleGetBucketPolicyStatus(c)
+	}
+	if c.Request().URI().QueryArgs().Has("publicAccessBlock") {
+		return handleGetPublicAccessBlock(c)
+	}
 	if sub, ok := findBucketSubresource(c); ok && sub != "uploads" {
 		return handleUnsupportedBucketSubresource(c, sub)
 	}
@@ -869,7 +892,7 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 
 	if isAnonymous(c) {
-		if info, err := bucket.GetBucket(name); err == nil && info.Public {
+		if info, err := bucket.GetBucket(name); err == nil && (info.PubliclyReadable() || policyAllows(c)) {
 			if _, werr := bucket.GetWebsite(name); werr == nil {
 				return websiteServeIndex(c, name)
 			}
@@ -1037,7 +1060,7 @@ func handleHeadObject(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 
-	if anon && !info.Public {
+	if anon && !info.PubliclyReadable() && !policyAllows(c) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
 
@@ -1081,7 +1104,7 @@ func handleHeadObject(c *fiber.Ctx) error {
 	}
 
 	setObjectHeaders(c, m)
-	setCacheControl(c, info.Public, m.CacheControl)
+	setCacheControl(c, info.PubliclyReadable(), m.CacheControl)
 	applyResponseOverrides(c)
 
 	if span.partsCount > 0 {
@@ -1118,7 +1141,7 @@ func handleGetObject(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", bErr.Error(), "/"+name)
 	}
 
-	if anon && !info.Public {
+	if anon && !info.PubliclyReadable() && !policyAllows(c) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
@@ -1169,7 +1192,7 @@ func handleGetObject(c *fiber.Ctx) error {
 	}
 
 	setObjectHeaders(c, m)
-	setCacheControl(c, info.Public, m.CacheControl)
+	setCacheControl(c, info.PubliclyReadable(), m.CacheControl)
 	applyResponseOverrides(c)
 
 	span, spanErr := resolveObjectSpan(m, c.Query("partNumber"), c.Get("Range"))

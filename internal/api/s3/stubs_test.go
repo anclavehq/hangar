@@ -26,7 +26,7 @@ func TestS3StubsBucket(t *testing.T) {
 		{"get acl", http.MethodGet, "acl=", nil, http.StatusOK},
 		{"put acl arbitrary body not implemented", http.MethodPut, "acl=", []byte("<x/>"), http.StatusNotImplemented},
 		{"get policy 404", http.MethodGet, "policy=", nil, http.StatusNotFound},
-		{"put policy not implemented", http.MethodPut, "policy=", []byte("{}"), http.StatusNotImplemented},
+		{"put malformed policy", http.MethodPut, "policy=", []byte("{}"), http.StatusBadRequest},
 		{"delete policy", http.MethodDelete, "policy=", nil, http.StatusNoContent},
 		{"delete website", http.MethodDelete, "website=", nil, http.StatusNoContent},
 		{"get notification", http.MethodGet, "notification=", nil, http.StatusOK},

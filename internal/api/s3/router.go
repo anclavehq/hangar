@@ -69,11 +69,8 @@ func sigv4Middleware(now func() time.Time) fiber.Handler {
 		}
 
 		if c.Get(fiber.HeaderAuthorization) == "" && c.Query("X-Amz-Signature") == "" {
-			if c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead {
-				c.Locals("s3_anonymous", true)
-				return c.Next()
-			}
-			return writeError(c, fiber.StatusForbidden, "AccessDenied", "anonymous access denied", c.Path())
+			c.Locals("s3_anonymous", true)
+			return c.Next()
 		}
 
 		req := adaptRequest(c)
@@ -228,6 +225,7 @@ func NewRouter(now func() time.Time) *fiber.App {
 	app.Use(objectKeyMiddleware)
 	app.Use(corsResponseMiddleware)
 	app.Use(sigv4Middleware(now))
+	app.Use(policyMiddleware)
 
 	app.Options("/:bucket", handleCORSPreflight)
 	app.Options("/:bucket/*", handleCORSPreflight)

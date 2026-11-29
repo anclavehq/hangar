@@ -31,7 +31,7 @@ func RequireAuth(perm string) fiber.Handler {
 		bucketName := c.Params("bucket")
 		if bucketName != "" {
 			info, err := bucket.GetBucket(bucketName)
-			if err == nil && info.Public && isAnonymousReadAllowed(c) {
+			if err == nil && info.PubliclyReadable() && isAnonymousReadAllowed(c) {
 				return c.Next()
 			}
 		}

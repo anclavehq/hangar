@@ -86,6 +86,8 @@ func Commands() []*cli.Command {
 			Action: updateQuota,
 		},
 		encryptionCommand(),
+		policyCommand(),
+		publicAccessBlockCommand(),
 		objectLockCommand(),
 		websiteCommand(),
 		loggingCommand(),

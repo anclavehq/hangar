@@ -39,7 +39,7 @@ func TestS3UnsupportedBucketSubresources(t *testing.T) {
 		{"list inventory", http.MethodGet, "inventory=", nil, http.StatusOK, ""},
 		{"get accelerate", http.MethodGet, "accelerate=", nil, http.StatusOK, ""},
 		{"get metadataTable", http.MethodGet, "metadataTable=", nil, http.StatusNotImplemented, "NotImplemented"},
-		{"put publicAccessBlock", http.MethodPut, "publicAccessBlock=", []byte("<PublicAccessBlockConfiguration/>"), http.StatusNotImplemented, "NotImplemented"},
+		{"put publicAccessBlock", http.MethodPut, "publicAccessBlock=", []byte("<PublicAccessBlockConfiguration/>"), http.StatusOK, ""},
 		{"put ownershipControls", http.MethodPut, "ownershipControls=", []byte("<OwnershipControls/>"), http.StatusNotImplemented, "NotImplemented"},
 		{"put accelerate", http.MethodPut, "accelerate=", []byte("<AccelerateConfiguration/>"), http.StatusNotImplemented, "NotImplemented"},
 		{"put location", http.MethodPut, "location=", nil, http.StatusMethodNotAllowed, "MethodNotAllowed"},
