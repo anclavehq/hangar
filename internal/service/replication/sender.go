@@ -143,29 +143,6 @@ func (st *stream) markStatus(m *storage.Metadatas, status string) error {
 	return err
 }
 
-func (st *stream) replicateVersionDelete(ctx context.Context, cfg bucket.ReplicationConfiguration, key, versionID string) error {
-	if _, err := object.GetVersionMetadata(st.bucket, key, versionID); err == nil {
-		return events.ErrSkip
-	} else if !errors.Is(err, storage.ErrVersionNotFound) && !errors.Is(err, storage.ErrMetadataNotFound) {
-		return fmt.Errorf("load %s/%s@%s: %w", st.bucket, key, versionID, err)
-	}
-
-	_, ok := cfg.RuleFor(st.target.ARN(), func(r bucket.ReplicationRule) bool { return r.VersionDeletes && r.MatchesKey(key) })
-	if !ok {
-		return events.ErrSkip
-	}
-
-	_, err := st.conn().deleteObject(ctx, key, versionID, nil)
-	if status := remoteStatus(err); err != nil && status != http.StatusNotFound && status != http.StatusBadRequest {
-		st.counters.failed.Add(1)
-		st.recordError(fmt.Errorf("delete %s@%s: %w", key, versionID, err))
-		return err
-	}
-
-	st.counters.completed.Add(1)
-	return nil
-}
-
 func replicaHeaders(m *storage.Metadatas) http.Header {
 	h := http.Header{}
 	h.Set(HeaderReplica, "true")

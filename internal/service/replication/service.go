@@ -257,6 +257,9 @@ func (s *Service) dropStreams(streams []*stream) error {
 		if err := forgetHealCursor(st.bucket, st.target.ID); err != nil {
 			errs = append(errs, err)
 		}
+		if err := bucket.ForgetPendingVersionDeletes(st.bucket, st.target.ID); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
+
+	"github.com/sowahq/hangar/internal/service/bucket"
 )
 
 type ResyncStatus struct {
@@ -23,6 +25,7 @@ type TargetStatus struct {
 	Bucket               string        `json:"bucket"`
 	Target               string        `json:"target"`
 	Backlog              uint64        `json:"backlog"`
+	PendingDeletes       uint64        `json:"pending_deletes"`
 	OldestPendingSeconds float64       `json:"oldest_pending_seconds"`
 	Completed            uint64        `json:"completed"`
 	Failed               uint64        `json:"failed"`
@@ -88,6 +91,10 @@ func (st *stream) status(now time.Time) (TargetStatus, error) {
 		ts.LastErrorAt = &at
 	}
 	st.errMu.Unlock()
+
+	if ts.PendingDeletes, err = bucket.CountPendingVersionDeletes(st.bucket, st.target.ID); err != nil {
+		return TargetStatus{}, fmt.Errorf("status of %s: %w", st.name, err)
+	}
 
 	state, ok, err := resyncStateOf(st.bucket, st.target.ID)
 	if err != nil {

@@ -93,9 +93,18 @@ func (st *stream) healLoop(ctx context.Context) {
 	}
 }
 
-// healPass resends the versions still PENDING or FAILED for this target once they are past their
-// grace period or retry time: events dropped by the queue limit or lost to a rejected send end up
-// here. Each pass scans a bounded number of versions and resumes from a cursor kept on disk.
+type healBudget struct {
+	scanned int
+	resent  int
+}
+
+func (b *healBudget) left() bool {
+	return b.scanned < healScanBudget && b.resent < healSendBudget
+}
+
+// healPass resends the deletions and versions this target has not acknowledged once they are past
+// their grace period or retry time: events dropped by the queue limit or lost to a rejected send
+// end up here. Each pass scans a bounded number of records and resumes from cursors kept on disk.
 func (st *stream) healPass(ctx context.Context) error {
 	cfg, err := bucket.GetReplication(st.bucket)
 	if errors.Is(err, bucket.ErrReplicationNotFound) {
@@ -105,21 +114,33 @@ func (st *stream) healPass(ctx context.Context) error {
 		return err
 	}
 
+	now := time.Now()
+	var budget healBudget
+	if err := st.healVersionDeletes(ctx, cfg, now, &budget); err != nil {
+		return err
+	}
+	if err := st.healVersions(ctx, cfg, now, &budget); err != nil {
+		return err
+	}
+
+	st.heal.record(now, budget.scanned, budget.resent)
+	return ctx.Err()
+}
+
+func (st *stream) healVersions(ctx context.Context, cfg bucket.ReplicationConfiguration, now time.Time, budget *healBudget) error {
 	cursor, err := loadHealCursor(st.bucket, st.target.ID)
 	if err != nil {
 		return err
 	}
 
-	now := time.Now()
-	scanned, resent := 0, 0
-	for scanned < healScanBudget && resent < healSendBudget && ctx.Err() == nil {
+	for budget.left() && ctx.Err() == nil {
 		var due []*storage.Metadatas
 		next, err := storage.ScanObjectVersionGroups(st.bucket, cursor, healBatchVersions, func(versions []*storage.Metadatas) {
 			slices.SortFunc(versions, func(a, b *storage.Metadatas) int {
 				return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.VersionID, b.VersionID))
 			})
 			for _, m := range versions {
-				scanned++
+				budget.scanned++
 				if st.healDue(m, now) {
 					due = append(due, m)
 				}
@@ -135,7 +156,7 @@ func (st *stream) healPass(ctx context.Context) error {
 				return err
 			}
 			if sent {
-				resent++
+				budget.resent++
 			}
 		}
 
@@ -147,9 +168,7 @@ func (st *stream) healPass(ctx context.Context) error {
 			break
 		}
 	}
-
-	st.heal.record(now, scanned, resent)
-	return ctx.Err()
+	return nil
 }
 
 func (st *stream) healDue(m *storage.Metadatas, now time.Time) bool {
@@ -283,5 +302,8 @@ func forgetHealCursor(bucketName, targetID string) error {
 	if _, err := bucket.GetBucket(bucketName); errors.Is(err, bucket.ErrBucketNotFound) {
 		return nil
 	}
-	return saveHealCursor(bucketName, targetID, nil)
+	if err := saveHealCursor(bucketName, targetID, nil); err != nil {
+		return err
+	}
+	return saveHealCursor(bucketName, deleteCursorID(targetID), nil)
 }

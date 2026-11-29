@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sync"
 	"time"
 
@@ -284,14 +285,31 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		return fmt.Errorf("failed to delete bucket metadata: %w", err)
 	}
 
-	deleteRecords := func(accessOps []database.BatchOp) error {
-		return db.ApplyBatch(append(bucketRecordDeletions(req.Name), accessOps...))
-	}
-	if err := auth.RevokeBucketAccess(req.Name, deleteRecords); err != nil {
-		return fmt.Errorf("delete bucket %s, its configuration and its credentials: %w", req.Name, err)
+	if err := deleteBucketRecords(db, req.Name); err != nil {
+		return err
 	}
 
 	invalidateLoggingCache(req.Name)
+	return nil
+}
+
+// deleteBucketRecords holds the pending delete lock so that a replication failure recorded during
+// the deletion cannot write back a pending delete of the removed bucket.
+func deleteBucketRecords(db *database.PebbleDB, name string) error {
+	pendingDeletesMu.Lock()
+	defer pendingDeletesMu.Unlock()
+
+	pendingDeletes, err := bucketPendingDeleteRemovals(name)
+	if err != nil {
+		return fmt.Errorf("list pending replication deletes of %s: %w", name, err)
+	}
+
+	deleteRecords := func(accessOps []database.BatchOp) error {
+		return db.ApplyBatch(slices.Concat(bucketRecordDeletions(name), pendingDeletes, accessOps))
+	}
+	if err := auth.RevokeBucketAccess(name, deleteRecords); err != nil {
+		return fmt.Errorf("delete bucket %s, its configuration and its credentials: %w", name, err)
+	}
 	return nil
 }
 

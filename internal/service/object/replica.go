@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/storage"
 )
@@ -70,6 +71,49 @@ func markReplicationPending(info *bucket.BucketInfo, bucketName string, m *stora
 		m.ReplicationStatus = ReplicationPending
 	}
 	return nil
+}
+
+// pendingVersionDeleteOps records, in the batch that deletes the version, its deletion for every
+// target whose rules replicate version deletes, so a deletion lost before the target acknowledged
+// it is sent again by the heal pass.
+func pendingVersionDeleteOps(info *bucket.BucketInfo, bucketName string, version *storage.Metadatas) ([]database.BatchOp, error) {
+	if info == nil || !info.HasReplication {
+		return nil, nil
+	}
+
+	cfg, err := bucket.GetReplication(bucketName)
+	if errors.Is(err, bucket.ErrReplicationNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("replication rules for %s/%s: %w", bucketName, version.Key, err)
+	}
+
+	var ops []database.BatchOp
+	now := time.Now().UnixMilli()
+	for _, arn := range cfg.Targets() {
+		if _, ok := cfg.VersionDeleteRule(arn, version.Key); !ok {
+			continue
+		}
+
+		target, err := bucket.RemoteTargetByARN(bucketName, arn)
+		if err != nil {
+			return nil, fmt.Errorf("pending delete of %s/%s@%s: %w", bucketName, version.Key, version.VersionID, err)
+		}
+		op, err := bucket.PendingVersionDeleteOp(bucketName, target.ID, version.Key, version.VersionID, now)
+		if err != nil {
+			return nil, err
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+func replicaWriteOps(info *bucket.BucketInfo, bucketName string, replica *storage.Metadatas) ([]database.BatchOp, error) {
+	if info == nil || !info.HasReplication {
+		return nil, nil
+	}
+	return bucket.ClearPendingVersionDeleteOps(bucketName, replica.Key, replica.VersionID)
 }
 
 func SetReplicationState(bucketName, key, versionID, target, status string) error {

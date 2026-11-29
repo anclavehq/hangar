@@ -3,6 +3,7 @@ package object
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -163,6 +164,12 @@ func writeReplicaDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo,
 		commit.ArchiveVersions = []*storage.Metadatas{legacy}
 	}
 	placeReplica(&commit, current, marker)
+
+	cleared, err := replicaWriteOps(info, req.Bucket, marker)
+	if err != nil {
+		return nil, err
+	}
+	commit.Events = cleared
 	return commitDeleteMarker(req, info, marker, commit)
 }
 
@@ -172,7 +179,7 @@ func commitDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, marke
 		return nil, err
 	}
 	defer pending.Release()
-	commit.Events = pending.Ops()
+	commit.Events = slices.Concat(pending.Ops(), commit.Events)
 
 	if err := storage.CommitObject(commit); err != nil {
 		return nil, fmt.Errorf("failed to store delete marker: %w", err)
@@ -199,7 +206,12 @@ func deleteVersion(req *DeleteObjectRequest, info *bucket.BucketInfo, current *s
 	}
 	defer pending.Release()
 
-	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID, Events: pending.Ops()}
+	pendingDeletes, err := pendingVersionDeleteOps(info, req.Bucket, target)
+	if err != nil {
+		return nil, err
+	}
+
+	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID, Events: slices.Concat(pending.Ops(), pendingDeletes)}
 
 	if current != nil && current.VersionID == target.VersionID {
 		versions, err := storage.ListObjectVersions(req.Bucket, req.Key)

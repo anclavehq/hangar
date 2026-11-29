@@ -39,14 +39,16 @@ const (
 )
 
 type targetProxy struct {
-	down    atomic.Bool
-	reject  atomic.Bool
-	mu      sync.Mutex
-	puts    map[string]int
-	heads   map[string]int
-	holdKey atomic.Pointer[string]
-	held    chan struct{}
-	release chan struct{}
+	down          atomic.Bool
+	reject        atomic.Bool
+	rejectDeletes atomic.Bool
+	mu            sync.Mutex
+	puts          map[string]int
+	heads         map[string]int
+	deletes       map[string]int
+	holdKey       atomic.Pointer[string]
+	held          chan struct{}
+	release       chan struct{}
 }
 
 func (p *targetProxy) count(counter map[string]int, key string) {
@@ -65,6 +67,12 @@ func (p *targetProxy) headsOf(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.heads[key]
+}
+
+func (p *targetProxy) deletesOf(key string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.deletes[key]
 }
 
 func (p *targetProxy) totalPuts() int {
@@ -160,6 +168,12 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.puts, key)
 		case key != "" && r.Method == http.MethodHead:
 			proxy.count(proxy.heads, key)
+		case key != "" && r.Method == http.MethodDelete:
+			proxy.count(proxy.deletes, key)
+		}
+		if key != "" && r.Method == http.MethodDelete && proxy.rejectDeletes.Load() {
+			http.Error(w, "rejected", http.StatusConflict)
+			return
 		}
 		if key != "" && r.Method == http.MethodPut && proxy.reject.Load() {
 			http.Error(w, "rejected", http.StatusBadRequest)
@@ -216,7 +230,7 @@ func newHarnessWithKMS(t *testing.T, install func(t *testing.T) sse.Backend) *ha
 		}
 	}
 
-	proxy := &targetProxy{puts: map[string]int{}, heads: map[string]int{}, held: make(chan struct{}, 16), release: make(chan struct{})}
+	proxy := &targetProxy{puts: map[string]int{}, heads: map[string]int{}, deletes: map[string]int{}, held: make(chan struct{}, 16), release: make(chan struct{})}
 	endpoint := startTargetServer(t, proxy)
 
 	key, err := auth.CreateS3Key([]string{auth.PermRead, auth.PermWrite, auth.PermDelete, auth.PermReplication}, []string{dstBucket})
