@@ -63,7 +63,7 @@ func TestS3BucketEncryptionRejectsUnsupportedAlgo(t *testing.T) {
 	}
 
 	cfg := ServerSideEncryptionConfigurationXML{Rules: []SSERuleXML{{
-		ApplyServerSideEncryptionByDefault: SSEByDefault{SSEAlgorithm: "aws:kms"},
+		ApplyServerSideEncryptionByDefault: SSEByDefault{SSEAlgorithm: "aws:kms:dsse"},
 	}}}
 	body, _ := xml.Marshal(cfg)
 

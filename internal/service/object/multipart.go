@@ -86,11 +86,10 @@ type InitiateMultipartRequest struct {
 }
 
 type InitiateMultipartResponse struct {
-	Bucket         string `json:"bucket"`
-	Key            string `json:"key"`
-	UploadID       string `json:"upload_id"`
-	SSEAlgorithm   string `json:"sse_algorithm,omitempty"`
-	SSECustomerMD5 string `json:"sse_customer_md5,omitempty"`
+	Bucket   string `json:"bucket"`
+	Key      string `json:"key"`
+	UploadID string `json:"upload_id"`
+	SSEResult
 }
 
 func newUploadID() (string, error) {
@@ -135,6 +134,8 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 		h.SSENoncePrefix = setup.noncePrefix
 		h.SSECustomerKeyMD5 = setup.customerKeyMD5
 		h.SSEKeyID = setup.keyID
+		h.SSEContext = setup.context
+		h.SSEBucketKeyEnabled = setup.bucketKeyEnabled
 	}
 
 	if err := storage.StoreMultipartHeader(h); err != nil {
@@ -144,11 +145,10 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 	metrics.MultipartInflightInc()
 
 	return &InitiateMultipartResponse{
-		Bucket:         req.Bucket,
-		Key:            req.Key,
-		UploadID:       uploadID,
-		SSEAlgorithm:   h.SSEAlgorithm,
-		SSECustomerMD5: h.SSECustomerKeyMD5,
+		Bucket:    req.Bucket,
+		Key:       req.Key,
+		UploadID:  uploadID,
+		SSEResult: multipartSSEResult(h),
 	}, nil
 }
 
@@ -174,6 +174,8 @@ type UploadPartResponse struct {
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`
+
+	SSEResult
 }
 
 func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
@@ -229,6 +231,7 @@ func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
 		Size:              size,
 		ChecksumAlgorithm: req.ChecksumAlgorithm,
 		ChecksumValue:     req.ChecksumValue,
+		SSEResult:         multipartSSEResult(header),
 	}, nil
 }
 
@@ -367,6 +370,9 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 		ObjectLockRetainUntilMilli: header.ObjectLockRetainUntilMilli,
 		ObjectLockLegalHold:        header.ObjectLockLegalHold,
 
+		SSEContext:          header.SSEContext,
+		SSEBucketKeyEnabled: header.SSEBucketKeyEnabled,
+
 		Tags:          header.Tags,
 		ObjectHeaders: header.ObjectHeaders,
 	}
@@ -388,16 +394,15 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 	metrics.MultipartInflightDec()
 
 	return &PutObjectResponse{
-		Key:            req.Key,
-		Filename:       pathutil.ExtractFilename(req.Key),
-		ETag:           finalETag,
-		Size:           totalSize,
-		ContentType:    metadata.ContentType,
-		CreatedAt:      createdAt,
-		ObjectHash:     combinedHash,
-		VersionID:      metadata.VersionID,
-		SSEAlgorithm:   header.SSEAlgorithm,
-		SSECustomerMD5: header.SSECustomerKeyMD5,
+		Key:         req.Key,
+		Filename:    pathutil.ExtractFilename(req.Key),
+		ETag:        finalETag,
+		Size:        totalSize,
+		ContentType: metadata.ContentType,
+		CreatedAt:   createdAt,
+		ObjectHash:  combinedHash,
+		VersionID:   metadata.VersionID,
+		SSEResult:   multipartSSEResult(header),
 
 		ChecksumAlgorithm: metadata.ChecksumAlgorithm,
 		ChecksumValue:     metadata.ChecksumValue,

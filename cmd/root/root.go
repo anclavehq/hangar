@@ -17,6 +17,7 @@ import (
 	"github.com/sowahq/hangar/cmd/bucket"
 	clusterCmd "github.com/sowahq/hangar/cmd/cluster"
 	"github.com/sowahq/hangar/cmd/healthcheck"
+	kmsCmd "github.com/sowahq/hangar/cmd/kms"
 	"github.com/sowahq/hangar/cmd/s3keys"
 	scrubcmd "github.com/sowahq/hangar/cmd/scrub"
 	sseCmd "github.com/sowahq/hangar/cmd/sse"
@@ -86,6 +87,11 @@ func Execute() {
 				Name:        "sse",
 				Usage:       "Manage SSE-S3 encryption keys",
 				Subcommands: sseCmd.Commands(),
+			},
+			{
+				Name:        "kms",
+				Usage:       "Manage SSE-KMS keys",
+				Subcommands: kmsCmd.Commands(),
 			},
 			{
 				Name:        "audit",

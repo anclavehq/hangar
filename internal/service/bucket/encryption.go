@@ -8,20 +8,56 @@ import (
 	"github.com/cockroachdb/pebble"
 
 	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/internal/service/sse"
 )
 
-var ErrEncryptionNotFound = errors.New("encryption configuration not found")
+const (
+	EncryptionAES256 = "AES256"
+	EncryptionKMS    = "aws:kms"
+)
+
+var (
+	ErrEncryptionNotFound         = errors.New("encryption configuration not found")
+	ErrEncryptionAlgorithmInvalid = errors.New("unsupported SSEAlgorithm: only AES256 and aws:kms are supported")
+)
 
 type EncryptionConfig struct {
-	Algorithm string `json:"algorithm"`
-	KMSKeyID  string `json:"kms_key_id,omitempty"`
+	Algorithm        string `json:"algorithm"`
+	KMSKeyID         string `json:"kms_key_id,omitempty"`
+	BucketKeyEnabled bool   `json:"bucket_key_enabled,omitempty"`
 }
 
 func encryptionKey(bucket string) []byte {
 	return []byte(fmt.Sprintf("encryption:%s", bucket))
 }
 
+func normalizeEncryption(cfg *EncryptionConfig) (*EncryptionConfig, error) {
+	switch cfg.Algorithm {
+	case EncryptionAES256:
+		return cfg, nil
+
+	case EncryptionKMS:
+		if cfg.KMSKeyID == "" {
+			return cfg, nil
+		}
+		id, err := sse.ParseKMSKeyReference(cfg.KMSKeyID)
+		if err != nil {
+			return nil, err
+		}
+		normalized := *cfg
+		normalized.KMSKeyID = id
+		return &normalized, nil
+	}
+
+	return nil, fmt.Errorf("%w: %q", ErrEncryptionAlgorithmInvalid, cfg.Algorithm)
+}
+
 func PutEncryption(bucket string, cfg *EncryptionConfig) error {
+	cfg, err := normalizeEncryption(cfg)
+	if err != nil {
+		return err
+	}
+
 	unlock := lockBucket(bucket)
 	defer unlock()
 

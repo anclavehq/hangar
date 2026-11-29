@@ -50,6 +50,8 @@ const (
 	fieldSSEKeySalt           protowire.Number = 29
 	fieldChecksumAlgorithm    protowire.Number = 30
 	fieldChecksumValue        protowire.Number = 31
+	fieldSSEContext           protowire.Number = 32
+	fieldSSEBucketKeyEnabled  protowire.Number = 33
 	fieldObjectLockMode       protowire.Number = 40
 	fieldObjectLockRetain     protowire.Number = 41
 	fieldObjectLockLegalHold  protowire.Number = 42

@@ -18,8 +18,10 @@ const (
 	SSEAlgoNone = ""
 	SSEAlgoS3   = "AES256"
 	SSEAlgoC    = "AES256-C"
+	SSEAlgoKMS  = "aws:kms"
 
 	hkdfInfoS3   = "hangar-sse-s3"
+	hkdfInfoKMS  = "hangar-sse-kms"
 	hkdfInfoC    = "hangar-sse-c"
 	hkdfInfoPart = "hangar-sse-part"
 
@@ -48,12 +50,55 @@ var (
 	ErrSSEAlgorithmInvalid       = errors.New("sse algorithm invalid")
 	ErrSSECustomerOnUnencrypted  = errors.New("sse-c headers provided for unencrypted object")
 	ErrSSECustomerForS3Object    = errors.New("sse-c headers provided for sse-s3 object")
+	ErrSSEKMSKeyNotFound         = sse.ErrKMSKeyNotFound
+	ErrSSEKMSKeyDisabled         = sse.ErrKMSKeyDisabled
+	ErrSSEKMSKeyIDInvalid        = sse.ErrKMSKeyIDInvalid
+	ErrSSEContextInvalid         = errors.New("sse encryption context must be a base64-encoded JSON object")
 )
 
 type SSERequest struct {
 	Algorithm      string
 	CustomerKey    []byte
 	CustomerKeyMD5 string
+
+	KMSKeyID         string
+	Context          string
+	BucketKeyEnabled bool
+}
+
+type SSEResult struct {
+	SSEAlgorithm        string `json:"sse_algorithm,omitempty"`
+	SSECustomerMD5      string `json:"sse_customer_md5,omitempty"`
+	SSEKMSKeyID         string `json:"sse_kms_key_id,omitempty"`
+	SSEContext          string `json:"sse_context,omitempty"`
+	SSEBucketKeyEnabled bool   `json:"sse_bucket_key_enabled,omitempty"`
+}
+
+func SSEResultOf(m *storage.Metadatas) SSEResult {
+	return SSEResult{
+		SSEAlgorithm:        m.SSEAlgorithm,
+		SSECustomerMD5:      m.SSECustomerKeyMD5,
+		SSEKMSKeyID:         kmsKeyIDFor(m.SSEAlgorithm, m.SSEKeyID),
+		SSEContext:          m.SSEContext,
+		SSEBucketKeyEnabled: m.SSEBucketKeyEnabled,
+	}
+}
+
+func multipartSSEResult(h *storage.MultipartHeader) SSEResult {
+	return SSEResult{
+		SSEAlgorithm:        h.SSEAlgorithm,
+		SSECustomerMD5:      h.SSECustomerKeyMD5,
+		SSEKMSKeyID:         kmsKeyIDFor(h.SSEAlgorithm, h.SSEKeyID),
+		SSEContext:          h.SSEContext,
+		SSEBucketKeyEnabled: h.SSEBucketKeyEnabled,
+	}
+}
+
+func kmsKeyIDFor(algo, keyID string) string {
+	if algo != SSEAlgoKMS {
+		return ""
+	}
+	return keyID
 }
 
 func ParseCustomerKey(b64Key, md5Header string) ([]byte, string, error) {
@@ -87,6 +132,53 @@ func resolveSSEKey(id string) ([]byte, error) {
 		}
 	}
 	return master, nil
+}
+
+func kmsError(err error) error {
+	if errors.Is(err, sse.ErrKeyringMasterMissing) {
+		return ErrSSEMasterKeyMissing
+	}
+	return err
+}
+
+func resolveKMSKey(id string) ([]byte, error) {
+	material, err := sse.KMSKeyMaterial(id)
+	if err != nil {
+		return nil, kmsError(err)
+	}
+	return material, nil
+}
+
+func newSSEKMSParams(req *SSERequest) (*ssePutCtx, error) {
+	id, material, err := sse.ResolveKMSKeyForWrite(req.KMSKeyID)
+	if err != nil {
+		return nil, kmsError(err)
+	}
+
+	salt := make([]byte, crypto.SaltSize)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("salt rand: %w", err)
+	}
+
+	noncePrefix := make([]byte, crypto.NoncePrefixLen)
+	if _, err := rand.Read(noncePrefix); err != nil {
+		return nil, fmt.Errorf("nonce rand: %w", err)
+	}
+
+	key, err := crypto.DeriveKey(material, salt, []byte(hkdfInfoKMS))
+	if err != nil {
+		return nil, fmt.Errorf("derive kms object key: %w", err)
+	}
+
+	return &ssePutCtx{
+		algo:             SSEAlgoKMS,
+		salt:             salt,
+		noncePrefix:      noncePrefix,
+		keyID:            id,
+		context:          req.Context,
+		bucketKeyEnabled: req.BucketKeyEnabled,
+		encParams:        &storage.EncryptParams{Key: key, NoncePrefix: noncePrefix, PartNumber: 1},
+	}, nil
 }
 
 type sseS3Params struct {
@@ -172,6 +264,29 @@ type ssePutCtx struct {
 	customerKeyMD5 string
 	keyID          string
 	encParams      *storage.EncryptParams
+
+	context          string
+	bucketKeyEnabled bool
+}
+
+func (p *ssePutCtx) result() SSEResult {
+	return SSEResult{
+		SSEAlgorithm:        p.algo,
+		SSECustomerMD5:      p.customerKeyMD5,
+		SSEKMSKeyID:         kmsKeyIDFor(p.algo, p.keyID),
+		SSEContext:          p.context,
+		SSEBucketKeyEnabled: p.bucketKeyEnabled,
+	}
+}
+
+func (p *ssePutCtx) applyTo(m *storage.Metadatas) {
+	m.SSEAlgorithm = p.algo
+	m.SSECustomerKeyMD5 = p.customerKeyMD5
+	m.SSESalt = p.salt
+	m.SSENoncePrefix = p.noncePrefix
+	m.SSEKeyID = p.keyID
+	m.SSEContext = p.context
+	m.SSEBucketKeyEnabled = p.bucketKeyEnabled
 }
 
 func setupSSEWrite(req *SSERequest) (*ssePutCtx, error) {
@@ -205,6 +320,9 @@ func setupSSEWrite(req *SSERequest) (*ssePutCtx, error) {
 			customerKeyMD5: md5sum,
 			encParams:      &storage.EncryptParams{Key: key, NoncePrefix: np, PartNumber: 1},
 		}, nil
+
+	case SSEAlgoKMS:
+		return newSSEKMSParams(req)
 	}
 
 	return nil, ErrSSEAlgorithmInvalid
@@ -229,6 +347,18 @@ func ResolveReadKey(m *storage.Metadatas, req *SSERequest) ([]byte, error) {
 		}
 
 		return crypto.DeriveKey(master, m.SSESalt, []byte(hkdfInfoS3))
+
+	case SSEAlgoKMS:
+		if req != nil && req.Algorithm == SSEAlgoC {
+			return nil, ErrSSECustomerForS3Object
+		}
+
+		material, err := resolveKMSKey(m.SSEKeyID)
+		if err != nil {
+			return nil, err
+		}
+
+		return crypto.DeriveKey(material, m.SSESalt, []byte(hkdfInfoKMS))
 
 	case SSEAlgoC:
 		if req == nil || req.Algorithm != SSEAlgoC {
@@ -289,6 +419,17 @@ func uploadPartKey(h *storage.MultipartHeader, req *UploadPartRequest) ([]byte, 
 			return nil, err
 		}
 		key, err := crypto.DeriveKey(master, h.SSESalt, []byte(hkdfInfoS3))
+		if err != nil {
+			return nil, fmt.Errorf("derive: %w", err)
+		}
+		return key, nil
+
+	case SSEAlgoKMS:
+		material, err := resolveKMSKey(h.SSEKeyID)
+		if err != nil {
+			return nil, err
+		}
+		key, err := crypto.DeriveKey(material, h.SSESalt, []byte(hkdfInfoKMS))
 		if err != nil {
 			return nil, fmt.Errorf("derive: %w", err)
 		}

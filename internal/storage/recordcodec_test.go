@@ -25,6 +25,8 @@ func fullMetadata() *Metadatas {
 	m.SSEPartNoncePrefixes = [][]byte{{9}, {8, 7}, {6}}
 	m.SSEPartKeySalts = [][]byte{{1}, {2}, {3}}
 	m.SSEKeyID = "key-1"
+	m.SSEContext = "eyJhIjoiYiJ9"
+	m.SSEBucketKeyEnabled = true
 	m.ObjectLockMode = "GOVERNANCE"
 	m.ObjectLockRetainUntilMilli = 1893456000000
 	m.ObjectLockLegalHold = true
@@ -48,6 +50,8 @@ func fullMultipartHeader() *MultipartHeader {
 		SSESalt:                    []byte{1},
 		SSENoncePrefix:             []byte{2},
 		SSEKeyID:                   "kid",
+		SSEContext:                 "eyJhIjoiYiJ9",
+		SSEBucketKeyEnabled:        true,
 		ChecksumAlgorithm:          "CRC64NVME",
 		ObjectLockMode:             "COMPLIANCE",
 		ObjectLockRetainUntilMilli: 1,

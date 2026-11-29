@@ -32,6 +32,8 @@ type Metadatas struct {
 	SSEPartNoncePrefixes [][]byte `json:"sse_part_nonce_prefixes,omitempty"`
 	SSEPartKeySalts      [][]byte `json:"sse_part_key_salts,omitempty"`
 	SSEKeyID             string   `json:"sse_key_id,omitempty"`
+	SSEContext           string   `json:"sse_context,omitempty"`
+	SSEBucketKeyEnabled  bool     `json:"sse_bucket_key_enabled,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`

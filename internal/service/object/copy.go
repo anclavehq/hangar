@@ -198,11 +198,7 @@ func reencryptCopy(req *CopyObjectRequest, dstSSE *SSERequest, info *bucket.Buck
 	dst.ChunkHashes = ingested.ChunkIDs
 	dst.ChunkSize = int64(config.ChunkSize())
 	dst.InlineID = ingested.InlineID()
-	dst.SSEAlgorithm = sse.algo
-	dst.SSECustomerKeyMD5 = sse.customerKeyMD5
-	dst.SSESalt = sse.salt
-	dst.SSENoncePrefix = sse.noncePrefix
-	dst.SSEKeyID = sse.keyID
+	sse.applyTo(dst)
 
 	if err := commitObjectWrite(objectWrite{bucket: req.DstBucket, info: info, object: dst, inline: ingested.Inline, conditions: req.DstConditions}); err != nil {
 		return nil, err
@@ -224,8 +220,7 @@ func copyResponse(dst *storage.Metadatas, sse *ssePutCtx) *PutObjectResponse {
 		ChecksumValue:     dst.ChecksumValue,
 	}
 	if sse != nil {
-		res.SSEAlgorithm = sse.algo
-		res.SSECustomerMD5 = sse.customerKeyMD5
+		res.SSEResult = sse.result()
 	}
 	return res
 }

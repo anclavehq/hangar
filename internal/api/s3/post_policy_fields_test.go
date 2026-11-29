@@ -97,8 +97,21 @@ func TestS3PostPolicyObjectFields(t *testing.T) {
 			},
 		},
 		{
-			name:       "aws:kms field is rejected like PutObject",
+			name:       "aws:kms field encrypts with the default kms key",
 			fields:     map[string]string{"x-amz-server-side-encryption": "aws:kms"},
+			wantStatus: http.StatusNoContent,
+			check: func(t *testing.T, m *storage.Metadatas, resp *http.Response) {
+				if m.SSEAlgorithm != object.SSEAlgoKMS || m.SSEKeyID != "hangar-default" {
+					t.Fatalf("sse algorithm=%q key=%q", m.SSEAlgorithm, m.SSEKeyID)
+				}
+				if got := resp.Header.Get("x-amz-server-side-encryption-aws-kms-key-id"); got != "hangar-default" {
+					t.Fatalf("kms key echo=%q", got)
+				}
+			},
+		},
+		{
+			name:       "unsupported sse algorithm field is rejected like PutObject",
+			fields:     map[string]string{"x-amz-server-side-encryption": "aws:kms:dsse"},
 			wantStatus: http.StatusBadRequest,
 			wantCode:   "InvalidArgument",
 		},

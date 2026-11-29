@@ -346,7 +346,7 @@ func handleInitiateMultipart(c *fiber.Ctx, bucketName, key string) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+bucketName+"/"+key)
 	}
 
-	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	echoSSEResponse(c, res.SSEResult)
 	if initReq.ChecksumAlgorithm != "" {
 		c.Set("x-amz-checksum-algorithm", strings.ToUpper(initReq.ChecksumAlgorithm))
 	}
@@ -430,9 +430,7 @@ func handleUploadPart(c *fiber.Ctx) error {
 	}
 
 	c.Set("ETag", res.ETag)
-	if sseReq != nil {
-		echoSSEResponse(c, sseReq.Algorithm, sseReq.CustomerKeyMD5)
-	}
+	echoSSEResponse(c, res.SSEResult)
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 	return sendEmptyOK(c)
 }
@@ -510,7 +508,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 	if res.VersionID != "" {
 		c.Set("x-amz-version-id", res.VersionID)
 	}
-	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	echoSSEResponse(c, res.SSEResult)
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 
 	return writeXML(c, fiber.StatusOK, CompleteMultipartUploadResult{
@@ -1470,7 +1468,7 @@ func handlePutObject(c *fiber.Ctx) error {
 	if res.VersionID != "" {
 		c.Set("x-amz-version-id", res.VersionID)
 	}
-	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	echoSSEResponse(c, res.SSEResult)
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 
 	return sendEmptyOK(c)
@@ -1545,7 +1543,7 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 	if res.VersionID != "" {
 		c.Set("x-amz-version-id", res.VersionID)
 	}
-	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	echoSSEResponse(c, res.SSEResult)
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 
 	return writeXML(c, fiber.StatusOK, CopyObjectResult{

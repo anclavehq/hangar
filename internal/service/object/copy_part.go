@@ -36,6 +36,8 @@ type UploadPartCopyResponse struct {
 	Size         int64
 	LastModified int64
 	SrcVersionID string
+
+	SSEResult
 }
 
 func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error) {
@@ -129,6 +131,7 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 		Size:         size,
 		LastModified: src.CreatedAt,
 		SrcVersionID: src.VersionID,
+		SSEResult:    multipartSSEResult(header),
 	}, nil
 }
 

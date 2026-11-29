@@ -52,16 +52,15 @@ type PutObjectRequest struct {
 }
 
 type PutObjectResponse struct {
-	Key            string `json:"key"`
-	Filename       string `json:"filename"`
-	ETag           string `json:"etag"`
-	Size           int64  `json:"size"`
-	ContentType    string `json:"content_type"`
-	CreatedAt      int64  `json:"created_at"`
-	ObjectHash     string `json:"object_hash"`
-	VersionID      string `json:"version_id,omitempty"`
-	SSEAlgorithm   string `json:"sse_algorithm,omitempty"`
-	SSECustomerMD5 string `json:"sse_customer_md5,omitempty"`
+	Key         string `json:"key"`
+	Filename    string `json:"filename"`
+	ETag        string `json:"etag"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"content_type"`
+	CreatedAt   int64  `json:"created_at"`
+	ObjectHash  string `json:"object_hash"`
+	VersionID   string `json:"version_id,omitempty"`
+	SSEResult
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`
@@ -188,11 +187,6 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ChunkHashes:       ingested.ChunkIDs,
 		ChunkSize:         int64(config.ChunkSize()),
 		InlineID:          ingested.InlineID(),
-		SSEAlgorithm:      sse.algo,
-		SSECustomerKeyMD5: sse.customerKeyMD5,
-		SSESalt:           sse.salt,
-		SSENoncePrefix:    sse.noncePrefix,
-		SSEKeyID:          sse.keyID,
 		ChecksumAlgorithm: req.ChecksumAlgorithm,
 		ChecksumValue:     req.ChecksumValue,
 
@@ -204,6 +198,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 
 		ObjectHeaders: req.Headers,
 	}
+	sse.applyTo(metadata)
 
 	if err := commitObjectWrite(objectWrite{bucket: req.Bucket, info: info, object: metadata, inline: ingested.Inline, conditions: req.Conditions}); err != nil {
 		return nil, err
@@ -222,8 +217,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		CreatedAt:         createdAt,
 		ObjectHash:        fileHash,
 		VersionID:         metadata.VersionID,
-		SSEAlgorithm:      sse.algo,
-		SSECustomerMD5:    sse.customerKeyMD5,
+		SSEResult:         sse.result(),
 		ChecksumAlgorithm: req.ChecksumAlgorithm,
 		ChecksumValue:     req.ChecksumValue,
 	}, nil

@@ -41,7 +41,7 @@ func headersSize(h *ObjectHeaders) int {
 func metadataSizeHint(m *Metadatas) int {
 	size := 1 + 12*fieldOverhead + 10*len(m.PartSizes) + 10*(len(m.SSEPartNumbers)+len(m.SSEPartChunkCounts))
 	size += stringsSize(m.Key, m.ETag, m.ContentType, m.ObjectHash, m.VersionID, m.InlineID, m.SSEAlgorithm,
-		m.SSECustomerKeyMD5, m.SSEKeyID, m.ChecksumAlgorithm, m.ChecksumValue, m.ObjectLockMode)
+		m.SSECustomerKeyMD5, m.SSEKeyID, m.SSEContext, m.ChecksumAlgorithm, m.ChecksumValue, m.ObjectLockMode)
 	size += len(m.SSESalt) + len(m.SSENoncePrefix) + 2*fieldOverhead
 	for i := range m.SSEPartNoncePrefixes {
 		size += len(m.SSEPartNoncePrefixes[i]) + fieldOverhead
@@ -77,6 +77,8 @@ func encodeMetadata(m *Metadatas) []byte {
 	w.repeatedBytes(fieldSSEPartNoncePrefixes, m.SSEPartNoncePrefixes)
 	w.repeatedBytes(fieldSSEPartKeySalts, m.SSEPartKeySalts)
 	w.string(fieldSSEKeyID, m.SSEKeyID)
+	w.string(fieldSSEContext, m.SSEContext)
+	w.bool(fieldSSEBucketKeyEnabled, m.SSEBucketKeyEnabled)
 
 	w.string(fieldChecksumAlgorithm, m.ChecksumAlgorithm)
 	w.string(fieldChecksumValue, m.ChecksumValue)
@@ -144,6 +146,10 @@ func decodeBinaryMetadata(raw []byte, m *Metadatas) error {
 			m.SSEPartKeySalts = append(m.SSEPartKeySalts, r.bytes())
 		case fieldSSEKeyID:
 			m.SSEKeyID = r.string()
+		case fieldSSEContext:
+			m.SSEContext = r.string()
+		case fieldSSEBucketKeyEnabled:
+			m.SSEBucketKeyEnabled = r.bool()
 		case fieldChecksumAlgorithm:
 			m.ChecksumAlgorithm = r.string()
 		case fieldChecksumValue:
@@ -166,7 +172,7 @@ func decodeBinaryMetadata(raw []byte, m *Metadatas) error {
 
 func encodeMultipartHeader(h *MultipartHeader) []byte {
 	w := newRecordWriter(1 + 8*fieldOverhead + len(h.SSESalt) + len(h.SSENoncePrefix) +
-		stringsSize(h.Key, h.ContentType, h.UploadID, h.Bucket, h.SSEAlgorithm, h.SSECustomerKeyMD5, h.SSEKeyID, h.ChecksumAlgorithm, h.ObjectLockMode) +
+		stringsSize(h.Key, h.ContentType, h.UploadID, h.Bucket, h.SSEAlgorithm, h.SSECustomerKeyMD5, h.SSEKeyID, h.SSEContext, h.ChecksumAlgorithm, h.ObjectLockMode) +
 		pairsSize(h.Tags, h.UserMetadata) + headersSize(&h.ObjectHeaders))
 
 	w.string(fieldKey, h.Key)
@@ -180,6 +186,8 @@ func encodeMultipartHeader(h *MultipartHeader) []byte {
 	w.bytes(fieldSSESalt, h.SSESalt)
 	w.bytes(fieldSSENoncePrefix, h.SSENoncePrefix)
 	w.string(fieldSSEKeyID, h.SSEKeyID)
+	w.string(fieldSSEContext, h.SSEContext)
+	w.bool(fieldSSEBucketKeyEnabled, h.SSEBucketKeyEnabled)
 
 	w.string(fieldChecksumAlgorithm, h.ChecksumAlgorithm)
 
@@ -218,6 +226,10 @@ func decodeBinaryMultipartHeader(raw []byte, h *MultipartHeader) error {
 			h.SSENoncePrefix = r.bytes()
 		case fieldSSEKeyID:
 			h.SSEKeyID = r.string()
+		case fieldSSEContext:
+			h.SSEContext = r.string()
+		case fieldSSEBucketKeyEnabled:
+			h.SSEBucketKeyEnabled = r.bool()
 		case fieldChecksumAlgorithm:
 			h.ChecksumAlgorithm = r.string()
 		case fieldObjectLockMode:

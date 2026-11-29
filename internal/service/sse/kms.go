@@ -1,0 +1,273 @@
+package sse
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cockroachdb/pebble"
+
+	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/pkg/crypto"
+)
+
+const (
+	DefaultKMSKeyID = "hangar-default"
+
+	kmsKeyPrefix      = "ssekms:keys:"
+	kmsAliasPrefix    = "alias/"
+	kmsARNPrefix      = "arn:"
+	kmsARNKeyPrefix   = "key/"
+	kmsARNParts       = 6
+	kmsKeyIDMaxLen    = 256
+	kmsDescriptionMax = 8192
+)
+
+var (
+	ErrKMSKeyNotFound        = errors.New("kms key not found")
+	ErrKMSKeyDisabled        = errors.New("kms key is disabled")
+	ErrKMSKeyExists          = errors.New("kms key already exists")
+	ErrKMSKeyIDInvalid       = errors.New("kms key id must be 1-256 characters of A-Z, a-z, 0-9, '/', '_' or '-' and must not start with alias/")
+	ErrKMSDescriptionTooLong = errors.New("kms key description is too long")
+)
+
+var (
+	kmsKeyIDPattern = regexp.MustCompile(`^[A-Za-z0-9/_-]+$`)
+	kmsMu           sync.Mutex
+)
+
+type KMSKey struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
+	Enabled     bool   `json:"enabled"`
+}
+
+type storedKMSKey struct {
+	KMSKey
+	Material []byte `json:"material"`
+}
+
+func ValidateKMSKeyID(id string) error {
+	if id == "" || len(id) > kmsKeyIDMaxLen || strings.HasPrefix(id, kmsAliasPrefix) || !kmsKeyIDPattern.MatchString(id) {
+		return fmt.Errorf("%w: %q", ErrKMSKeyIDInvalid, id)
+	}
+	return nil
+}
+
+func ParseKMSKeyReference(ref string) (string, error) {
+	id := ref
+	if strings.HasPrefix(ref, kmsARNPrefix) {
+		parts := strings.SplitN(ref, ":", kmsARNParts)
+		if len(parts) != kmsARNParts || parts[2] != "kms" {
+			return "", fmt.Errorf("%w: %q", ErrKMSKeyIDInvalid, ref)
+		}
+
+		resource, isKey := strings.CutPrefix(parts[5], kmsARNKeyPrefix)
+		if !isKey && !strings.HasPrefix(resource, kmsAliasPrefix) {
+			return "", fmt.Errorf("%w: %q", ErrKMSKeyIDInvalid, ref)
+		}
+		id = resource
+	}
+
+	id = strings.TrimPrefix(id, kmsAliasPrefix)
+	if err := ValidateKMSKeyID(id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func CreateKMSKey(id, description string) (*KMSKey, error) {
+	if len(description) > kmsDescriptionMax {
+		return nil, ErrKMSDescriptionTooLong
+	}
+
+	kmsMu.Lock()
+	defer kmsMu.Unlock()
+
+	if id == "" {
+		generated, err := newKMSKeyID()
+		if err != nil {
+			return nil, err
+		}
+		id = generated
+	}
+	if err := ValidateKMSKeyID(id); err != nil {
+		return nil, err
+	}
+
+	if _, err := loadKMSKey(id); err == nil {
+		return nil, fmt.Errorf("%w: %s", ErrKMSKeyExists, id)
+	} else if !errors.Is(err, ErrKMSKeyNotFound) {
+		return nil, err
+	}
+
+	stored, err := createKMSKey(id, description)
+	if err != nil {
+		return nil, err
+	}
+	return &stored.KMSKey, nil
+}
+
+func ListKMSKeys() ([]KMSKey, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	iter, err := db.NewIteratorWithPrefix([]byte(kmsKeyPrefix))
+	if err != nil {
+		return nil, fmt.Errorf("list kms keys: %w", err)
+	}
+	defer iter.Close()
+
+	out := []KMSKey{}
+	for iter.First(); iter.Valid(); iter.Next() {
+		var k storedKMSKey
+		if err := json.Unmarshal(iter.Value(), &k); err != nil {
+			return nil, fmt.Errorf("decode kms key %s: %w", iter.Key(), err)
+		}
+		out = append(out, k.KMSKey)
+	}
+	return out, nil
+}
+
+func EnableKMSKey(id string) (*KMSKey, error) {
+	return updateKMSKey(id, func(k *KMSKey) { k.Enabled = true })
+}
+
+func DisableKMSKey(id string) (*KMSKey, error) {
+	return updateKMSKey(id, func(k *KMSKey) { k.Enabled = false })
+}
+
+func KMSKeyMaterial(id string) ([]byte, error) {
+	k, err := loadKMSKey(id)
+	if err != nil {
+		return nil, err
+	}
+	if !k.Enabled {
+		return nil, fmt.Errorf("%w: %s", ErrKMSKeyDisabled, id)
+	}
+	return unwrapKeyBytes(k.Material)
+}
+
+func ResolveKMSKeyForWrite(id string) (string, []byte, error) {
+	if id == "" {
+		id = DefaultKMSKeyID
+	}
+
+	material, err := KMSKeyMaterial(id)
+	if err == nil || id != DefaultKMSKeyID || !errors.Is(err, ErrKMSKeyNotFound) {
+		return id, material, err
+	}
+
+	material, err = ensureDefaultKMSKey()
+	return id, material, err
+}
+
+func ensureDefaultKMSKey() ([]byte, error) {
+	kmsMu.Lock()
+	defer kmsMu.Unlock()
+
+	k, err := loadKMSKey(DefaultKMSKeyID)
+	if errors.Is(err, ErrKMSKeyNotFound) {
+		k, err = createKMSKey(DefaultKMSKeyID, "Default key created on first aws:kms request")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !k.Enabled {
+		return nil, fmt.Errorf("%w: %s", ErrKMSKeyDisabled, DefaultKMSKeyID)
+	}
+	return unwrapKeyBytes(k.Material)
+}
+
+func updateKMSKey(id string, apply func(*KMSKey)) (*KMSKey, error) {
+	kmsMu.Lock()
+	defer kmsMu.Unlock()
+
+	k, err := loadKMSKey(id)
+	if err != nil {
+		return nil, err
+	}
+
+	apply(&k.KMSKey)
+	if err := putKMSKey(k); err != nil {
+		return nil, err
+	}
+	return &k.KMSKey, nil
+}
+
+func createKMSKey(id, description string) (*storedKMSKey, error) {
+	material := make([]byte, crypto.KeySize)
+	if _, err := rand.Read(material); err != nil {
+		return nil, fmt.Errorf("kms key material rand: %w", err)
+	}
+
+	wrapped, err := wrapKeyBytes(material)
+	if err != nil {
+		return nil, err
+	}
+
+	k := &storedKMSKey{
+		KMSKey:   KMSKey{ID: id, Description: description, CreatedAt: time.Now().UnixMilli(), Enabled: true},
+		Material: wrapped,
+	}
+	if err := putKMSKey(k); err != nil {
+		return nil, err
+	}
+	return k, nil
+}
+
+func putKMSKey(k *storedKMSKey) error {
+	db := database.LocalStore()
+	if db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+
+	data, err := json.Marshal(k)
+	if err != nil {
+		return fmt.Errorf("encode kms key %s: %w", k.ID, err)
+	}
+	if err := db.Put([]byte(kmsKeyPrefix+k.ID), data); err != nil {
+		return fmt.Errorf("store kms key %s: %w", k.ID, err)
+	}
+	return nil
+}
+
+func loadKMSKey(id string) (*storedKMSKey, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	data, err := db.Get([]byte(kmsKeyPrefix + id))
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrKMSKeyNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load kms key %s: %w", id, err)
+	}
+
+	var k storedKMSKey
+	if err := json.Unmarshal(data, &k); err != nil {
+		return nil, fmt.Errorf("decode kms key %s: %w", id, err)
+	}
+	return &k, nil
+}
+
+func newKMSKeyID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("kms key id rand: %w", err)
+	}
+
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}

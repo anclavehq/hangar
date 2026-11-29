@@ -27,12 +27,14 @@ type MultipartHeader struct {
 	Key       string `json:"key"`
 	CreatedAt int64  `json:"created_at"`
 
-	ContentType       string `json:"content_type,omitempty"`
-	SSEAlgorithm      string `json:"sse_algorithm,omitempty"`
-	SSECustomerKeyMD5 string `json:"sse_customer_key_md5,omitempty"`
-	SSESalt           []byte `json:"sse_salt,omitempty"`
-	SSENoncePrefix    []byte `json:"sse_nonce_prefix,omitempty"`
-	SSEKeyID          string `json:"sse_key_id,omitempty"`
+	ContentType         string `json:"content_type,omitempty"`
+	SSEAlgorithm        string `json:"sse_algorithm,omitempty"`
+	SSECustomerKeyMD5   string `json:"sse_customer_key_md5,omitempty"`
+	SSESalt             []byte `json:"sse_salt,omitempty"`
+	SSENoncePrefix      []byte `json:"sse_nonce_prefix,omitempty"`
+	SSEKeyID            string `json:"sse_key_id,omitempty"`
+	SSEContext          string `json:"sse_context,omitempty"`
+	SSEBucketKeyEnabled bool   `json:"sse_bucket_key_enabled,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 

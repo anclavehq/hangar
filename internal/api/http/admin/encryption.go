@@ -10,8 +10,9 @@ import (
 )
 
 type encryptionRequest struct {
-	Algorithm string `json:"algorithm"`
-	KMSKeyID  string `json:"kms_key_id,omitempty"`
+	Algorithm        string `json:"algorithm"`
+	KMSKeyID         string `json:"kms_key_id,omitempty"`
+	BucketKeyEnabled bool   `json:"bucket_key_enabled,omitempty"`
 }
 
 func PutBucketEncryption(c *fiber.Ctx) error {
@@ -27,20 +28,19 @@ func PutBucketEncryption(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
 	}
 
-	if req.Algorithm != "AES256" {
-		err := errors.New("algorithm must be AES256")
-		recordAdmin(c, "encryption.set", "bucket", bucketName, err)
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
-	}
-
-	cfg := &bucketService.EncryptionConfig{Algorithm: req.Algorithm, KMSKeyID: req.KMSKeyID}
+	cfg := &bucketService.EncryptionConfig{Algorithm: req.Algorithm, KMSKeyID: req.KMSKeyID, BucketKeyEnabled: req.BucketKeyEnabled}
 	err := bucketService.PutEncryption(bucketName, cfg)
 	recordAdmin(c, "encryption.set", "bucket", bucketName, err)
 
 	if err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err.Error())
 	}
-	return response.JSON(c, cfg)
+
+	stored, err := bucketService.GetEncryption(bucketName)
+	if err != nil {
+		return response.InternalError(c, err)
+	}
+	return response.JSON(c, stored)
 }
 
 func GetBucketEncryption(c *fiber.Ctx) error {

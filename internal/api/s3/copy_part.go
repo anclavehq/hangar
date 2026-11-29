@@ -106,9 +106,7 @@ func handleUploadPartCopy(c *fiber.Ctx, dstBucket, dstKey, uploadID string, part
 	if res.SrcVersionID != "" {
 		c.Set("x-amz-copy-source-version-id", res.SrcVersionID)
 	}
-	if dstSSE != nil {
-		echoSSEResponse(c, dstSSE.Algorithm, dstSSE.CustomerKeyMD5)
-	}
+	echoSSEResponse(c, res.SSEResult)
 
 	return writeXML(c, fiber.StatusOK, CopyPartResult{
 		Xmlns:        xmlNamespace,

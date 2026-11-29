@@ -199,7 +199,7 @@ func handlePostPolicy(c *fiber.Ctx) error {
 	if res.VersionID != "" {
 		c.Set("x-amz-version-id", res.VersionID)
 	}
-	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
+	echoSSEResponse(c, res.SSEResult)
 
 	if location, ok := postRedirectLocation(redirectTarget, bucketName, objectKey, res.ETag); ok {
 		c.Set("Location", location)

@@ -52,7 +52,7 @@ func TestAdminBucketEncryptionRejectsNonAES(t *testing.T) {
 	s := newTestServer(t)
 	s.createBucket(t, "encbad")
 
-	body, _ := json.Marshal(map[string]any{"algorithm": "aws:kms"})
+	body, _ := json.Marshal(map[string]any{"algorithm": "aws:kms:dsse"})
 	resp := s.do(t, http.MethodPut, "/admin/buckets/encbad/encryption", bytes.NewReader(body), "application/json")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {

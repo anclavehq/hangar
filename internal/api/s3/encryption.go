@@ -6,6 +6,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -33,6 +34,7 @@ func toEncryptionXML(cfg *bucket.EncryptionConfig) ServerSideEncryptionConfigura
 				SSEAlgorithm:   cfg.Algorithm,
 				KMSMasterKeyID: cfg.KMSKeyID,
 			},
+			BucketKeyEnabled: cfg.BucketKeyEnabled,
 		}},
 	}
 }
@@ -42,14 +44,11 @@ func fromEncryptionXML(in *ServerSideEncryptionConfigurationXML) (*bucket.Encryp
 		return nil, errors.New("at least one Rule required")
 	}
 
-	r := in.Rules[0].ApplyServerSideEncryptionByDefault
-	if r.SSEAlgorithm != "AES256" {
-		return nil, errors.New("unsupported SSEAlgorithm: only AES256 is supported")
-	}
-
+	rule := in.Rules[0]
 	return &bucket.EncryptionConfig{
-		Algorithm: r.SSEAlgorithm,
-		KMSKeyID:  r.KMSMasterKeyID,
+		Algorithm:        rule.ApplyServerSideEncryptionByDefault.SSEAlgorithm,
+		KMSKeyID:         rule.ApplyServerSideEncryptionByDefault.KMSMasterKeyID,
+		BucketKeyEnabled: rule.BucketKeyEnabled,
 	}, nil
 }
 
@@ -101,6 +100,9 @@ func handlePutBucketEncryption(c *fiber.Ctx) error {
 	}
 
 	if err := bucket.PutEncryption(name, cfg); err != nil {
+		if errors.Is(err, bucket.ErrEncryptionAlgorithmInvalid) || errors.Is(err, sse.ErrKMSKeyIDInvalid) {
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
+		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 

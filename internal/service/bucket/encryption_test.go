@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
@@ -17,9 +18,22 @@ func TestEncryptionPutGetDelete(t *testing.T) {
 	tests := []struct {
 		name string
 		cfg  *EncryptionConfig
+		want *EncryptionConfig
 	}{
 		{name: "aes256-only", cfg: &EncryptionConfig{Algorithm: "AES256"}},
 		{name: "aes256-with-kms-id", cfg: &EncryptionConfig{Algorithm: "AES256", KMSKeyID: "key-1"}},
+		{name: "kms-default-key", cfg: &EncryptionConfig{Algorithm: "aws:kms"}},
+		{name: "kms-bucket-key", cfg: &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "app", BucketKeyEnabled: true}},
+		{
+			name: "kms-arn-normalized",
+			cfg:  &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "arn:aws:kms:us-east-1:111122223333:key/app"},
+			want: &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "app"},
+		},
+		{
+			name: "kms-alias-normalized",
+			cfg:  &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "alias/app"},
+			want: &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "app"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -31,8 +45,12 @@ func TestEncryptionPutGetDelete(t *testing.T) {
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}
-			if got.Algorithm != tt.cfg.Algorithm || got.KMSKeyID != tt.cfg.KMSKeyID {
-				t.Fatalf("got %+v want %+v", got, tt.cfg)
+			want := tt.want
+			if want == nil {
+				want = tt.cfg
+			}
+			if *got != *want {
+				t.Fatalf("got %+v want %+v", got, want)
 			}
 		})
 	}
@@ -42,6 +60,35 @@ func TestEncryptionPutGetDelete(t *testing.T) {
 	}
 	if _, err := GetEncryption("encb"); !errors.Is(err, ErrEncryptionNotFound) {
 		t.Fatalf("expected ErrEncryptionNotFound, got %v", err)
+	}
+}
+
+func TestEncryptionRejectsInvalidConfig(t *testing.T) {
+	testutil.SetupDB(t)
+
+	if _, err := CreateBucket(&CreateBucketRequest{Name: "encbad"}); err != nil {
+		t.Fatalf("create bucket: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		cfg     *EncryptionConfig
+		wantErr error
+	}{
+		{name: "unsupported algorithm", cfg: &EncryptionConfig{Algorithm: "aws:kms:dsse"}, wantErr: ErrEncryptionAlgorithmInvalid},
+		{name: "empty algorithm", cfg: &EncryptionConfig{}, wantErr: ErrEncryptionAlgorithmInvalid},
+		{name: "invalid kms key id", cfg: &EncryptionConfig{Algorithm: "aws:kms", KMSKeyID: "bad key"}, wantErr: sse.ErrKMSKeyIDInvalid},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := PutEncryption("encbad", tt.cfg); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err=%v want %v", err, tt.wantErr)
+			}
+			if _, err := GetEncryption("encbad"); !errors.Is(err, ErrEncryptionNotFound) {
+				t.Fatalf("invalid config was stored: %v", err)
+			}
+		})
 	}
 }
 

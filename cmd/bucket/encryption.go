@@ -13,16 +13,17 @@ import (
 func encryptionCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "encryption",
-		Usage: "Manage bucket default encryption (SSE-S3)",
+		Usage: "Manage bucket default encryption (SSE-S3 or SSE-KMS)",
 		Subcommands: []*cli.Command{
 			{
 				Name:      "set",
-				Usage:     "Set bucket default encryption (AES256 only)",
+				Usage:     "Set bucket default encryption",
 				ArgsUsage: "<bucket-name>",
 				Flags: []cli.Flag{
 					common.ServerFlag(),
-					&cli.StringFlag{Name: "algorithm", Value: "AES256", Usage: "Algorithm (AES256 only)"},
-					&cli.StringFlag{Name: "kms-key-id", Usage: "KMS key ID (stored, not enforced)"},
+					&cli.StringFlag{Name: "algorithm", Value: "AES256", Usage: "Algorithm: AES256 or aws:kms"},
+					&cli.StringFlag{Name: "kms-key-id", Usage: "KMS key used with aws:kms (default: hangar-default)"},
+					&cli.BoolFlag{Name: "bucket-key-enabled", Usage: "Report S3 Bucket Keys as enabled"},
 				},
 				Action: setEncryption,
 			},
@@ -49,7 +50,11 @@ func setEncryption(c *cli.Context) error {
 		return fmt.Errorf("bucket name is required")
 	}
 	apiClient := client.NewClient(c.String("server"))
-	cfg := &bucket.EncryptionConfig{Algorithm: c.String("algorithm"), KMSKeyID: c.String("kms-key-id")}
+	cfg := &bucket.EncryptionConfig{
+		Algorithm:        c.String("algorithm"),
+		KMSKeyID:         c.String("kms-key-id"),
+		BucketKeyEnabled: c.Bool("bucket-key-enabled"),
+	}
 
 	out, err := apiClient.PutBucketEncryption(c.Args().First(), cfg)
 	if err != nil {
