@@ -5,6 +5,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/replication"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -70,6 +71,9 @@ func DeleteBucket(c *fiber.Ctx) error {
 
 	if err != nil {
 		return response.ServiceError(c, err, "Failed to delete bucket")
+	}
+	if err := replication.BucketDeleted(bucketName); err != nil {
+		return response.InternalError(c, err)
 	}
 
 	return c.JSON(fiber.Map{

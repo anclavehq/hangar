@@ -139,6 +139,11 @@ func Router() *fiber.App {
 	adminGroup.Post("/buckets/:bucket/remote-targets", admin.AddRemoteTarget)
 	adminGroup.Get("/buckets/:bucket/remote-targets", admin.ListRemoteTargets)
 	adminGroup.Delete("/buckets/:bucket/remote-targets/:id", admin.RemoveRemoteTarget)
+	adminGroup.Put("/buckets/:bucket/replication", admin.PutBucketReplication)
+	adminGroup.Get("/buckets/:bucket/replication", admin.GetBucketReplication)
+	adminGroup.Delete("/buckets/:bucket/replication", admin.DeleteBucketReplication)
+	adminGroup.Post("/buckets/:bucket/replication/resync", admin.ResyncBucketReplication)
+	adminGroup.Get("/replication/status", admin.ReplicationStatus)
 
 	router.Get("/:bucket", middleware.RequireAuth(auth.PermRead), handlers.ListObjects)
 	router.Get("/:bucket/*", middleware.RequireAuth(auth.PermRead), handlers.Download)

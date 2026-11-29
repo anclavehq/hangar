@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/replication"
 )
 
@@ -58,4 +59,79 @@ func (c *Client) RemoveRemoteTarget(bucketName, id string) error {
 	defer resp.Body.Close()
 
 	return c.handleErrorResponse(resp)
+}
+
+func replicationPath(bucketName string) string {
+	return "/admin/buckets/" + url.PathEscape(bucketName) + "/replication"
+}
+
+func (c *Client) PutBucketReplication(bucketName string, cfg bucket.ReplicationConfiguration) (*bucket.ReplicationConfiguration, error) {
+	return c.replicationRequest("PUT", bucketName, cfg)
+}
+
+func (c *Client) GetBucketReplication(bucketName string) (*bucket.ReplicationConfiguration, error) {
+	return c.replicationRequest("GET", bucketName, nil)
+}
+
+func (c *Client) replicationRequest(method, bucketName string, body any) (*bucket.ReplicationConfiguration, error) {
+	resp, err := c.doRequest(method, replicationPath(bucketName), body)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if err := c.handleErrorResponse(resp); err != nil {
+		return nil, err
+	}
+
+	var out bucket.ReplicationConfiguration
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode replication configuration: %w", err)
+	}
+	return &out, nil
+}
+
+func (c *Client) DeleteBucketReplication(bucketName string) error {
+	resp, err := c.doRequest("DELETE", replicationPath(bucketName), nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	return c.handleErrorResponse(resp)
+}
+
+func (c *Client) ResyncBucketReplication(bucketName, target string) error {
+	resp, err := c.doRequest("POST", replicationPath(bucketName)+"/resync", map[string]string{"target": target})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	return c.handleErrorResponse(resp)
+}
+
+func (c *Client) ReplicationStatus(bucketName string) ([]replication.TargetStatus, error) {
+	path := "/admin/replication/status"
+	if bucketName != "" {
+		path += "?bucket=" + url.QueryEscape(bucketName)
+	}
+
+	resp, err := c.doRequest("GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if err := c.handleErrorResponse(resp); err != nil {
+		return nil, err
+	}
+
+	var out struct {
+		Targets []replication.TargetStatus `json:"targets"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode replication status: %w", err)
+	}
+	return out.Targets, nil
 }

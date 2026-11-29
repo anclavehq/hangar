@@ -96,6 +96,7 @@ func Commands() []*cli.Command {
 		lifecycleCommand(),
 		versioningCommand(),
 		remoteCommand(),
+		replicationCommand(),
 	}
 }
 
