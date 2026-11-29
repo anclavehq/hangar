@@ -12,29 +12,46 @@ import (
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
+type seed struct {
+	key     string
+	ageDays int
+	size    int
+	tags    []storage.Tag
+}
+
 func putOld(t *testing.T, name, key string, ageDays int) {
 	t.Helper()
+	putSeed(t, name, seed{key: key, ageDays: ageDays, size: 1})
+}
+
+func putSeed(t *testing.T, name string, s seed) {
+	t.Helper()
 	if _, err := object.PutObject(&object.PutObjectRequest{
-		Bucket: name, Key: key,
-		Body: bytes.NewReader([]byte("x")),
+		Bucket: name, Key: s.key,
+		Body: bytes.NewReader(bytes.Repeat([]byte("x"), s.size)),
 	}); err != nil {
-		t.Fatalf("put %s: %v", key, err)
+		t.Fatalf("put %s: %v", s.key, err)
 	}
-	m, err := object.GetMetadata(name, key)
+	m, err := object.GetMetadata(name, s.key)
 	if err != nil {
-		t.Fatalf("get meta %s: %v", key, err)
+		t.Fatalf("get meta %s: %v", s.key, err)
 	}
-	m.CreatedAt = time.Now().Add(-time.Duration(ageDays) * 24 * time.Hour).UnixMilli()
+	m.CreatedAt = time.Now().Add(-time.Duration(s.ageDays) * 24 * time.Hour).UnixMilli()
+	m.Tags = s.tags
 	if err := storage.StoreMetadataInBucket(name, m); err != nil {
 		t.Fatalf("store meta: %v", err)
 	}
 }
 
+func int64Ptr(v int64) *int64 { return &v }
+
 func TestLifecycleRun(t *testing.T) {
+	tmpTag := []storage.Tag{{Key: "class", Value: "tmp"}}
+
 	tests := []struct {
 		name        string
 		rules       []bucket.LifecycleRule
-		seeds       map[string]int
+		seeds       []seed
 		wantExpired int
 		wantSurvive []string
 	}{
@@ -43,7 +60,7 @@ func TestLifecycleRun(t *testing.T) {
 			rules: []bucket.LifecycleRule{
 				{ID: "tmp", Enabled: true, Prefix: "tmp/", ExpirationDays: 7},
 			},
-			seeds:       map[string]int{"tmp/a": 10, "tmp/b": 2, "keep/c": 30},
+			seeds:       []seed{{key: "tmp/a", ageDays: 10, size: 1}, {key: "tmp/b", ageDays: 2, size: 1}, {key: "keep/c", ageDays: 30, size: 1}},
 			wantExpired: 1,
 			wantSurvive: []string{"tmp/b", "keep/c"},
 		},
@@ -52,19 +69,57 @@ func TestLifecycleRun(t *testing.T) {
 			rules: []bucket.LifecycleRule{
 				{ID: "x", Enabled: false, Prefix: "", ExpirationDays: 1},
 			},
-			seeds:       map[string]int{"a": 30},
+			seeds:       []seed{{key: "a", ageDays: 30, size: 1}},
 			wantExpired: 0,
 			wantSurvive: []string{"a"},
 		},
 		{
-			name: "longest-prefix-wins",
+			name: "shortest-matching-expiration-wins",
 			rules: []bucket.LifecycleRule{
 				{ID: "all", Enabled: true, Prefix: "", ExpirationDays: 1},
-				{ID: "keep-logs", Enabled: true, Prefix: "logs/", ExpirationDays: 365},
+				{ID: "logs", Enabled: true, Prefix: "logs/", ExpirationDays: 365},
 			},
-			seeds:       map[string]int{"data": 30, "logs/2026": 30},
+			seeds:       []seed{{key: "data", ageDays: 30, size: 1}, {key: "logs/2026", ageDays: 30, size: 1}},
+			wantExpired: 2,
+		},
+		{
+			name: "tag-only-rule-spares-untagged",
+			rules: []bucket.LifecycleRule{
+				{ID: "tmp", Enabled: true, Tags: tmpTag, ExpirationDays: 1},
+			},
+			seeds: []seed{
+				{key: "tagged", ageDays: 5, size: 1, tags: tmpTag},
+				{key: "untagged", ageDays: 5, size: 1},
+				{key: "other-value", ageDays: 5, size: 1, tags: []storage.Tag{{Key: "class", Value: "keep"}}},
+			},
 			wantExpired: 1,
-			wantSurvive: []string{"logs/2026"},
+			wantSurvive: []string{"untagged", "other-value"},
+		},
+		{
+			name: "size-range",
+			rules: []bucket.LifecycleRule{
+				{ID: "mid", Enabled: true, ObjectSizeGreaterThan: int64Ptr(2), ObjectSizeLessThan: int64Ptr(10), ExpirationDays: 1},
+			},
+			seeds: []seed{
+				{key: "small", ageDays: 5, size: 2},
+				{key: "mid", ageDays: 5, size: 5},
+				{key: "large", ageDays: 5, size: 10},
+			},
+			wantExpired: 1,
+			wantSurvive: []string{"small", "large"},
+		},
+		{
+			name: "and-prefix-and-tags",
+			rules: []bucket.LifecycleRule{
+				{ID: "and", Enabled: true, Prefix: "tmp/", Tags: []storage.Tag{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}, ExpirationDays: 1},
+			},
+			seeds: []seed{
+				{key: "tmp/both", ageDays: 5, size: 1, tags: []storage.Tag{{Key: "b", Value: "2"}, {Key: "a", Value: "1"}, {Key: "c", Value: "3"}}},
+				{key: "tmp/one", ageDays: 5, size: 1, tags: []storage.Tag{{Key: "a", Value: "1"}}},
+				{key: "keep/both", ageDays: 5, size: 1, tags: []storage.Tag{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}},
+			},
+			wantExpired: 1,
+			wantSurvive: []string{"tmp/one", "keep/both"},
 		},
 	}
 
@@ -77,8 +132,8 @@ func TestLifecycleRun(t *testing.T) {
 			if err := bucket.PutLifecycle("lcb", &bucket.LifecycleConfiguration{Rules: tt.rules}); err != nil {
 				t.Fatalf("put cfg: %v", err)
 			}
-			for k, age := range tt.seeds {
-				putOld(t, "lcb", k, age)
+			for _, sd := range tt.seeds {
+				putSeed(t, "lcb", sd)
 			}
 
 			stats, err := Run(context.Background())
@@ -92,38 +147,6 @@ func TestLifecycleRun(t *testing.T) {
 				if _, err := object.GetMetadata("lcb", k); err != nil {
 					t.Fatalf("survivor %q missing: %v", k, err)
 				}
-			}
-		})
-	}
-}
-
-func TestMatchLifecycleRule(t *testing.T) {
-	cfg := &bucket.LifecycleConfiguration{Rules: []bucket.LifecycleRule{
-		{Enabled: true, Prefix: "", ExpirationDays: 1},
-		{Enabled: true, Prefix: "logs/", ExpirationDays: 30},
-		{Enabled: false, Prefix: "skip/", ExpirationDays: 1},
-		{Enabled: true, Prefix: "noop/", ExpirationDays: 0},
-	}}
-
-	tests := []struct {
-		key       string
-		wantDays  int
-		wantMatch bool
-	}{
-		{key: "x", wantDays: 1, wantMatch: true},
-		{key: "logs/2026", wantDays: 30, wantMatch: true},
-		{key: "skip/y", wantDays: 1, wantMatch: true},
-		{key: "noop/z", wantDays: 1, wantMatch: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.key, func(t *testing.T) {
-			r := bucket.MatchLifecycleRule(cfg, tt.key)
-			if tt.wantMatch && r == nil {
-				t.Fatalf("expected match")
-			}
-			if r != nil && r.ExpirationDays != tt.wantDays {
-				t.Fatalf("days=%d want=%d", r.ExpirationDays, tt.wantDays)
 			}
 		})
 	}

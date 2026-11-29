@@ -127,7 +127,7 @@ func TestDeleteBucketRacingConfigWriteLeavesNoOrphan(t *testing.T) {
 	}{
 		{
 			name:  "lifecycle",
-			put:   func(name string) error { return PutLifecycle(name, &LifecycleConfiguration{}) },
+			put:   func(name string) error { return PutLifecycle(name, validLifecycleForTest()) },
 			probe: lifecycleKey("orphan"),
 		},
 		{
@@ -174,7 +174,7 @@ func TestDeleteBucketRemovesEveryConfiguration(t *testing.T) {
 		put  func() error
 		key  []byte
 	}{
-		{name: "lifecycle", put: func() error { return PutLifecycle("cfg", &LifecycleConfiguration{}) }, key: lifecycleKey("cfg")},
+		{name: "lifecycle", put: func() error { return PutLifecycle("cfg", validLifecycleForTest()) }, key: lifecycleKey("cfg")},
 		{name: "cors", put: func() error { return PutCORS("cfg", &CORSConfiguration{}) }, key: corsKey("cfg")},
 		{name: "encryption", put: func() error { return PutEncryption("cfg", &EncryptionConfig{Algorithm: "AES256"}) }, key: encryptionKey("cfg")},
 		{name: "tagging", put: func() error { return PutBucketTagging("cfg", []Tag{{Key: "k", Value: "v"}}) }, key: taggingKey("cfg")},
@@ -207,4 +207,8 @@ func TestDeleteBucketRemovesEveryConfiguration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func validLifecycleForTest() *LifecycleConfiguration {
+	return &LifecycleConfiguration{Rules: []LifecycleRule{{Enabled: true, ExpirationDays: 1}}}
 }

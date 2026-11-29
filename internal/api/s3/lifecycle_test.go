@@ -1,9 +1,17 @@
 package s3
 
 import (
+	"context"
 	"encoding/xml"
+	"io"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/sowahq/hangar/internal/service/lifecycle"
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 func TestS3LifecyclePutGetDelete(t *testing.T) {
@@ -16,8 +24,8 @@ func TestS3LifecyclePutGetDelete(t *testing.T) {
 	cfg := lifecycleConfigurationXML{Rules: []lifecycleRuleXML{{
 		ID:         "expire-tmp",
 		Status:     "Enabled",
-		Filter:     &lifecycleFilterXML{Prefix: "tmp/"},
-		Expiration: &lifecycleExpirationXML{Days: 30},
+		Filter:     &lifecycleFilterXML{Prefix: stringPtr("tmp/")},
+		Expiration: &lifecycleExpirationXML{Days: intPtr(30)},
 	}}}
 	body, _ := xml.Marshal(cfg)
 
@@ -25,16 +33,8 @@ func TestS3LifecyclePutGetDelete(t *testing.T) {
 		t.Fatalf("put: %d", r.StatusCode)
 	}
 
-	resp := s.do(t, http.MethodGet, "/lcb", "lifecycle=", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("get: %d", resp.StatusCode)
-	}
-	var got lifecycleConfigurationXML
-	if err := xml.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	resp.Body.Close()
-	if len(got.Rules) != 1 || got.Rules[0].Expiration.Days != 30 {
+	got := getLifecycleXML(t, s, "/lcb")
+	if len(got.Rules) != 1 || got.Rules[0].Expiration == nil || got.Rules[0].Expiration.Days == nil || *got.Rules[0].Expiration.Days != 30 {
 		t.Fatalf("got=%+v", got)
 	}
 
@@ -47,28 +47,190 @@ func TestS3LifecyclePutGetDelete(t *testing.T) {
 	}
 }
 
-func TestS3LifecycleRejectsEmpty(t *testing.T) {
+func getLifecycleXML(t *testing.T, s *s3TestServer, path string) lifecycleConfigurationXML {
+	t.Helper()
+	resp := s.do(t, http.MethodGet, path, "lifecycle=", nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get lifecycle: %d", resp.StatusCode)
+	}
+
+	var got lifecycleConfigurationXML
+	if err := xml.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return got
+}
+
+func lifecycleBody(rule string) []byte {
+	return []byte("<LifecycleConfiguration><Rule>" + rule + "</Rule></LifecycleConfiguration>")
+}
+
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestS3LifecycleFilterRoundTrip(t *testing.T) {
+	tests := []struct {
+		name string
+		rule string
+		want *lifecycleFilterXML
+	}{
+		{
+			name: "legacy top-level prefix",
+			rule: `<Status>Enabled</Status><Prefix>logs/</Prefix><Expiration><Days>1</Days></Expiration>`,
+			want: &lifecycleFilterXML{Prefix: stringPtr("logs/")},
+		},
+		{
+			name: "empty filter",
+			rule: `<Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration>`,
+			want: &lifecycleFilterXML{Prefix: stringPtr("")},
+		},
+		{
+			name: "tag only",
+			rule: `<Status>Enabled</Status><Filter><Tag><Key>class</Key><Value>tmp</Value></Tag></Filter><Expiration><Days>1</Days></Expiration>`,
+			want: &lifecycleFilterXML{Tags: []lifecycleTagXML{{Key: "class", Value: "tmp"}}},
+		},
+		{
+			name: "size only",
+			rule: `<Status>Enabled</Status><Filter><ObjectSizeGreaterThan>1024</ObjectSizeGreaterThan></Filter><Expiration><Days>1</Days></Expiration>`,
+			want: &lifecycleFilterXML{ObjectSizeGreaterThan: int64Ptr(1024)},
+		},
+		{
+			name: "and of every condition",
+			rule: `<Status>Enabled</Status><Filter><And><Prefix>tmp/</Prefix><Tag><Key>a</Key><Value>1</Value></Tag><Tag><Key>b</Key><Value>2</Value></Tag><ObjectSizeGreaterThan>10</ObjectSizeGreaterThan><ObjectSizeLessThan>100</ObjectSizeLessThan></And></Filter><Expiration><Days>1</Days></Expiration>`,
+			want: &lifecycleFilterXML{And: &lifecycleAndXML{
+				Prefix:                stringPtr("tmp/"),
+				Tags:                  []lifecycleTagXML{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}},
+				ObjectSizeGreaterThan: int64Ptr(10),
+				ObjectSizeLessThan:    int64Ptr(100),
+			}},
+		},
+	}
+
+	s := newS3TestServer(t)
+	if r := s.do(t, http.MethodPut, "/lcf", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create: %d", r.StatusCode)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := s.do(t, http.MethodPut, "/lcf", "lifecycle=", lifecycleBody(tt.rule))
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("put: %d", r.StatusCode)
+			}
+
+			got := getLifecycleXML(t, s, "/lcf")
+			if len(got.Rules) != 1 {
+				t.Fatalf("rules=%d want 1", len(got.Rules))
+			}
+
+			gotFilter := got.Rules[0].Filter
+			if gotFilter != nil && len(gotFilter.Tags) == 0 {
+				gotFilter.Tags = nil
+			}
+			if gotFilter != nil && gotFilter.And != nil && len(gotFilter.And.Tags) == 0 {
+				gotFilter.And.Tags = nil
+			}
+			if !reflect.DeepEqual(gotFilter, tt.want) {
+				t.Fatalf("filter=%+v want=%+v", gotFilter, tt.want)
+			}
+		})
+	}
+}
+
+func TestS3LifecycleRejectsInvalid(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     []byte
+		wantCode string
+	}{
+		{name: "empty", body: nil, wantCode: "MalformedXML"},
+		{name: "no rules", body: []byte(`<LifecycleConfiguration/>`), wantCode: "MalformedXML"},
+		{name: "rule without action", body: lifecycleBody(`<Status>Enabled</Status>`), wantCode: "MalformedXML"},
+		{name: "bad status", body: lifecycleBody(`<Status>On</Status><Expiration><Days>1</Days></Expiration>`), wantCode: "MalformedXML"},
+		{name: "prefix and filter", body: lifecycleBody(`<Status>Enabled</Status><Prefix>a</Prefix><Filter><Prefix>b</Prefix></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "MalformedXML"},
+		{name: "filter with two conditions", body: lifecycleBody(`<Status>Enabled</Status><Filter><Prefix>a</Prefix><Tag><Key>k</Key><Value>v</Value></Tag></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "MalformedXML"},
+		{name: "filter with two tags", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key>a</Key><Value>1</Value></Tag><Tag><Key>b</Key><Value>2</Value></Tag></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "MalformedXML"},
+		{name: "zero days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><Expiration><Days>0</Days></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "zero abort days", body: lifecycleBody(`<Status>Enabled</Status><Filter></Filter><AbortIncompleteMultipartUpload><DaysAfterInitiation>0</DaysAfterInitiation></AbortIncompleteMultipartUpload>`), wantCode: "InvalidArgument"},
+		{name: "duplicate tag keys", body: lifecycleBody(`<Status>Enabled</Status><Filter><And><Tag><Key>a</Key><Value>1</Value></Tag><Tag><Key>a</Key><Value>2</Value></Tag></And></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "empty tag key", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key></Key><Value>1</Value></Tag></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "size range inverted", body: lifecycleBody(`<Status>Enabled</Status><Filter><And><ObjectSizeGreaterThan>100</ObjectSizeGreaterThan><ObjectSizeLessThan>10</ObjectSizeLessThan></And></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
+		{name: "abort with tag filter", body: lifecycleBody(`<Status>Enabled</Status><Filter><Tag><Key>a</Key><Value>1</Value></Tag></Filter><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload>`), wantCode: "InvalidArgument"},
+		{name: "duplicate rule ids", body: []byte(`<LifecycleConfiguration><Rule><ID>x</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration></Rule><Rule><ID>x</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>2</Days></Expiration></Rule></LifecycleConfiguration>`), wantCode: "InvalidArgument"},
+		{name: "rule id too long", body: lifecycleBody(`<ID>` + strings.Repeat("a", 256) + `</ID><Status>Enabled</Status><Filter></Filter><Expiration><Days>1</Days></Expiration>`), wantCode: "InvalidArgument"},
+	}
+
 	s := newS3TestServer(t)
 	if r := s.do(t, http.MethodPut, "/lcb2", "", nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("create: %d", r.StatusCode)
 	}
 
-	tests := []struct {
-		name string
-		body []byte
-		want int
-	}{
-		{name: "empty", body: nil, want: http.StatusBadRequest},
-		{name: "no-rules", body: []byte(`<LifecycleConfiguration/>`), want: http.StatusBadRequest},
-		{name: "rule-no-action", body: []byte(`<LifecycleConfiguration><Rule><Status>Enabled</Status></Rule></LifecycleConfiguration>`), want: http.StatusBadRequest},
-	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := s.do(t, http.MethodPut, "/lcb2", "lifecycle=", tt.body)
-			if r.StatusCode != tt.want {
-				t.Fatalf("status=%d want=%d", r.StatusCode, tt.want)
-			}
+			payload, _ := io.ReadAll(r.Body)
 			r.Body.Close()
+
+			if r.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status=%d want=400 body=%s", r.StatusCode, payload)
+			}
+			if !strings.Contains(string(payload), "<Code>"+tt.wantCode+"</Code>") {
+				t.Fatalf("body=%s want code %s", payload, tt.wantCode)
+			}
+		})
+	}
+}
+
+func ageObject(t *testing.T, bucketName, key string, days int, tags []storage.Tag) {
+	t.Helper()
+	m, err := storage.GetMetadataFromBucket(bucketName, key)
+	if err != nil {
+		t.Fatalf("get meta %s: %v", key, err)
+	}
+	m.CreatedAt = time.Now().Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
+	m.Tags = tags
+	if err := storage.StoreMetadataInBucket(bucketName, m); err != nil {
+		t.Fatalf("store meta %s: %v", key, err)
+	}
+}
+
+func TestS3LifecycleTagFilterOnlyExpiresTaggedObjects(t *testing.T) {
+	s := newS3TestServer(t)
+	if r := s.do(t, http.MethodPut, "/lct", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("create: %d", r.StatusCode)
+	}
+
+	rule := `<Status>Enabled</Status><Filter><Tag><Key>class</Key><Value>tmp</Value></Tag></Filter><Expiration><Days>1</Days></Expiration>`
+	if r := s.do(t, http.MethodPut, "/lct", "lifecycle=", lifecycleBody(rule)); r.StatusCode != http.StatusOK {
+		t.Fatalf("put lifecycle: %d", r.StatusCode)
+	}
+
+	for _, key := range []string{"tagged", "untagged"} {
+		if r := s.do(t, http.MethodPut, "/lct/"+key, "", []byte("x")); r.StatusCode != http.StatusOK {
+			t.Fatalf("put %s: %d", key, r.StatusCode)
+		}
+	}
+	ageObject(t, "lct", "tagged", 10, []storage.Tag{{Key: "class", Value: "tmp"}})
+	ageObject(t, "lct", "untagged", 10, nil)
+
+	if _, err := lifecycle.Run(context.Background()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	tests := []struct {
+		key         string
+		wantSurvive bool
+	}{
+		{key: "tagged", wantSurvive: false},
+		{key: "untagged", wantSurvive: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			_, err := storage.GetMetadataFromBucket("lct", tt.key)
+			if survived := err == nil; survived != tt.wantSurvive {
+				t.Fatalf("survived=%v want=%v (err=%v)", survived, tt.wantSurvive, err)
+			}
 		})
 	}
 }

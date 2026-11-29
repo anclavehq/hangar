@@ -4,29 +4,45 @@ import (
 	"encoding/xml"
 	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type lifecycleExpirationXML struct {
-	Days int `xml:"Days,omitempty"`
+	Days *int `xml:"Days,omitempty"`
 }
 
 type lifecycleAbortMultipartXML struct {
-	DaysAfterInitiation int `xml:"DaysAfterInitiation,omitempty"`
+	DaysAfterInitiation *int `xml:"DaysAfterInitiation,omitempty"`
+}
+
+type lifecycleTagXML struct {
+	Key   string `xml:"Key"`
+	Value string `xml:"Value"`
+}
+
+type lifecycleAndXML struct {
+	Prefix                *string           `xml:"Prefix,omitempty"`
+	Tags                  []lifecycleTagXML `xml:"Tag"`
+	ObjectSizeGreaterThan *int64            `xml:"ObjectSizeGreaterThan,omitempty"`
+	ObjectSizeLessThan    *int64            `xml:"ObjectSizeLessThan,omitempty"`
 }
 
 type lifecycleFilterXML struct {
-	Prefix string `xml:"Prefix,omitempty"`
+	Prefix                *string           `xml:"Prefix,omitempty"`
+	Tags                  []lifecycleTagXML `xml:"Tag"`
+	ObjectSizeGreaterThan *int64            `xml:"ObjectSizeGreaterThan,omitempty"`
+	ObjectSizeLessThan    *int64            `xml:"ObjectSizeLessThan,omitempty"`
+	And                   *lifecycleAndXML  `xml:"And,omitempty"`
 }
 
 type lifecycleRuleXML struct {
-	ID                            string                      `xml:"ID,omitempty"`
-	Status                        string                      `xml:"Status"`
-	Prefix                        string                      `xml:"Prefix,omitempty"`
-	Filter                        *lifecycleFilterXML         `xml:"Filter,omitempty"`
-	Expiration                    *lifecycleExpirationXML     `xml:"Expiration,omitempty"`
+	ID                             string                      `xml:"ID,omitempty"`
+	Status                         string                      `xml:"Status"`
+	Prefix                         *string                     `xml:"Prefix,omitempty"`
+	Filter                         *lifecycleFilterXML         `xml:"Filter,omitempty"`
+	Expiration                     *lifecycleExpirationXML     `xml:"Expiration,omitempty"`
 	AbortIncompleteMultipartUpload *lifecycleAbortMultipartXML `xml:"AbortIncompleteMultipartUpload,omitempty"`
 }
 
@@ -36,45 +52,185 @@ type lifecycleConfigurationXML struct {
 	Rules   []lifecycleRuleXML `xml:"Rule"`
 }
 
+func malformedLifecycleXML(message string) error {
+	return &bucket.LifecycleConfigError{Code: bucket.LifecycleCodeMalformedXML, Message: message}
+}
+
+func invalidLifecycleXML(message string) error {
+	return &bucket.LifecycleConfigError{Code: bucket.LifecycleCodeInvalidArgument, Message: message}
+}
+
 func toLifecycleXML(cfg *bucket.LifecycleConfiguration) lifecycleConfigurationXML {
 	out := lifecycleConfigurationXML{Xmlns: xmlNamespace}
-	for _, r := range cfg.Rules {
-		rx := lifecycleRuleXML{ID: r.ID, Prefix: r.Prefix, Status: "Disabled"}
+
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		rx := lifecycleRuleXML{ID: r.ID, Status: "Disabled", Filter: toLifecycleFilterXML(r)}
 		if r.Enabled {
 			rx.Status = "Enabled"
 		}
+
 		if r.ExpirationDays > 0 {
-			rx.Expiration = &lifecycleExpirationXML{Days: r.ExpirationDays}
+			rx.Expiration = &lifecycleExpirationXML{Days: intPtr(r.ExpirationDays)}
 		}
 		if r.AbortMultipartAfterDays > 0 {
-			rx.AbortIncompleteMultipartUpload = &lifecycleAbortMultipartXML{DaysAfterInitiation: r.AbortMultipartAfterDays}
+			rx.AbortIncompleteMultipartUpload = &lifecycleAbortMultipartXML{DaysAfterInitiation: intPtr(r.AbortMultipartAfterDays)}
 		}
+
 		out.Rules = append(out.Rules, rx)
 	}
 	return out
 }
 
-func fromLifecycleXML(in *lifecycleConfigurationXML) *bucket.LifecycleConfiguration {
+func toLifecycleFilterXML(r *bucket.LifecycleRule) *lifecycleFilterXML {
+	tags := make([]lifecycleTagXML, 0, len(r.Tags))
+	for _, t := range r.Tags {
+		tags = append(tags, lifecycleTagXML{Key: t.Key, Value: t.Value})
+	}
+
+	var prefix *string
+	conditions := len(tags)
+	if r.Prefix != "" {
+		prefix = stringPtr(r.Prefix)
+		conditions++
+	}
+	if r.ObjectSizeGreaterThan != nil {
+		conditions++
+	}
+	if r.ObjectSizeLessThan != nil {
+		conditions++
+	}
+
+	switch conditions {
+	case 0:
+		return &lifecycleFilterXML{Prefix: stringPtr("")}
+	case 1:
+		return &lifecycleFilterXML{
+			Prefix:                prefix,
+			Tags:                  tags,
+			ObjectSizeGreaterThan: r.ObjectSizeGreaterThan,
+			ObjectSizeLessThan:    r.ObjectSizeLessThan,
+		}
+	}
+
+	return &lifecycleFilterXML{And: &lifecycleAndXML{
+		Prefix:                prefix,
+		Tags:                  tags,
+		ObjectSizeGreaterThan: r.ObjectSizeGreaterThan,
+		ObjectSizeLessThan:    r.ObjectSizeLessThan,
+	}}
+}
+
+func fromLifecycleXML(in *lifecycleConfigurationXML) (*bucket.LifecycleConfiguration, error) {
+	if len(in.Rules) == 0 {
+		return nil, malformedLifecycleXML("at least one Rule required")
+	}
+
 	cfg := &bucket.LifecycleConfiguration{}
-	for _, r := range in.Rules {
-		prefix := r.Prefix
-		if prefix == "" && r.Filter != nil {
-			prefix = r.Filter.Prefix
-		}
-		rule := bucket.LifecycleRule{
-			ID:      r.ID,
-			Enabled: r.Status == "Enabled",
-			Prefix:  prefix,
-		}
-		if r.Expiration != nil {
-			rule.ExpirationDays = r.Expiration.Days
-		}
-		if r.AbortIncompleteMultipartUpload != nil {
-			rule.AbortMultipartAfterDays = r.AbortIncompleteMultipartUpload.DaysAfterInitiation
+	for i := range in.Rules {
+		rule, err := fromLifecycleRuleXML(&in.Rules[i])
+		if err != nil {
+			return nil, err
 		}
 		cfg.Rules = append(cfg.Rules, rule)
 	}
-	return cfg
+	return cfg, nil
+}
+
+func fromLifecycleRuleXML(r *lifecycleRuleXML) (bucket.LifecycleRule, error) {
+	if r.Status != "Enabled" && r.Status != "Disabled" {
+		return bucket.LifecycleRule{}, malformedLifecycleXML("Status must be Enabled or Disabled")
+	}
+
+	rule := bucket.LifecycleRule{ID: r.ID, Enabled: r.Status == "Enabled"}
+
+	if err := applyLifecycleFilterXML(&rule, r); err != nil {
+		return bucket.LifecycleRule{}, err
+	}
+	if err := applyLifecycleActionsXML(&rule, r); err != nil {
+		return bucket.LifecycleRule{}, err
+	}
+	return rule, nil
+}
+
+func applyLifecycleFilterXML(rule *bucket.LifecycleRule, r *lifecycleRuleXML) error {
+	if r.Prefix != nil && r.Filter != nil {
+		return malformedLifecycleXML("Rule cannot have both Prefix and Filter")
+	}
+	if r.Prefix != nil {
+		rule.Prefix = *r.Prefix
+		return nil
+	}
+	if r.Filter == nil {
+		return nil
+	}
+
+	f := r.Filter
+	conditions := len(f.Tags)
+	for _, set := range []bool{f.Prefix != nil, f.ObjectSizeGreaterThan != nil, f.ObjectSizeLessThan != nil, f.And != nil} {
+		if set {
+			conditions++
+		}
+	}
+	if conditions > 1 {
+		return malformedLifecycleXML("Filter must have exactly one of Prefix, Tag, ObjectSizeGreaterThan, ObjectSizeLessThan or And")
+	}
+
+	if f.And == nil {
+		setLifecycleConditions(rule, f.Prefix, f.Tags, f.ObjectSizeGreaterThan, f.ObjectSizeLessThan)
+		return nil
+	}
+
+	a := f.And
+	setLifecycleConditions(rule, a.Prefix, a.Tags, a.ObjectSizeGreaterThan, a.ObjectSizeLessThan)
+	return nil
+}
+
+func setLifecycleConditions(rule *bucket.LifecycleRule, prefix *string, tags []lifecycleTagXML, greaterThan, lessThan *int64) {
+	if prefix != nil {
+		rule.Prefix = *prefix
+	}
+	for _, t := range tags {
+		rule.Tags = append(rule.Tags, bucket.Tag{Key: t.Key, Value: t.Value})
+	}
+	rule.ObjectSizeGreaterThan = greaterThan
+	rule.ObjectSizeLessThan = lessThan
+}
+
+func applyLifecycleActionsXML(rule *bucket.LifecycleRule, r *lifecycleRuleXML) error {
+	if r.Expiration == nil && r.AbortIncompleteMultipartUpload == nil {
+		return malformedLifecycleXML("Rule must have at least one action")
+	}
+
+	if e := r.Expiration; e != nil {
+		if e.Days == nil {
+			return malformedLifecycleXML("Expiration must have Days")
+		}
+		if *e.Days <= 0 {
+			return invalidLifecycleXML("'Days' for Expiration action must be a positive integer")
+		}
+		rule.ExpirationDays = *e.Days
+	}
+
+	if a := r.AbortIncompleteMultipartUpload; a != nil {
+		if a.DaysAfterInitiation == nil || *a.DaysAfterInitiation <= 0 {
+			return invalidLifecycleXML("'DaysAfterInitiation' for AbortIncompleteMultipartUpload action must be a positive integer")
+		}
+		rule.AbortMultipartAfterDays = *a.DaysAfterInitiation
+	}
+	return nil
+}
+
+func intPtr(v int) *int { return &v }
+
+func stringPtr(v string) *string { return &v }
+
+func writeLifecycleConfigError(c *fiber.Ctx, err error, resource string) error {
+	var cfgErr *bucket.LifecycleConfigError
+	if errors.As(err, &cfgErr) {
+		return writeError(c, fiber.StatusBadRequest, cfgErr.Code, cfgErr.Message, resource)
+	}
+	return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), resource)
 }
 
 func handleGetBucketLifecycle(c *fiber.Ctx) error {
@@ -117,21 +273,13 @@ func handlePutBucketLifecycle(c *fiber.Ctx) error {
 	if err := xml.Unmarshal(body, &in); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), "/"+name)
 	}
-	if len(in.Rules) == 0 {
-		return writeError(c, fiber.StatusBadRequest, "MalformedXML", "at least one Rule required", "/"+name)
-	}
 
-	for _, r := range in.Rules {
-		if r.Status != "Enabled" && r.Status != "Disabled" {
-			return writeError(c, fiber.StatusBadRequest, "MalformedXML", "Status must be Enabled or Disabled", "/"+name)
-		}
-		if r.Expiration == nil && r.AbortIncompleteMultipartUpload == nil {
-			return writeError(c, fiber.StatusBadRequest, "MalformedXML", "Rule must have Expiration or AbortIncompleteMultipartUpload", "/"+name)
-		}
+	cfg, err := fromLifecycleXML(&in)
+	if err != nil {
+		return writeLifecycleConfigError(c, err, "/"+name)
 	}
-
-	if err := bucket.PutLifecycle(name, fromLifecycleXML(&in)); err != nil {
-		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+	if err := bucket.PutLifecycle(name, cfg); err != nil {
+		return writeLifecycleConfigError(c, err, "/"+name)
 	}
 	return sendEmptyOK(c)
 }

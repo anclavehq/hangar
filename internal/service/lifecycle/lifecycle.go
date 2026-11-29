@@ -180,13 +180,21 @@ func isExpired(cfg *bucket.LifecycleConfiguration, m *storage.Metadatas) bool {
 		return false
 	}
 
-	rule := bucket.MatchLifecycleRule(cfg, m.Key)
-	if rule == nil {
-		return false
-	}
-
 	age := now().Sub(time.UnixMilli(m.CreatedAt))
-	return age >= time.Duration(rule.ExpirationDays)*24*time.Hour
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		if !r.Enabled || r.ExpirationDays <= 0 || !r.MatchesObject(m) {
+			continue
+		}
+		if age >= daysToDuration(r.ExpirationDays) {
+			return true
+		}
+	}
+	return false
+}
+
+func daysToDuration(days int) time.Duration {
+	return time.Duration(days) * 24 * time.Hour
 }
 
 func abortStaleMultiparts(bucketName string, cfg *bucket.LifecycleConfiguration, stats *Stats) error {
