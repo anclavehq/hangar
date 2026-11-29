@@ -44,6 +44,23 @@ func Commands() []*cli.Command {
 			Action:    rotateKey,
 		},
 		{
+			Name:  "rewrap",
+			Usage: "Re-seal stored data keys under the latest key version without re-encrypting data; resumes an interrupted run",
+			Flags: []cli.Flag{
+				common.ServerFlag(),
+				&cli.StringFlag{Name: "bucket", Usage: "Only rewrap objects of this bucket"},
+			},
+			Action: startRewrap,
+			Subcommands: []*cli.Command{
+				{
+					Name:   "status",
+					Usage:  "Show the progress of the rewrap job",
+					Flags:  []cli.Flag{common.ServerFlag()},
+					Action: rewrapStatus,
+				},
+			},
+		},
+		{
 			Name:      "enable",
 			Usage:     "Enable a KMS key",
 			ArgsUsage: "<key-id>",
@@ -111,6 +128,28 @@ func keyAction(c *cli.Context, verb string, call func(*client.Client, string) (*
 	}
 
 	return printJSON(key)
+}
+
+func startRewrap(c *cli.Context) error {
+	apiClient := client.NewClient(c.String("server"))
+
+	status, err := apiClient.StartKMSRewrap(client.StartKMSRewrapRequest{Bucket: c.String("bucket")})
+	if err != nil {
+		return fmt.Errorf("failed to start kms rewrap: %w", err)
+	}
+
+	return printJSON(status)
+}
+
+func rewrapStatus(c *cli.Context) error {
+	apiClient := client.NewClient(c.String("server"))
+
+	status, err := apiClient.GetKMSRewrap()
+	if err != nil {
+		return fmt.Errorf("failed to read kms rewrap status: %w", err)
+	}
+
+	return printJSON(status)
 }
 
 func printJSON(v any) error {

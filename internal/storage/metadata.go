@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/cockroachdb/pebble"
+
+	"github.com/sowahq/hangar/internal/database"
 )
 
 var ErrMetadataNotFound = errors.New("metadata not found")
@@ -84,6 +86,35 @@ func DeleteMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 		return nil, fmt.Errorf("failed to delete metadata: %w", err)
 	}
 	return decodeBucketMetadata(bucket, data)
+}
+
+func ScanBucketMetadata(bucket, after string, limit int) ([]*Metadatas, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, ErrDatabaseClosed
+	}
+
+	prefix := LocalMetadataStore{}.key(bucket, "")
+	iter, err := db.NewIteratorWithPrefix(prefix)
+	if err != nil {
+		return nil, fmt.Errorf("iterate metadata of %s: %w", bucket, err)
+	}
+	defer iter.Close()
+
+	start := prefix
+	if after != "" {
+		start = append(LocalMetadataStore{}.key(bucket, after), 0)
+	}
+
+	var out []*Metadatas
+	for iter.SeekGE(start); iter.Valid() && len(out) < limit; iter.Next() {
+		m, err := decodeBucketMetadata(bucket, iter.Value())
+		if err != nil {
+			return nil, fmt.Errorf("decode metadata %s: %w", iter.Key(), err)
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 func GetMetadataFromBucket(bucket, filename string) (*Metadatas, error) {

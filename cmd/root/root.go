@@ -339,6 +339,11 @@ func Execute() {
 					jobs.Schedule(ctx, lifecycleService.StartScheduled)
 					jobs.Schedule(ctx, object.StartObjectHashBackfill)
 					jobs.Schedule(ctx, storage.StartIdleMemoryRelease)
+
+					rewrapper, rewrapErr := object.StartKMSRewrapper(ctx)
+					if rewrapErr != nil {
+						log.Warn().Err(rewrapErr).Msg("Failed to resume the KMS rewrap job.")
+					}
 					if config.MetricsEnabled() {
 						jobs.Schedule(ctx, metricsService.StartDiskSampler)
 					}
@@ -432,6 +437,7 @@ func Execute() {
 							cancel()
 							return jobs.Wait(stepCtx)
 						}},
+						{name: "kms rewrap", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, rewrapper.Wait) }},
 						{name: "cluster runtime", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, clusterRuntime.Stop) }},
 					}, database.Close)
 

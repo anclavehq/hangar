@@ -98,6 +98,8 @@ func Router() *fiber.App {
 	adminGroup.Post("/kms/keys/:id/enable", admin.EnableKMSKey)
 	adminGroup.Post("/kms/keys/:id/disable", admin.DisableKMSKey)
 	adminGroup.Post("/kms/keys/:id/rotate", admin.RotateKMSKey)
+	adminGroup.Post("/kms/rewrap", admin.StartKMSRewrap)
+	adminGroup.Get("/kms/rewrap", admin.GetKMSRewrap)
 	adminGroup.Post("/lifecycle/run", admin.RunLifecycle)
 	adminGroup.Get("/notify/status", admin.NotifyStatus)
 	adminGroup.Get("/cluster/status", admin.ClusterStatus)

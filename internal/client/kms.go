@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/service/sse"
 )
 
@@ -51,6 +52,36 @@ func (c *Client) GetKMSKey(id string) (*sse.KMSKey, error) {
 
 func (c *Client) RotateKMSKey(id string) (*sse.KMSKey, error) {
 	return c.kmsKeyRequest("POST", "/admin/kms/keys/"+url.PathEscape(id)+"/rotate", nil)
+}
+
+type StartKMSRewrapRequest struct {
+	Bucket string `json:"bucket,omitempty"`
+}
+
+func (c *Client) StartKMSRewrap(req StartKMSRewrapRequest) (*object.RewrapStatus, error) {
+	return c.rewrapRequest("POST", req)
+}
+
+func (c *Client) GetKMSRewrap() (*object.RewrapStatus, error) {
+	return c.rewrapRequest("GET", nil)
+}
+
+func (c *Client) rewrapRequest(method string, body any) (*object.RewrapStatus, error) {
+	resp, err := c.doRequest(method, "/admin/kms/rewrap", body)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if err := c.handleErrorResponse(resp); err != nil {
+		return nil, err
+	}
+
+	var out object.RewrapStatus
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode kms rewrap status: %w", err)
+	}
+	return &out, nil
 }
 
 func (c *Client) kmsKeyRequest(method, path string, body any) (*sse.KMSKey, error) {
