@@ -9,6 +9,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 - Feature: bucket creation, deletion and configuration changes made through the S3 API are written to the audit log.
 - Feature: SSE-KMS (`aws:kms`) with named keys managed by Hangar, including bucket default encryption with `KMSMasterKeyID` and `BucketKeyEnabled`, admin API routes under `/admin/kms/keys` and `hangar kms create|list|enable|disable` commands.
+- Feature: bucket event notifications (`PutBucketNotificationConfiguration`, `GetBucketNotificationConfiguration`) delivered to webhooks declared under `[[notify.webhook]]`, in the AWS S3 event format, at least once and in order per bucket, with `GET /admin/notify/status` and `hangar_notify_*` metrics.
 - Feature: bucket policies (`PutBucketPolicy`, `GetBucketPolicy`, `DeleteBucketPolicy`, `GetBucketPolicyStatus`) and per-bucket Public Access Block, with admin API routes and `hangar bucket policy` and `hangar bucket public-access-block` commands.
 - Fix: CORS matches AWS S3: rejected preflights return S3 XML errors (`400 BadRequest`, `403 AccessForbidden`), `Access-Control-Allow-Credentials: true` is sent for non-wildcard origins, and `Vary` lists the CORS request headers.
 - Fix: browser POST uploads honour SSE-S3, SSE-C, `tagging` and Object Lock form fields, support `success_action_redirect`, and reject an `x-amz-date` whose date differs from the credential date.

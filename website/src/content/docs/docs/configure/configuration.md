@@ -108,6 +108,17 @@ retention_days = 30
 # Applies per-bucket lifecycle rules on a schedule.
 enabled        = false
 interval_hours = 24
+
+[notify]
+# Parallel webhook requests per target.
+concurrency = 4
+
+# One block per webhook target. None by default.
+[[notify.webhook]]
+id          = "audit"
+endpoint    = "https://hooks.example.com/hangar"
+auth_token  = ""      # sent as Authorization: Bearer <token> when set
+queue_limit = 100000  # 0 = 100000
 ```
 
 A file written by the server on first start also contains `[storage] chunk_size` and a `[cluster]` section. Leave `chunk_size` at its default. The cluster keys are described in [Cluster](/docs/cluster/overview/).
@@ -138,6 +149,18 @@ The S3 API runs on its own listener. `region` is the region clients must sign re
 
 The master key turns on SSE-S3. Without it, an upload that asks for SSE-S3 gets `503`. SSE-C does not need it. When a master key is set, Hangar also encrypts the S3 key secrets it stores. The first start with a master key creates the SSE keyring entry `default`; see [SSE key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
 
+### `[notify]`
+
+Webhook targets for [event notifications](/docs/s3/event-notifications/). A bucket refers to a target by its `id` in the queue ARN `arn:hangar:sqs::<id>:webhook`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `concurrency` | `4` | Webhook requests in flight per target, 1 to 256. |
+| `webhook.id` | none, required | Target name: 1 to 64 letters, digits, `-` or `_`, unique. |
+| `webhook.endpoint` | none, required | `http` or `https` URL that receives the `POST` requests. |
+| `webhook.auth_token` | empty | Sent as `Authorization: Bearer <token>`. Empty sends no header. |
+| `webhook.queue_limit` | `100000` | Events kept waiting for the target. Past it, the oldest are dropped. `0` uses the default. |
+
 ### `[metrics]`, `[audit]`, `[lifecycle]`, `[scrub]`
 
 See [Metrics](/docs/operate/metrics/), [Audit log](/docs/operate/audit/), [Lifecycle](/docs/s3/lifecycle/) and [Scrub](/docs/operate/scrub/).
@@ -154,6 +177,7 @@ The server checks the whole file before it opens the database. Any of these stop
 - `rate_limit.max` or `rate_limit.window_sec` below 1 while `rate_limit.enabled = true`.
 - Only one of `tls.cert_file` and `tls.key_file` set, or a file that does not exist.
 - A master key that is not base64 or does not decode to 32 bytes.
+- `notify.concurrency` outside 1 to 256, a `[[notify.webhook]]` with a missing, malformed or duplicate `id`, an `endpoint` that is not an `http` or `https` URL with a host, or a negative `queue_limit`.
 - With the cluster enabled: no `listen`, a missing or malformed `shared_secret_b64`, or only one of `ec_data_shards` and `ec_parity_shards` set.
 
 A rejected file does not create the data directory's database.

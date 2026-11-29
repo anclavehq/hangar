@@ -47,7 +47,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Supported | AWS policy language with S3 access keys as principals. See [Bucket policies](/docs/s3/bucket-policies/) |
 | `GetBucketPolicyStatus` | Supported | `IsPublic` when a statement grants access to everyone |
 | `GetPublicAccessBlock` / `PutPublicAccessBlock` / `DeletePublicAccessBlock` | Supported | Per bucket. See [Bucket policies](/docs/s3/bucket-policies/#public-access-block) |
-| `GetBucketNotificationConfiguration` / `PutBucketNotificationConfiguration` | Not supported | `GET` returns an empty configuration, `PUT` is accepted and ignored. No events are sent |
+| `GetBucketNotificationConfiguration` / `PutBucketNotificationConfiguration` | Partial | Webhook targets only, through `QueueConfiguration` with an `arn:hangar:sqs::<target-id>:webhook` ARN. Event and prefix/suffix filters supported. Topic, Lambda and EventBridge destinations get `400 InvalidArgument`. See [Event notifications](/docs/s3/event-notifications/) |
 | `GetBucketRequestPayment` / `PutBucketRequestPayment` | Partial | `GET` returns `BucketOwner`, `PUT` is accepted and ignored |
 | Replication, Ownership Controls | Not supported | `GET` returns the AWS "not configured" error, for example `OwnershipControlsNotFoundError`. `PUT` returns `501 NotImplemented` |
 | Analytics, Inventory, Metrics, Intelligent-Tiering configurations | Not supported | List requests return an empty list. `PUT` returns `501 NotImplemented` |

@@ -9,7 +9,7 @@ Hangar is a self-hosted object storage server that ships as a single binary and 
 
 ## What you get
 
-- **An S3 endpoint** with SigV4 authentication, multipart uploads, versioning, Object Lock, lifecycle rules, CORS, tagging, presigned URLs and browser POST uploads. See [S3 compatibility](/docs/reference/s3-compatibility/) for the full list.
+- **An S3 endpoint** with SigV4 authentication, multipart uploads, versioning, Object Lock, lifecycle rules, CORS, tagging, presigned URLs, browser POST uploads and webhook event notifications. See [S3 compatibility](/docs/reference/s3-compatibility/) for the full list.
 - **Deduplication.** Identical data is stored once, so uploading the same content twice does not cost twice the disk.
 - **Compression** of stored data, on by default.
 - **Encryption at rest** with a server-held key (SSE-S3), named keys managed by Hangar (SSE-KMS) or a key the client sends with each request (SSE-C). See [Encryption](/docs/s3/encryption/).
@@ -35,7 +35,7 @@ Both APIs see the same buckets and the same objects. [Tokens and S3 keys](/docs/
 ## When to pick something else
 
 - You need multi-node durability for production data today. [Cluster mode](/docs/cluster/overview/) is Beta.
-- You need SSE-KMS backed by an external KMS such as AWS KMS, S3 bucket replication, ACLs or event notifications. Hangar does not implement them; its SSE-KMS keys are managed locally.
+- You need SSE-KMS backed by an external KMS such as AWS KMS, S3 bucket replication or ACLs. Hangar does not implement them; its SSE-KMS keys are managed locally.
 - You need users, groups or IAM-style policies. Access is controlled by S3 keys and bucket tokens with a fixed set of permissions.
 - You need a web console. Hangar is managed through the `hangar` CLI and the admin API.
 

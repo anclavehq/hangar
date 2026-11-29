@@ -69,6 +69,15 @@ Sampled every 30 seconds. See [Disk safeguards](/docs/operate/disk-safeguards/).
 | `hangar_disk_node_used_bytes` | gauge | Size of `data_directory`, when `node_max_bytes` is set. |
 | `hangar_disk_node_max_bytes` | gauge | Configured `node_max_bytes`. `0` means no cap. |
 
+### Notifications
+
+Published when at least one `[[notify.webhook]]` is configured, sampled every 15 seconds. See [Event notifications](/docs/s3/event-notifications/).
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `hangar_notify_backlog` | gauge | `target` | Events the target has not processed yet. |
+| `hangar_notify_oldest_pending_seconds` | gauge | `target` | Age of the oldest event waiting for the target. `0` when nothing waits. |
+
 ### Cluster
 
 Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. They stay at `0` on a single node.
@@ -91,6 +100,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 - `rate(hangar_requests_total{status=~"5.."}[5m]) > 0` sustained.
 - `histogram_quantile(0.99, sum(rate(hangar_request_duration_seconds_bucket[5m])) by (le, api))` above your latency objective.
 - `time() - hangar_gc_last_tick_seconds > 2 * 24 * 3600` with the default GC interval: garbage collection has stopped. Skip this one in cluster mode.
+- `hangar_notify_oldest_pending_seconds > 300`: a webhook target is failing or too slow. `GET /admin/notify/status` shows its last error.
 - In cluster mode, `hangar_cluster_alive_peers < hangar_cluster_total_peers`: a node is down. Also check that `sum(hangar_cluster_gc_leader)` across nodes is `1`.
 
 ## Limits

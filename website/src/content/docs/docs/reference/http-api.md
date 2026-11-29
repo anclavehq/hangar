@@ -156,12 +156,15 @@ See [KMS keys](/docs/operate/kms-keys/) for the workflow.
 
 An unknown id answers `404`. URL-encode an id that contains `/`. Without a master key, creating a key answers `503`.
 
-## Admin: lifecycle and audit
+## Admin: lifecycle, notifications and audit
 
 | Method | Path                   | Purpose |
 |--------|------------------------|---------|
 | `POST` | `/admin/lifecycle/run` | Run a lifecycle pass on all buckets now and return its statistics |
+| `GET`  | `/admin/notify/status` | Delivery state of each webhook target |
 | `GET`  | `/admin/audit`         | Return the most recent audit events |
+
+`/admin/notify/status` returns `{"targets": [...]}` with, per target, `id`, `backlog`, `oldest_pending_seconds`, `delivered`, `dropped`, and `last_error` and `last_error_at` once a delivery has failed. The list is empty when no `[[notify.webhook]]` is configured. See [Event notifications](/docs/s3/event-notifications/#watch-delivery).
 
 `/admin/audit` takes `?limit=` (default 100, capped at 1000; a non-positive or non-numeric value gets `400`). It answers `503` `Audit log disabled` when `[audit] enabled = false`. The response is `{"events": [...], "count": N}`.
 
