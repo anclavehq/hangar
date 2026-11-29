@@ -15,5 +15,9 @@
     "@astrojs/starlight": "^0.30.0",
     "astro": "^5.0.0",
     "sharp": "^0.33.5"
+  },
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22"
   }
 }
