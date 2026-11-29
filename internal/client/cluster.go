@@ -1,10 +1,8 @@
 package client
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/http"
 )
 
 func (c *Client) GetClusterStatus() (map[string]any, error) {
@@ -72,7 +70,7 @@ func (c *Client) DrainClusterNode(id string) (map[string]any, error) {
 }
 
 func (c *Client) RunClusterAntiEntropy() (map[string]any, error) {
-	resp, err := c.doRequest("POST", "/admin/cluster/anti-entropy/run", nil)
+	resp, err := c.doUntimedRequest("POST", "/admin/cluster/anti-entropy/run", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +86,7 @@ func (c *Client) RunClusterAntiEntropy() (map[string]any, error) {
 }
 
 func (c *Client) RunClusterDeepScrub() (map[string]any, error) {
-	resp, err := c.doRequest("POST", "/admin/cluster/deep-scrub/run", nil)
+	resp, err := c.doUntimedRequest("POST", "/admin/cluster/deep-scrub/run", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -120,14 +118,9 @@ func (c *Client) GetClusterSecretStatus() (map[string]any, error) {
 }
 
 func (c *Client) ApplyClusterLayout(raw []byte) (map[string]any, error) {
-	req, err := http.NewRequest("PUT", c.baseURL+"/admin/cluster/layout", bytes.NewReader(raw))
+	resp, err := c.doRequest("PUT", "/admin/cluster/layout", json.RawMessage(raw))
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if err := c.handleErrorResponse(resp); err != nil {

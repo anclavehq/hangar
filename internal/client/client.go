@@ -31,6 +31,14 @@ func NewClient(baseURL string) *Client {
 }
 
 func (c *Client) doRequest(method, path string, body any) (*http.Response, error) {
+	return c.doRequestWith(c.httpClient, method, path, body)
+}
+
+func (c *Client) doUntimedRequest(method, path string, body any) (*http.Response, error) {
+	return c.doRequestWith(&http.Client{}, method, path, body)
+}
+
+func (c *Client) doRequestWith(httpClient *http.Client, method, path string, body any) (*http.Response, error) {
 	url := c.baseURL + path
 
 	var reqBody io.Reader
@@ -55,7 +63,7 @@ func (c *Client) doRequest(method, path string, body any) (*http.Response, error
 		req.Header.Set("Authorization", "Bearer "+c.adminToken)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
