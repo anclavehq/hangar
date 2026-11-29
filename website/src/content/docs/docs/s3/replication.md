@@ -192,7 +192,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 }
 ```
 
-`backlog` counts the changes not processed yet. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, the same values are published as `hangar_replication_*` gauges.
+`backlog` counts the changes not processed yet. `completed`, `failed`, `skipped_ssec` and `bytes_sent` count since the server started. With [metrics](/docs/operate/metrics/#replication) on, `backlog` and `oldest_pending_seconds` are published as gauges and the four totals as `hangar_replication_*_total` counters.
 
 ## Limits
 

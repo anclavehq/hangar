@@ -86,9 +86,12 @@ Published once a bucket replicates to a target, sampled every 15 seconds. `targe
 |---|---|---|---|
 | `hangar_replication_backlog` | gauge | `bucket`, `target` | Changes the target has not processed yet. |
 | `hangar_replication_oldest_pending_seconds` | gauge | `bucket`, `target` | Age of the oldest change waiting for the target. `0` when nothing waits. |
-| `hangar_replication_completed` | gauge | `bucket`, `target` | Versions and deletes the target acknowledged since the server started. |
-| `hangar_replication_failed` | gauge | `bucket`, `target` | Failed send attempts since the server started. |
-| `hangar_replication_bytes_sent` | gauge | `bucket`, `target` | Object bytes sent to the target since the server started. |
+| `hangar_replication_completed_total` | counter | `bucket`, `target` | Versions and deletes the target acknowledged. |
+| `hangar_replication_failed_total` | counter | `bucket`, `target` | Failed send attempts. |
+| `hangar_replication_skipped_ssec_total` | counter | `bucket`, `target` | SSE-C versions that could not be sent. |
+| `hangar_replication_bytes_sent_total` | counter | `bucket`, `target` | Object bytes sent to the target. |
+
+The series of a target disappear when no enabled rule sends to it anymore.
 
 ### Cluster
 
@@ -114,6 +117,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 - `time() - hangar_gc_last_tick_seconds > 2 * 24 * 3600` with the default GC interval: garbage collection has stopped. Skip this one in cluster mode.
 - `hangar_notify_oldest_pending_seconds > 300`: a webhook target is failing or too slow. `GET /admin/notify/status` shows its last error.
 - `hangar_replication_oldest_pending_seconds > 300`: a replication target is unreachable or too slow. `hangar bucket replication status` shows its last error.
+- `increase(hangar_replication_failed_total[15m]) > 0` with no `increase(hangar_replication_completed_total[15m])`: every send to a target fails.
 - In cluster mode, `hangar_cluster_alive_peers < hangar_cluster_total_peers`: a node is down. Also check that `sum(hangar_cluster_gc_leader)` across nodes is `1`.
 
 ## Limits

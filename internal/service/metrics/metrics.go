@@ -44,9 +44,13 @@ var (
 
 	replicationBacklog       *prometheus.GaugeVec
 	replicationOldestPending *prometheus.GaugeVec
-	replicationCompleted     *prometheus.GaugeVec
-	replicationFailed        *prometheus.GaugeVec
-	replicationBytesSent     *prometheus.GaugeVec
+	replicationCompleted     *prometheus.CounterVec
+	replicationFailed        *prometheus.CounterVec
+	replicationSkippedSSEC   *prometheus.CounterVec
+	replicationBytesSent     *prometheus.CounterVec
+
+	replicationMu   sync.Mutex
+	replicationSeen map[replicationSeries]replicationTotals
 
 	clusterViewVersion   prometheus.Gauge
 	clusterLayoutVersion prometheus.Gauge
@@ -210,18 +214,23 @@ func Init() {
 			Namespace: "hangar", Subsystem: "replication", Name: "oldest_pending_seconds",
 			Help: "Age of the oldest object event waiting for a replication target.",
 		}, replicationLabels)
-		replicationCompleted = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: "hangar", Subsystem: "replication", Name: "completed",
-			Help: "Versions and deletes replicated to a target since the server started.",
+		replicationCompleted = prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "completed_total",
+			Help: "Versions and deletes replicated to a target.",
 		}, replicationLabels)
-		replicationFailed = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: "hangar", Subsystem: "replication", Name: "failed",
-			Help: "Failed replication attempts to a target since the server started.",
+		replicationFailed = prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "failed_total",
+			Help: "Failed replication attempts to a target.",
 		}, replicationLabels)
-		replicationBytesSent = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: "hangar", Subsystem: "replication", Name: "bytes_sent",
-			Help: "Object bytes sent to a replication target since the server started.",
+		replicationSkippedSSEC = prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "skipped_ssec_total",
+			Help: "SSE-C versions that could not be replicated to a target.",
 		}, replicationLabels)
+		replicationBytesSent = prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "bytes_sent_total",
+			Help: "Object bytes sent to a replication target.",
+		}, replicationLabels)
+		replicationSeen = map[replicationSeries]replicationTotals{}
 
 		registry.MustRegister(
 			requestsTotal,
@@ -233,7 +242,7 @@ func Init() {
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
 			notifyBacklog, notifyOldestPending,
-			replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationBytesSent,
+			replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
 			clusterGCLeader, clusterECDataShards, clusterECParityShards,
 			collectors.NewGoCollector(),
@@ -352,23 +361,60 @@ type ReplicationSample struct {
 	OldestPendingSeconds float64
 	Completed            uint64
 	Failed               uint64
+	SkippedSSEC          uint64
 	BytesSent            uint64
+}
+
+type replicationSeries struct {
+	bucket string
+	target string
+}
+
+type replicationTotals struct {
+	completed   uint64
+	failed      uint64
+	skippedSSEC uint64
+	bytesSent   uint64
 }
 
 func ObserveReplication(s ReplicationSample) {
 	Init()
 	replicationBacklog.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Backlog))
 	replicationOldestPending.WithLabelValues(s.Bucket, s.Target).Set(s.OldestPendingSeconds)
-	replicationCompleted.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Completed))
-	replicationFailed.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Failed))
-	replicationBytesSent.WithLabelValues(s.Bucket, s.Target).Set(float64(s.BytesSent))
+
+	replicationMu.Lock()
+	defer replicationMu.Unlock()
+
+	series := replicationSeries{bucket: s.Bucket, target: s.Target}
+	seen := replicationSeen[series]
+	addSince(replicationCompleted.WithLabelValues(s.Bucket, s.Target), seen.completed, s.Completed)
+	addSince(replicationFailed.WithLabelValues(s.Bucket, s.Target), seen.failed, s.Failed)
+	addSince(replicationSkippedSSEC.WithLabelValues(s.Bucket, s.Target), seen.skippedSSEC, s.SkippedSSEC)
+	addSince(replicationBytesSent.WithLabelValues(s.Bucket, s.Target), seen.bytesSent, s.BytesSent)
+	replicationSeen[series] = replicationTotals{completed: s.Completed, failed: s.Failed, skippedSSEC: s.SkippedSSEC, bytesSent: s.BytesSent}
+}
+
+// addSince turns a sampled running total into counter increments; a total below the previous
+// sample means its source restarted from zero.
+func addSince(c prometheus.Counter, previous, current uint64) {
+	if current < previous {
+		previous = 0
+	}
+	c.Add(float64(current - previous))
 }
 
 func ForgetReplication(bucket, target string) {
 	Init()
-	for _, g := range []*prometheus.GaugeVec{replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationBytesSent} {
+	for _, g := range []*prometheus.GaugeVec{replicationBacklog, replicationOldestPending} {
 		g.DeleteLabelValues(bucket, target)
 	}
+	for _, c := range []*prometheus.CounterVec{replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent} {
+		c.DeleteLabelValues(bucket, target)
+	}
+
+	replicationMu.Lock()
+	defer replicationMu.Unlock()
+	delete(replicationSeen, replicationSeries{bucket: bucket, target: target})
 }
 
 func ObserveCluster(viewVersion, layoutVersion uint64, alivePeers, totalPeers int, gcLeader bool, ecData, ecParity int) {

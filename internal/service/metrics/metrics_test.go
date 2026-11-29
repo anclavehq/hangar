@@ -187,3 +187,36 @@ func scrapeMetrics(t *testing.T) string {
 	}
 	return string(b)
 }
+
+func TestObserveReplicationCountsAsCounters(t *testing.T) {
+	resetRegistry(t)
+
+	ObserveReplication(ReplicationSample{Bucket: "src", Target: "t1", Backlog: 5, OldestPendingSeconds: 2, Completed: 3, Failed: 1, SkippedSSEC: 1, BytesSent: 100})
+	ObserveReplication(ReplicationSample{Bucket: "src", Target: "t1", Backlog: 2, OldestPendingSeconds: 1, Completed: 7, Failed: 1, SkippedSSEC: 2, BytesSent: 250})
+	ObserveReplication(ReplicationSample{Bucket: "src", Target: "t1", Completed: 2, BytesSent: 10})
+	ObserveReplication(ReplicationSample{Bucket: "src", Target: "gone", Completed: 4})
+	ForgetReplication("src", "gone")
+
+	body := scrapeMetrics(t)
+
+	cases := []struct {
+		name    string
+		want    string
+		present bool
+	}{
+		{"completed across a restart of the source", `hangar_replication_completed_total{bucket="src",target="t1"} 9`, true},
+		{"failed", `hangar_replication_failed_total{bucket="src",target="t1"} 1`, true},
+		{"skipped sse-c", `hangar_replication_skipped_ssec_total{bucket="src",target="t1"} 2`, true},
+		{"bytes sent", `hangar_replication_bytes_sent_total{bucket="src",target="t1"} 260`, true},
+		{"counter type", `# TYPE hangar_replication_completed_total counter`, true},
+		{"backlog stays a gauge", `hangar_replication_backlog{bucket="src",target="t1"} 0`, true},
+		{"forgotten target", `target="gone"`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if strings.Contains(body, tc.want) != tc.present {
+				t.Errorf("presence of %q = %v, want %v\nbody:\n%s", tc.want, !tc.present, tc.present, body)
+			}
+		})
+	}
+}
