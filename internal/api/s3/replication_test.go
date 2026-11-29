@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -172,5 +173,61 @@ func TestSuspendingVersioningWithReplicationIsRefused(t *testing.T) {
 	resp, raw := s.doWithHeaders(t, http.MethodPut, "/src", "versioning=", body, nil)
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "InvalidBucketState") {
 		t.Fatalf("suspend: %d %s", resp.StatusCode, raw)
+	}
+}
+
+func TestBucketReplicationManagementRequiresAdmin(t *testing.T) {
+	selfGrant := `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":{"AWS":"WRITER"},"Action":["s3:PutReplicationConfiguration","s3:GetReplicationConfiguration"],"Resource":"arn:aws:s3:::src"}}`
+
+	callers := []struct {
+		name    string
+		perms   []string
+		buckets []string
+		granted bool
+	}{
+		{name: "write key", perms: []string{auth.PermRead, auth.PermWrite}},
+		{name: "write key granted by the policy", perms: []string{auth.PermRead, auth.PermWrite}, granted: true},
+		{name: "admin key scoped to another bucket", perms: []string{auth.PermAdmin}, buckets: []string{"dst"}},
+	}
+
+	for _, caller := range callers {
+		t.Run(caller.name, func(t *testing.T) {
+			s := newVersionedReplicaTarget(t)
+			if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "src"}); err != nil {
+				t.Fatalf("create src: %v", err)
+			}
+			if _, err := bucket.UpdateVersioning("src", true); err != nil {
+				t.Fatalf("version src: %v", err)
+			}
+			target := declareReplicationTarget(t, "src")
+
+			key, err := auth.CreateS3Key(caller.perms, caller.buckets)
+			if err != nil {
+				t.Fatalf("create key: %v", err)
+			}
+			if caller.granted {
+				grant := strings.ReplaceAll(selfGrant, "WRITER", key.AccessKeyID)
+				if status, resp := statusOf(t, s.putPolicy(t, "src", grant)); status != http.StatusNoContent {
+					t.Fatalf("put grant status=%d body=%s", status, resp)
+				}
+			}
+
+			if status, resp := statusOf(t, s.as(t, key, http.MethodPut, "/src", "replication=", replicationBody(target.ARN))); status != http.StatusForbidden {
+				t.Fatalf("put status=%d want 403 body=%s", status, resp)
+			}
+			if _, err := bucket.GetReplication("src"); !errors.Is(err, bucket.ErrReplicationNotFound) {
+				t.Fatalf("configuration stored by a non-admin key: %v", err)
+			}
+
+			if status, resp := statusOf(t, s.do(t, http.MethodPut, "/src", "replication=", replicationBody(target.ARN))); status != http.StatusOK {
+				t.Fatalf("admin put status=%d body=%s", status, resp)
+			}
+			if status, resp := statusOf(t, s.as(t, key, http.MethodDelete, "/src", "replication=", nil)); status != http.StatusForbidden {
+				t.Fatalf("delete status=%d want 403 body=%s", status, resp)
+			}
+			if status, resp := statusOf(t, s.do(t, http.MethodDelete, "/src", "replication=", nil)); status != http.StatusNoContent {
+				t.Fatalf("admin delete status=%d body=%s", status, resp)
+			}
+		})
 	}
 }

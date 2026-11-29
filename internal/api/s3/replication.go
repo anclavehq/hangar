@@ -211,11 +211,8 @@ func handleGetBucketReplication(c *fiber.Ctx) error {
 
 func handlePutBucketReplication(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
+	if denied, resp := denyAccessControlChange(c, name); denied {
+		return resp
 	}
 
 	body, err := readControlBody(c)
@@ -242,11 +239,8 @@ func handlePutBucketReplication(c *fiber.Ctx) error {
 
 func handleDeleteBucketReplication(c *fiber.Ctx) error {
 	name := c.Params("bucket")
-	if !hasPerm(c, auth.PermWrite) || !keyAllowsBucket(c, name) {
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
-	}
-	if _, err := bucket.GetBucket(name); err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
+	if denied, resp := denyAccessControlChange(c, name); denied {
+		return resp
 	}
 
 	err := replication.Unconfigure(name)

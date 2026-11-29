@@ -79,7 +79,7 @@ aws --endpoint-url http://localhost:9000 s3api put-bucket-replication \
   --replication-configuration file://replication.json
 ```
 
-`GET /photos?replication` returns the rules and `DELETE /photos?replication` removes them and stops replication. The same rules can be set as JSON with `hangar bucket replication set --file rules.json photos`:
+`GET /photos?replication` returns the rules and `DELETE /photos?replication` removes them and stops replication. Setting or deleting the rules needs an S3 key with the `admin` permission whose scope covers the bucket, as for bucket policies: a bucket policy cannot grant it, and any other key gets `403 AccessDenied`. Reading the rules needs `read`; the answer holds target ARNs, never credentials. The same rules can be set as JSON with `hangar bucket replication set --file rules.json photos`:
 
 ```json
 {
