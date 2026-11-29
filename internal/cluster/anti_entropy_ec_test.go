@@ -1,8 +1,11 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -170,4 +173,141 @@ func TestRunAntiEntropyECModeReconstructsLocalShard(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	_ = stats
+}
+
+func TestRunAntiEntropyECModeConvertsWholeChunkWrittenBeforeEC(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+	injectECLayoutAndPeers(t, rt, []NodeID{"self", "peer-a", "peer-b"})
+
+	hash, payload := v3ChunkPayload([]byte("whole chunk stored while the cluster still replicated"))
+	owners := rt.Cluster.ChunkOwnersStable(hash, 3)
+
+	selfShard := slices.Index(owners, rt.Cluster.Self())
+	if selfShard < 0 {
+		t.Fatalf("self owns no shard of %s: %v", hash, owners)
+	}
+
+	var local storage.LocalChunkStore
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed whole chunk: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := rt.RunAntiEntropy(ctx); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	enc, err := NewECEncoder(2, 1)
+	if err != nil {
+		t.Fatalf("encoder: %v", err)
+	}
+	want, err := enc.Encode(payload)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+
+	rc, err := local.OpenRaw(shardKey(hash, selfShard))
+	if err != nil {
+		t.Fatalf("own shard %d not written: %v", selfShard, err)
+	}
+	got, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		t.Fatalf("read shard: %v", err)
+	}
+	if !bytes.Equal(got, want[selfShard]) {
+		t.Fatalf("shard %d does not match the encoded whole chunk", selfShard)
+	}
+
+	if ok, _ := local.Exists(hash); !ok {
+		t.Fatal("whole chunk removed while shards for unreachable peers were not placed")
+	}
+}
+
+func TestRunAntiEntropyECModeDropsWholeChunkOnceEveryShardIsPlaced(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+
+	addrs := map[NodeID]string{"self": rt.Addr()}
+	for _, id := range []NodeID{"peer-a", "peer-b"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		peer, err := Start(ctx, Config{
+			NodeID:      id,
+			Listen:      freeAddrRuntime(t),
+			Secret:      rt.Cluster.Secret(),
+			HeartbeatMS: 60000,
+			ECData:      2,
+			ECParity:    1,
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("start %s: %v", id, err)
+		}
+		t.Cleanup(func() {
+			peer.Stop()
+			cancel()
+		})
+		addrs[id] = peer.Addr()
+	}
+
+	nodes := make([]LayoutNode, 0, len(addrs))
+	now := time.Now()
+	rt.Cluster.mu.Lock()
+	for id, addr := range addrs {
+		nodes = append(nodes, LayoutNode{ID: id, Addr: addr, Capacity: 1000})
+		rt.Cluster.view.Nodes[id] = NodeState{ID: id, Addr: addr, Status: StatusActive, LastSeen: now}
+	}
+	rt.Cluster.layout = &Layout{Version: 99, Nodes: nodes}
+	rt.Cluster.layoutV = 99
+	rt.Cluster.mu.Unlock()
+
+	hash, payload := v3ChunkPayload([]byte("whole chunk converted and spread over every shard owner"))
+
+	var local storage.LocalChunkStore
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed whole chunk: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := rt.RunAntiEntropy(ctx); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		if ok, _ := local.Exists(shardKey(hash, i)); !ok {
+			t.Fatalf("shard %d not placed", i)
+		}
+	}
+	if ok, _ := local.Exists(hash); ok {
+		t.Fatal("whole chunk kept after every shard was placed")
+	}
+}
+
+func TestRunAntiEntropyECModeNeverSpreadsACorruptWholeChunk(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+	injectECLayoutAndPeers(t, rt, []NodeID{"self", "peer-a", "peer-b"})
+
+	hash, payload := v3ChunkPayload([]byte("whole chunk that rotted on disk before conversion"))
+	payload[len(payload)-1] ^= 0xff
+
+	var local storage.LocalChunkStore
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed corrupt whole chunk: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := rt.RunAntiEntropy(ctx); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		if ok, _ := local.Exists(shardKey(hash, i)); ok {
+			t.Fatalf("shard %d was cut from a corrupt whole chunk", i)
+		}
+	}
+	if ok, _ := local.Exists(hash); !ok {
+		t.Fatal("corrupt whole chunk was deleted instead of being left for scrub")
+	}
 }

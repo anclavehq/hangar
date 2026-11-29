@@ -1,6 +1,8 @@
 package cluster
 
 import (
+	"bytes"
+	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -234,4 +236,70 @@ func TestClusteredChunkStoreExistsECThreshold(t *testing.T) {
 	if ok {
 		t.Fatalf("exists=true on empty store")
 	}
+}
+
+func TestClusteredChunkStoreECReadsChunksWrittenBeforeEC(t *testing.T) {
+	loadTestServerConfig(t)
+
+	c := ecTestCluster(t, 2, 1, []NodeID{"self"})
+	c.mu.Lock()
+	c.layout = &Layout{
+		Version: 2,
+		Nodes: []LayoutNode{
+			{ID: "self", Addr: "127.0.0.1:1", Capacity: 1000},
+			{ID: "self", Addr: "127.0.0.1:1", Capacity: 1000},
+			{ID: "self", Addr: "127.0.0.1:1", Capacity: 1000},
+		},
+	}
+	c.mu.Unlock()
+
+	pool := NewConnPool(c.Self(), c.Secret(), c.NodeAddr)
+	t.Cleanup(pool.Close)
+	cs := NewClusteredChunkStore(c, pool)
+
+	hash := "0000000000000000000000000000000000000000000000000000000000c0ffee"
+	payload := []byte("written while the cluster still replicated whole chunks")
+
+	var local storage.LocalChunkStore
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed whole chunk: %v", err)
+	}
+
+	t.Run("open falls back to the whole chunk", func(t *testing.T) {
+		rc, err := cs.OpenRaw(hash)
+		if err != nil {
+			t.Fatalf("OpenRaw: %v", err)
+		}
+		got, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("payload=%q want %q", got, payload)
+		}
+	})
+
+	t.Run("exists sees the whole chunk", func(t *testing.T) {
+		ok, err := cs.Exists(hash)
+		if err != nil {
+			t.Fatalf("Exists: %v", err)
+		}
+		if !ok {
+			t.Fatal("Exists=false for a chunk stored before EC")
+		}
+	})
+
+	t.Run("delete removes the whole chunk", func(t *testing.T) {
+		if err := cs.Delete(hash); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		ok, err := local.Exists(hash)
+		if err != nil {
+			t.Fatalf("local Exists: %v", err)
+		}
+		if ok {
+			t.Fatal("whole chunk still on disk after Delete")
+		}
+	})
 }

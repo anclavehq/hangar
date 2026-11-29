@@ -3,6 +3,7 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"time"
 
@@ -148,6 +149,11 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 		return
 	}
 
+	if hasWholeChunk, err := local.Exists(hash); err == nil && hasWholeChunk {
+		r.convertWholeChunkToShards(ctx, hash, owners, enc, stats)
+		return
+	}
+
 	myShards := map[int]struct{}{}
 	for i, o := range owners {
 		if o == self {
@@ -248,6 +254,95 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 		}
 		stats.Reconstructed++
 	}
+}
+
+func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder, stats *AntiEntropyStats) {
+	var local storage.LocalChunkStore
+
+	if r.countPlacedShards(ctx, hash, owners, enc) >= enc.Data() {
+		r.dropWholeChunk(hash, stats)
+		return
+	}
+
+	shards, err := encodeLocalWholeChunk(hash, enc)
+	if err != nil {
+		stats.Errors++
+		return
+	}
+
+	placed := true
+	for i := 0; i < enc.Total(); i++ {
+		key := shardKey(hash, i)
+
+		if owners[i] == r.Cluster.Self() {
+			if err := local.PutRaw(key, shards[i]); err != nil {
+				placed = false
+				stats.Errors++
+				continue
+			}
+			stats.Reconstructed++
+			continue
+		}
+
+		if !r.pushShardTo(ctx, owners[i], key, shards[i]) {
+			placed = false
+			stats.Errors++
+			continue
+		}
+		stats.Reconstructed++
+	}
+
+	if placed {
+		r.dropWholeChunk(hash, stats)
+	}
+}
+
+func (r *Runtime) countPlacedShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder) int {
+	var local storage.LocalChunkStore
+
+	placed := 0
+	for i := 0; i < enc.Total(); i++ {
+		key := shardKey(hash, i)
+
+		if owners[i] == r.Cluster.Self() {
+			if ok, err := local.Exists(key); err == nil && ok {
+				placed++
+			}
+			continue
+		}
+
+		if r.verifyChunkOnOwners(ctx, key, []NodeID{owners[i]}) {
+			placed++
+		}
+	}
+	return placed
+}
+
+func (r *Runtime) dropWholeChunk(hash string, stats *AntiEntropyStats) {
+	if err := (storage.LocalChunkStore{}).Delete(hash); err != nil {
+		stats.Errors++
+		return
+	}
+	stats.Deleted++
+}
+
+func encodeLocalWholeChunk(hash string, enc *ECEncoder) ([][]byte, error) {
+	rc, err := (storage.LocalChunkStore{}).OpenRaw(hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+
+	payload, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read whole chunk %s: %w", hash, err)
+	}
+
+	if !storage.VerifyStoredChunk(hash, payload) {
+		return nil, fmt.Errorf("whole chunk %s fails its integrity check", hash)
+	}
+
+	return enc.Encode(payload)
 }
 
 func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder, skipLocal []int) [][]byte {

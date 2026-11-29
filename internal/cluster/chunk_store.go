@@ -43,12 +43,17 @@ func (s *ClusteredChunkStore) replicationFactor() int {
 }
 
 func (s *ClusteredChunkStore) owners(hash string) []NodeID {
-	var owners []NodeID
 	if s.ec != nil {
-		owners = s.cl.ChunkOwnersStable(hash, s.replicationFactor())
-	} else {
-		owners = s.cl.ChunkOwners(hash, s.replicationFactor())
+		return s.ownersOrSelf(s.cl.ChunkOwnersStable(hash, s.replicationFactor()))
 	}
+	return s.replicatedOwners(hash)
+}
+
+func (s *ClusteredChunkStore) replicatedOwners(hash string) []NodeID {
+	return s.ownersOrSelf(s.cl.ChunkOwners(hash, chunkRF))
+}
+
+func (s *ClusteredChunkStore) ownersOrSelf(owners []NodeID) []NodeID {
 	if len(owners) == 0 {
 		return []NodeID{s.cl.Self()}
 	}
@@ -169,11 +174,19 @@ func (s *ClusteredChunkStore) putRemote(id NodeID, hash string, payload []byte) 
 }
 
 func (s *ClusteredChunkStore) OpenRaw(hash string) (io.ReadCloser, error) {
-	if s.ec != nil {
-		return s.openErasureCoded(hash)
+	if s.ec == nil {
+		return s.openReplicated(hash)
 	}
 
-	owners := s.owners(hash)
+	rc, err := s.openErasureCoded(hash)
+	if errors.Is(err, storage.ErrChunkNotFound) {
+		return s.openReplicated(hash)
+	}
+	return rc, err
+}
+
+func (s *ClusteredChunkStore) openReplicated(hash string) (io.ReadCloser, error) {
+	owners := s.replicatedOwners(hash)
 	var lastErr error
 	for _, id := range owners {
 		rc, err := s.openFrom(id, hash)
@@ -199,18 +212,17 @@ func (s *ClusteredChunkStore) openErasureCoded(hash string) (io.ReadCloser, erro
 	}
 
 	shards := make([][]byte, s.ec.Total())
-	have := 0
-	for i := 0; i < s.ec.Total() && i < len(owners); i++ {
-		if have >= s.ec.Data() {
-			break
-		}
+	have, missed := 0, 0
+	for i := 0; i < s.ec.Total() && i < len(owners) && have < s.ec.Data() && missed <= s.ec.Parity(); i++ {
 		rc, err := s.openFrom(owners[i], shardKey(hash, i))
 		if err != nil {
+			missed++
 			continue
 		}
 		data, rerr := io.ReadAll(rc)
 		_ = rc.Close()
 		if rerr != nil {
+			missed++
 			continue
 		}
 		shards[i] = data
@@ -271,29 +283,35 @@ func (s *ClusteredChunkStore) openFrom(id NodeID, hash string) (io.ReadCloser, e
 }
 
 func (s *ClusteredChunkStore) Exists(hash string) (bool, error) {
-	if s.ec != nil {
-		owners := s.owners(hash)
-		present := 0
-		for i := 0; i < s.ec.Total() && i < len(owners); i++ {
-			ok, err := s.existsAt(owners[i], shardKey(hash, i))
-			if err == nil && ok {
-				present++
-			}
-		}
-		return present >= s.ec.Data(), nil
+	if s.ec != nil && s.erasureCodedExists(hash) {
+		return true, nil
 	}
+	return s.replicatedExists(hash), nil
+}
 
+func (s *ClusteredChunkStore) erasureCodedExists(hash string) bool {
 	owners := s.owners(hash)
-	for _, id := range owners {
+	present := 0
+	for i := 0; i < s.ec.Total() && i < len(owners) && present < s.ec.Data(); i++ {
+		ok, err := s.existsAt(owners[i], shardKey(hash, i))
+		if err == nil && ok {
+			present++
+		}
+	}
+	return present >= s.ec.Data()
+}
+
+func (s *ClusteredChunkStore) replicatedExists(hash string) bool {
+	for _, id := range s.replicatedOwners(hash) {
 		ok, err := s.existsAt(id, hash)
 		if err != nil {
 			continue
 		}
 		if ok {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func (s *ClusteredChunkStore) existsAt(id NodeID, hash string) (bool, error) {
@@ -314,14 +332,14 @@ func (s *ClusteredChunkStore) existsAt(id NodeID, hash string) (bool, error) {
 }
 
 func (s *ClusteredChunkStore) Delete(hash string) error {
-	owners := s.owners(hash)
 	if s.ec != nil {
+		owners := s.owners(hash)
 		for i := 0; i < s.ec.Total() && i < len(owners); i++ {
 			s.deleteAt(owners[i], shardKey(hash, i))
 		}
-		return nil
 	}
-	for _, id := range owners {
+
+	for _, id := range s.replicatedOwners(hash) {
 		s.deleteAt(id, hash)
 	}
 	return nil
