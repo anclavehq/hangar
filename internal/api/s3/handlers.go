@@ -174,13 +174,13 @@ func handleCreateBucket(c *fiber.Ctx) error {
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			c.Set("Location", "/"+name)
-			return c.SendStatus(fiber.StatusOK)
+			return sendEmptyOK(c)
 		}
 		return writeError(c, fiber.StatusBadRequest, "InvalidBucketName", err.Error(), "/"+name)
 	}
 
 	c.Set("Location", "/"+name)
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleDeleteBucket(c *fiber.Ctx) error {
@@ -417,7 +417,7 @@ func handleUploadPart(c *fiber.Ctx) error {
 		echoSSEResponse(c, sseReq.Algorithm, sseReq.CustomerKeyMD5)
 	}
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) error {
@@ -807,7 +807,7 @@ func handleHeadBucket(c *fiber.Ctx) error {
 		region = "us-east-1"
 	}
 	c.Set("x-amz-bucket-region", region)
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleListObjectsV2(c *fiber.Ctx) error {
@@ -1414,7 +1414,7 @@ func handlePutObject(c *fiber.Ctx) error {
 	echoSSEResponse(c, res.SSEAlgorithm, res.SSECustomerMD5)
 	writeChecksumHeaders(c, res.ChecksumAlgorithm, res.ChecksumValue)
 
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {

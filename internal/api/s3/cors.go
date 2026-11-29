@@ -111,7 +111,7 @@ func handlePutBucketCORS(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleDeleteBucketCORS(c *fiber.Ctx) error {
@@ -155,7 +155,7 @@ func handleCORSPreflight(c *fiber.Ctx) error {
 	}
 
 	applyCORSResponse(c, rule, origin, headers)
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func corsResponseMiddleware(c *fiber.Ctx) error {

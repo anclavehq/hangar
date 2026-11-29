@@ -110,7 +110,7 @@ func handlePutBucketACL(c *fiber.Ctx) error {
 	if !private {
 		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetObjectACL(c *fiber.Ctx) error {
@@ -141,7 +141,7 @@ func handlePutObjectACL(c *fiber.Ctx) error {
 	if !private {
 		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name+"/"+key)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetBucketPolicy(c *fiber.Ctx) error {
@@ -225,7 +225,7 @@ func handlePutBucketLogging(c *fiber.Ctx) error {
 		if err := bucket.DeleteLogging(name); err != nil {
 			return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 		}
-		return c.SendStatus(fiber.StatusOK)
+		return sendEmptyOK(c)
 	}
 
 	cfg := &bucket.LoggingConfig{
@@ -235,7 +235,7 @@ func handlePutBucketLogging(c *fiber.Ctx) error {
 	if err := bucket.PutLogging(name, cfg); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetBucketWebsite(c *fiber.Ctx) error {
@@ -293,7 +293,7 @@ func handlePutBucketWebsite(c *fiber.Ctx) error {
 	if err := bucket.PutWebsite(name, cfg); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleDeleteBucketWebsite(c *fiber.Ctx) error {
@@ -331,7 +331,7 @@ func handlePutBucketNotification(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetBucketRequestPayment(c *fiber.Ctx) error {
@@ -355,7 +355,7 @@ func handlePutBucketRequestPayment(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func isPrivateACLRequest(c *fiber.Ctx) (bool, error) {

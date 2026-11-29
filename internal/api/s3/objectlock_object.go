@@ -3,7 +3,6 @@ package s3
 import (
 	"encoding/xml"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
@@ -157,7 +156,7 @@ func handlePutObjectRetention(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
 	}
 
-	return c.SendStatus(http.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetObjectLegalHold(c *fiber.Ctx) error {
@@ -218,5 +217,5 @@ func handlePutObjectLegalHold(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
 	}
 
-	return c.SendStatus(http.StatusOK)
+	return sendEmptyOK(c)
 }

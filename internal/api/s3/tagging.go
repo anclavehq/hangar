@@ -94,7 +94,7 @@ func handlePutBucketTagging(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidTag", err.Error(), "/"+name)
 	}
 
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleGetBucketTagging(c *fiber.Ctx) error {

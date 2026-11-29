@@ -89,7 +89,7 @@ func handlePutObjectTagging(c *fiber.Ctx) error {
 	if versionID != "" {
 		c.Set("x-amz-version-id", versionID)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleDeleteObjectTagging(c *fiber.Ctx) error {

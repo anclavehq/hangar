@@ -133,7 +133,7 @@ func handlePutBucketLifecycle(c *fiber.Ctx) error {
 	if err := bucket.PutLifecycle(name, fromLifecycleXML(&in)); err != nil {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
 
 func handleDeleteBucketLifecycle(c *fiber.Ctx) error {

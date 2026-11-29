@@ -118,5 +118,5 @@ func handlePutBucketObjectLock(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 
-	return c.SendStatus(fiber.StatusOK)
+	return sendEmptyOK(c)
 }
