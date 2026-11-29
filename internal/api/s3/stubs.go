@@ -3,6 +3,7 @@ package s3
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -39,21 +40,6 @@ type BucketLoggingStatusXML struct {
 	XMLName        xml.Name           `xml:"BucketLoggingStatus"`
 	Xmlns          string             `xml:"xmlns,attr,omitempty"`
 	LoggingEnabled *LoggingEnabledXML `xml:"LoggingEnabled,omitempty"`
-}
-
-type IndexDocumentXML struct {
-	Suffix string `xml:"Suffix"`
-}
-
-type ErrorDocumentXML struct {
-	Key string `xml:"Key"`
-}
-
-type WebsiteConfigurationXML struct {
-	XMLName       xml.Name          `xml:"WebsiteConfiguration"`
-	Xmlns         string            `xml:"xmlns,attr,omitempty"`
-	IndexDocument *IndexDocumentXML `xml:"IndexDocument,omitempty"`
-	ErrorDocument *ErrorDocumentXML `xml:"ErrorDocument,omitempty"`
 }
 
 type NotificationConfigurationXML struct {
@@ -213,17 +199,13 @@ func handleGetBucketWebsite(c *fiber.Ctx) error {
 	}
 
 	cfg, err := bucket.GetWebsite(name)
-	if err != nil {
+	if errors.Is(err, bucket.ErrWebsiteNotFound) {
 		return writeError(c, fiber.StatusNotFound, "NoSuchWebsiteConfiguration", "The specified bucket does not have a website configuration", "/"+name)
 	}
-	out := WebsiteConfigurationXML{Xmlns: xmlNamespace}
-	if cfg.IndexDocument != "" {
-		out.IndexDocument = &IndexDocumentXML{Suffix: cfg.IndexDocument}
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
-	if cfg.ErrorDocument != "" {
-		out.ErrorDocument = &ErrorDocumentXML{Key: cfg.ErrorDocument}
-	}
-	return writeXML(c, fiber.StatusOK, out)
+	return writeXML(c, fiber.StatusOK, websiteConfigToXML(cfg))
 }
 
 func handlePutBucketWebsite(c *fiber.Ctx) error {
@@ -247,16 +229,17 @@ func handlePutBucketWebsite(c *fiber.Ctx) error {
 	if err := xml.Unmarshal(body, &in); err != nil {
 		return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), "/"+name)
 	}
-	if in.IndexDocument == nil || in.IndexDocument.Suffix == "" {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "IndexDocument.Suffix required", "/"+name)
+
+	cfg, err := websiteConfigFromXML(&in)
+	if err != nil {
+		return writeError(c, fiber.StatusBadRequest, "MalformedXML", err.Error(), "/"+name)
 	}
 
-	cfg := &bucket.WebsiteConfig{IndexDocument: in.IndexDocument.Suffix}
-	if in.ErrorDocument != nil {
-		cfg.ErrorDocument = in.ErrorDocument.Key
-	}
 	if err := bucket.PutWebsite(name, cfg); err != nil {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
+		if errors.Is(err, bucket.ErrInvalidWebsite) {
+			return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
+		}
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 	}
 	return sendEmptyOK(c)
 }

@@ -820,6 +820,10 @@ func deleteErrorCode(err error) string {
 func handleHeadBucket(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 
+	if isAnonymous(c) {
+		return handleAnonymousBucketRoot(c, name, serveWebsiteHead)
+	}
+
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
@@ -892,12 +896,7 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 
 	if isAnonymous(c) {
-		if info, err := bucket.GetBucket(name); err == nil && (info.PubliclyReadable() || policyAllows(c)) {
-			if _, werr := bucket.GetWebsite(name); werr == nil {
-				return websiteServeIndex(c, name)
-			}
-		}
-		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+		return handleAnonymousBucketRoot(c, name, serveWebsiteGet)
 	}
 
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
@@ -983,6 +982,22 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	return writeXML(c, fiber.StatusOK, out)
 }
 
+func handleAnonymousBucketRoot(c *fiber.Ctx, name string, serve func(*fiber.Ctx, *bucket.BucketInfo, string, *bucket.WebsiteConfig) error) error {
+	info, err := bucket.GetBucket(name)
+	if err != nil {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
+
+	cfg, err := websiteConfigForRequest(c, info)
+	if err != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+	}
+	if cfg == nil {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
+	}
+	return serve(c, info, "", cfg)
+}
+
 func parseMaxKeys(c *fiber.Ctx) (int, bool) {
 	return parseQueryLimit(c, "max-keys")
 }
@@ -1064,6 +1079,14 @@ func handleHeadObject(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
 
+	website, err := websiteConfigForRequest(c, info)
+	if err != nil {
+		return c.SendStatus(fiber.StatusInternalServerError)
+	}
+	if website != nil {
+		return serveWebsiteHead(c, info, key, website)
+	}
+
 	versionID := c.Query("versionId")
 
 	var m *storage.Metadatas
@@ -1081,6 +1104,10 @@ func handleHeadObject(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 
+	return sendObjectHead(c, info, m)
+}
+
+func sendObjectHead(c *fiber.Ctx, info *bucket.BucketInfo, m *storage.Metadatas) error {
 	if st := checkConditionalRead(c, m); st != 0 {
 		return c.SendStatus(st)
 	}
@@ -1145,11 +1172,12 @@ func handleGetObject(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
-	if anon && (key == "" || strings.HasSuffix(key, "/")) {
-		cfg, cerr := bucket.GetWebsite(name)
-		if cerr == nil {
-			return websiteServeKey(c, name, key+cfg.IndexDocument, fiber.StatusOK)
-		}
+	website, wErr := websiteConfigForRequest(c, info)
+	if wErr != nil {
+		return writeError(c, fiber.StatusInternalServerError, "InternalError", wErr.Error(), "/"+name+"/"+key)
+	}
+	if website != nil {
+		return serveWebsiteGet(c, info, key, website)
 	}
 
 	versionID := c.Query("versionId")
@@ -1162,19 +1190,19 @@ func handleGetObject(c *fiber.Ctx) error {
 		m, err = object.GetMetadata(name, key)
 	}
 	if err != nil {
-		if anon {
-			return websiteServeError(c, name)
-		}
 		return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
 	}
 
 	if m.IsDeleteMarker {
-		if anon {
-			return websiteServeError(c, name)
-		}
 		c.Set("x-amz-delete-marker", "true")
 		return writeError(c, fiber.StatusNotFound, "NoSuchKey", "object not found", "/"+name+"/"+key)
 	}
+
+	return sendObject(c, info, key, m)
+}
+
+func sendObject(c *fiber.Ctx, info *bucket.BucketInfo, key string, m *storage.Metadatas) error {
+	name := info.Name
 
 	if st := checkConditionalRead(c, m); st != 0 {
 		if st == fiber.StatusPreconditionFailed {
