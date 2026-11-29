@@ -62,6 +62,7 @@ func observeReplication(st replication.TargetStatus) {
 		Target:               st.Target,
 		Backlog:              st.Backlog,
 		OldestPendingSeconds: st.OldestPendingSeconds,
+		PendingDeletes:       st.PendingDeletes,
 		Completed:            st.Completed,
 		Failed:               st.Failed,
 		SkippedSSEC:          st.SkippedSSEC,

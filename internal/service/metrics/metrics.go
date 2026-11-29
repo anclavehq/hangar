@@ -42,12 +42,13 @@ var (
 	notifyBacklog       *prometheus.GaugeVec
 	notifyOldestPending *prometheus.GaugeVec
 
-	replicationBacklog       *prometheus.GaugeVec
-	replicationOldestPending *prometheus.GaugeVec
-	replicationCompleted     *prometheus.CounterVec
-	replicationFailed        *prometheus.CounterVec
-	replicationSkippedSSEC   *prometheus.CounterVec
-	replicationBytesSent     *prometheus.CounterVec
+	replicationBacklog        *prometheus.GaugeVec
+	replicationOldestPending  *prometheus.GaugeVec
+	replicationPendingDeletes *prometheus.GaugeVec
+	replicationCompleted      *prometheus.CounterVec
+	replicationFailed         *prometheus.CounterVec
+	replicationSkippedSSEC    *prometheus.CounterVec
+	replicationBytesSent      *prometheus.CounterVec
 
 	replicationMu   sync.Mutex
 	replicationSeen map[replicationSeries]replicationTotals
@@ -214,6 +215,10 @@ func Init() {
 			Namespace: "hangar", Subsystem: "replication", Name: "oldest_pending_seconds",
 			Help: "Age of the oldest object event waiting for a replication target.",
 		}, replicationLabels)
+		replicationPendingDeletes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "replication", Name: "pending_deletes",
+			Help: "Permanent version deletions not yet acknowledged by a replication target.",
+		}, replicationLabels)
 		replicationCompleted = prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "hangar", Subsystem: "replication", Name: "completed_total",
 			Help: "Versions and deletes replicated to a target.",
@@ -242,7 +247,7 @@ func Init() {
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
 			notifyBacklog, notifyOldestPending,
-			replicationBacklog, replicationOldestPending, replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent,
+			replicationBacklog, replicationOldestPending, replicationPendingDeletes, replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
 			clusterGCLeader, clusterECDataShards, clusterECParityShards,
 			collectors.NewGoCollector(),
@@ -359,6 +364,7 @@ type ReplicationSample struct {
 	Target               string
 	Backlog              uint64
 	OldestPendingSeconds float64
+	PendingDeletes       uint64
 	Completed            uint64
 	Failed               uint64
 	SkippedSSEC          uint64
@@ -381,6 +387,7 @@ func ObserveReplication(s ReplicationSample) {
 	Init()
 	replicationBacklog.WithLabelValues(s.Bucket, s.Target).Set(float64(s.Backlog))
 	replicationOldestPending.WithLabelValues(s.Bucket, s.Target).Set(s.OldestPendingSeconds)
+	replicationPendingDeletes.WithLabelValues(s.Bucket, s.Target).Set(float64(s.PendingDeletes))
 
 	replicationMu.Lock()
 	defer replicationMu.Unlock()
@@ -405,7 +412,7 @@ func addSince(c prometheus.Counter, previous, current uint64) {
 
 func ForgetReplication(bucket, target string) {
 	Init()
-	for _, g := range []*prometheus.GaugeVec{replicationBacklog, replicationOldestPending} {
+	for _, g := range []*prometheus.GaugeVec{replicationBacklog, replicationOldestPending, replicationPendingDeletes} {
 		g.DeleteLabelValues(bucket, target)
 	}
 	for _, c := range []*prometheus.CounterVec{replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent} {
