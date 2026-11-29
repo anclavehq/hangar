@@ -129,3 +129,27 @@ func TestSecretFingerprintLength(t *testing.T) {
 		t.Fatalf("fingerprint length=%d want 16 (8 bytes hex)", len(fp))
 	}
 }
+
+func TestLoadLayoutAfterDroppingPreviousSecret(t *testing.T) {
+	loadTestServerConfig(t)
+
+	oldSecret := testSecret(0x11)
+	newSecret := testSecret(0x22)
+
+	if err := ApplyLayout(&Layout{Version: 1, Nodes: []LayoutNode{{ID: "self", Addr: "self:0", Capacity: 1}}}, oldSecret); err != nil {
+		t.Fatalf("store layout signed with the old secret: %v", err)
+	}
+
+	rolling := New(Config{NodeID: "self", Listen: "self:0", Secret: newSecret, PreviousSecret: oldSecret, HeartbeatMS: 100})
+	if err := rolling.LoadLayout(); err != nil {
+		t.Fatalf("LoadLayout with new,old: %v", err)
+	}
+
+	rotated := New(Config{NodeID: "self", Listen: "self:0", Secret: newSecret, HeartbeatMS: 100})
+	if err := rotated.LoadLayout(); err != nil {
+		t.Fatalf("LoadLayout with the new secret only: %v", err)
+	}
+	if rotated.Layout() == nil || rotated.Layout().Version != 1 {
+		t.Fatalf("layout not loaded after rotation: %+v", rotated.Layout())
+	}
+}

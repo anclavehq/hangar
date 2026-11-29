@@ -192,15 +192,25 @@ func (c *Cluster) ApplyLayout(l *Layout) error {
 }
 
 func (c *Cluster) verifyLayout(l *Layout) error {
-	if err := l.Verify(c.cfg.Secret); err == nil {
+	err := l.Verify(c.cfg.Secret)
+	if err == nil {
 		return nil
-	} else if !errors.Is(err, ErrLayoutSignature) {
+	}
+
+	if !errors.Is(err, ErrLayoutSignature) || len(c.cfg.PreviousSecret) == 0 {
 		return err
 	}
-	if len(c.cfg.PreviousSecret) > 0 {
-		return l.Verify(c.cfg.PreviousSecret)
+
+	return l.Verify(c.cfg.PreviousSecret)
+}
+
+func (c *Cluster) resignWithCurrentSecret(l *Layout) bool {
+	if l.Verify(c.cfg.Secret) == nil {
+		return false
 	}
-	return ErrLayoutSignature
+
+	l.Sign(c.cfg.Secret)
+	return true
 }
 
 func (c *Cluster) AdoptLayout(l *Layout) error {
@@ -210,17 +220,11 @@ func (c *Cluster) AdoptLayout(l *Layout) error {
 	if err := c.verifyLayout(l); err != nil {
 		return err
 	}
+
+	if err := persistLayoutVersion(l); err != nil {
+		return err
+	}
 	db := database.LocalStore()
-	if db == nil {
-		return errors.New("database not initialized")
-	}
-	data, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	if err := db.PutSilent(layoutKey(l.Version), data); err != nil {
-		return err
-	}
 	var buf [8]byte
 	binary.BigEndian.PutUint64(buf[:], l.Version)
 	if err := db.PutSilent([]byte(layoutCurrentKey), buf[:]); err != nil {
@@ -310,6 +314,13 @@ func (c *Cluster) LoadLayout() error {
 	if err := c.verifyLayout(l); err != nil {
 		return err
 	}
+
+	if c.resignWithCurrentSecret(l) {
+		if err := persistLayoutVersion(l); err != nil {
+			return fmt.Errorf("re-sign stored layout v%d with the current secret: %w", l.Version, err)
+		}
+	}
+
 	c.mu.Lock()
 	c.layoutV = l.Version
 	c.layout = l
@@ -319,4 +330,18 @@ func (c *Cluster) LoadLayout() error {
 		cb()
 	}
 	return nil
+}
+
+func persistLayoutVersion(l *Layout) error {
+	db := database.LocalStore()
+	if db == nil {
+		return errors.New("database not initialized")
+	}
+
+	data, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+
+	return db.PutSilent(layoutKey(l.Version), data)
 }
