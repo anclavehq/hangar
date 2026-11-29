@@ -88,8 +88,32 @@ region    = "us-east-1"
 virtual_host_base = ""
 
 [security]
-# Master key for SSE-S3, base64 of 32 bytes. Empty disables SSE-S3.
+# Master key for the built-in KMS, base64 of 32 bytes. Empty disables SSE-S3 and
+# SSE-KMS with the local backend.
 master_key_b64 = ""
+
+[kms]
+# Where SSE-S3 and SSE-KMS keys live: "local", "vault" or "kes".
+backend     = "local"
+# Key used by SSE-S3, and by SSE-KMS when a request names no key.
+default_key = "hangar-default"
+
+[kms.vault]
+endpoint      = ""             # https://vault.internal:8200
+mount         = "transit"
+namespace     = ""
+auth          = "token"        # "token" or "approle"
+token_env     = "VAULT_TOKEN"  # variable holding the token
+approle_mount = "approle"
+role_id_env   = "VAULT_ROLE_ID"
+secret_id_env = "VAULT_SECRET_ID"
+ca_file       = ""
+
+[kms.kes]
+endpoint  = ""                 # https://kes.internal:7373
+cert_file = ""                 # client certificate, required
+key_file  = ""                 # client private key, required
+ca_file   = ""
 
 [metrics]
 # Prometheus endpoint on its own listener.
@@ -147,7 +171,30 @@ The S3 API runs on its own listener. `region` is the region clients must sign re
 
 ### `[security]`
 
-The master key turns on SSE-S3. Without it, an upload that asks for SSE-S3 gets `503`. SSE-C does not need it. When a master key is set, Hangar also encrypts the S3 key secrets it stores. The first start with a master key creates the SSE keyring entry `default`; see [SSE key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
+The master key protects the keys of the built-in KMS backend. With that backend and no master key, an upload that asks for SSE-S3 or SSE-KMS gets `503`. SSE-C does not need it, and neither do the Vault and KES backends. When a master key is set, Hangar also encrypts the S3 key secrets it stores. See [Encryption key rotation](/docs/operate/key-rotation/) and [Encryption](/docs/s3/encryption/).
+
+### `[kms]`
+
+Selects the KMS that seals the per-object data keys of SSE-S3 and SSE-KMS. See [KMS backends and keys](/docs/operate/kms-keys/).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `backend` | `local` | `local`, `vault` or `kes`. |
+| `default_key` | `hangar-default` | Key used by SSE-S3 and by SSE-KMS requests that name none. Created on first use. |
+| `vault.endpoint` | empty | `http` or `https` URL of Vault. Required with `vault`. |
+| `vault.mount` | `transit` | Path of the Transit engine. |
+| `vault.namespace` | empty | Vault Enterprise namespace. |
+| `vault.auth` | `token` | `token` or `approle`. |
+| `vault.token_env` | `VAULT_TOKEN` | Environment variable holding the token, with `auth = "token"`. |
+| `vault.approle_mount` | `approle` | AppRole auth mount, with `auth = "approle"`. |
+| `vault.role_id_env` | `VAULT_ROLE_ID` | Environment variable holding the role id. |
+| `vault.secret_id_env` | `VAULT_SECRET_ID` | Environment variable holding the secret id. |
+| `vault.ca_file` | empty | PEM file of CAs trusted for Vault, added to the system ones. |
+| `kes.endpoint` | empty | `https` URL of KES. Required with `kes`. |
+| `kes.cert_file`, `kes.key_file` | empty | Client certificate and key KES authenticates Hangar with. Required with `kes`. |
+| `kes.ca_file` | empty | PEM file of CAs trusted for KES, added to the system ones. |
+
+Secrets never go in the file: Vault credentials come from the named environment variables and the KES identity from the key file.
 
 ### `[notify]`
 
@@ -177,6 +224,7 @@ The server checks the whole file before it opens the database. Any of these stop
 - `rate_limit.max` or `rate_limit.window_sec` below 1 while `rate_limit.enabled = true`.
 - Only one of `tls.cert_file` and `tls.key_file` set, or a file that does not exist.
 - A master key that is not base64 or does not decode to 32 bytes.
+- `kms.backend` other than `local`, `vault` or `kes`, or an empty `kms.default_key`. With `vault`: an endpoint that is not an `http` or `https` URL, an empty `mount`, an `auth` other than `token` or `approle`, or an empty environment variable for the chosen auth. With `kes`: an endpoint that is not an `https` URL, or a missing `cert_file` or `key_file`. With either, a certificate or CA file that cannot be read.
 - `notify.concurrency` outside 1 to 256, a `[[notify.webhook]]` with a missing, malformed or duplicate `id`, an `endpoint` that is not an `http` or `https` URL with a host, or a negative `queue_limit`.
 - With the cluster enabled: no `listen`, a missing or malformed `shared_secret_b64`, or only one of `ec_data_shards` and `ec_parity_shards` set.
 

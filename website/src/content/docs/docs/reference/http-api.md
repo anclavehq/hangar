@@ -137,11 +137,10 @@ See [Key rotation](/docs/operate/key-rotation/) for the workflow.
 
 | Method | Path                           | Purpose |
 |--------|--------------------------------|---------|
-| `GET`  | `/admin/sse/keys`              | List keys (`id`, `created_at`, `active`) |
-| `POST` | `/admin/sse/keys/rotate`       | Generate a new key and make it active |
-| `PUT`  | `/admin/sse/keys/:id/activate` | Make an existing key active |
+| `GET`  | `/admin/sse/keys`              | `{"default_key": {...}, "keys": [...]}`: the KMS default key and the legacy keyring entries (`id`, `created_at`) |
+| `POST` | `/admin/sse/keys/rotate`       | Add a version to the KMS default key; returns `active_key_id` and `latest_version` |
 
-Existing objects stay readable with the key that encrypted them; new writes use the active key.
+Existing objects stay readable under the key version that sealed them; new writes use the latest version.
 
 ## Admin: KMS keys
 
@@ -151,10 +150,14 @@ See [KMS keys](/docs/operate/kms-keys/) for the workflow.
 |--------|----------------------------------|------|---------|
 | `POST` | `/admin/kms/keys`                | `{"id"?, "description"?}` | Create a key; `201` with the key, `409` if the id exists |
 | `GET`  | `/admin/kms/keys`                | | List keys (`id`, `description`, `created_at`, `enabled`) |
+| `GET`  | `/admin/kms/keys/:id`            | | Show a key with `latest_version` |
+| `POST` | `/admin/kms/keys/:id/rotate`     | | Add a key version |
 | `POST` | `/admin/kms/keys/:id/enable`     | | Enable a key |
 | `POST` | `/admin/kms/keys/:id/disable`    | | Disable a key: reads and writes that need it fail |
+| `POST` | `/admin/kms/rewrap`              | `{"bucket"?}` | Start or resume the rewrap job; `202` with its status, `409` if one runs |
+| `GET`  | `/admin/kms/rewrap`              | | Rewrap job status: `state`, `scanned`, `rewrapped`, `failed`, `last_error` |
 
-An unknown id answers `404`. URL-encode an id that contains `/`. Without a master key, creating a key answers `503`.
+An unknown id answers `404`. URL-encode an id that contains `/`. With the local backend and no master key, creating a key answers `503`, and so does any call while Vault or KES is unreachable. An operation the backend does not offer (enable and disable on Vault and KES, rotate and rewrap on KES) answers `501`.
 
 ## Admin: lifecycle, notifications and audit
 

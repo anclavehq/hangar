@@ -12,7 +12,7 @@ This page takes you from single servers to a running cluster: generate the share
 - **Same release everywhere.** Every node runs the same Hangar version.
 - **Reachable cluster addresses.** Each node advertises its `listen` address to the others, so set it to an address peers can reach, such as `10.0.0.1:7000`, not `:7000` or `0.0.0.0:7000`. Open that port between nodes only.
 - **Synced clocks.** Nodes refuse peers whose clock is more than 30 seconds off. Run NTP.
-- **Same master key.** Set the same `[security] master_key_b64` or `HANGAR_MASTER_KEY` on every node. The SSE-S3 keyring and S3 keys are copied between nodes encrypted under it.
+- **Same master key.** Set the same `[security] master_key_b64` or `HANGAR_MASTER_KEY` on every node. The built-in KMS keys, the SSE-S3 keyring and S3 keys are copied between nodes encrypted under it.
 - **Admin token.** Set `[api] admin_token` or `HANGAR_ADMIN_TOKEN` on each node so the cluster CLI commands work. See [Configuration](/docs/configure/configuration/).
 - **Data protection mode.** Choose replication or erasure coding. You can move from replication to erasure coding later, but `k` and `m` cannot change once erasure-coded data exists. See [How data is protected](/docs/cluster/overview/#how-data-is-protected).
 

@@ -1,19 +1,29 @@
 ---
 title: Encryption (SSE)
-description: Encrypt objects at rest with a server-held key (SSE-S3), a named key managed by Hangar (SSE-KMS) or a key your client sends on every request (SSE-C).
+description: Encrypt objects at rest with a server-managed key (SSE-S3), a named KMS key held by Hangar, Vault or KES (SSE-KMS), or a key your client sends on every request (SSE-C).
 ---
 
-This page shows you how to store objects encrypted at rest, with a key Hangar holds (SSE-S3), with a named key Hangar manages for you (SSE-KMS), or with a key your client supplies on each request (SSE-C), and which errors to expect.
+This page shows you how to store objects encrypted at rest, with a key the server manages (SSE-S3), with a named key from a KMS (SSE-KMS), or with a key your client supplies on each request (SSE-C), and which errors to expect.
 
 All three modes encrypt object data with AES-256-GCM, and each object is encrypted under its own key.
 
+## How SSE-S3 and SSE-KMS keys work
+
+For every SSE-S3 or SSE-KMS object, Hangar generates a random 256-bit data key and encrypts the object with it. The KMS then encrypts (seals) the data key, and Hangar stores only the sealed copy with the object. Reading the object asks the KMS to open the data key again.
+
+The KMS is one of three [backends](/docs/operate/kms-keys/#choose-a-backend): the built-in local KMS, HashiCorp Vault Transit or MinIO KES. With Vault or KES, the KMS root keys never leave the KMS.
+
+Each sealed data key is bound to its bucket, object key and encryption context. A sealed key copied to another object, or an object whose stored context was changed, fails to open with `403 AccessDenied`. Copies get a fresh data key for the destination.
+
+SSE-S3 uses the KMS default key: `hangar-default`, or the key set in [`[kms] default_key`](/docs/configure/configuration/#kms).
+
 ## SSE-S3
 
-Hangar holds the key. Clients only ask for encryption; reads need nothing extra.
+The server manages the key. Clients only ask for encryption; reads need nothing extra.
 
 ### Set the master key
 
-Generate a 32-byte key and encode it in base64:
+With the local KMS backend, which is the default, the keys are protected by a master key. Generate a 32-byte key and encode it in base64:
 
 ```sh
 openssl rand -base64 32
@@ -26,7 +36,7 @@ Put it in `config.toml`:
 master_key_b64 = "<base64 of 32 bytes>"
 ```
 
-Or set the `HANGAR_MASTER_KEY` environment variable, which wins over the file. The server refuses to start if the value is not valid base64 or does not decode to exactly 32 bytes. With no key set, SSE-S3 is disabled and the server logs `SSE-S3 disabled` at startup.
+Or set the `HANGAR_MASTER_KEY` environment variable, which wins over the file. The server refuses to start if the value is not valid base64 or does not decode to exactly 32 bytes. With the local backend and no key set, SSE-S3 and SSE-KMS are disabled and the server logs `SSE-S3 disabled` at startup. With the Vault or KES backend, SSE-S3 and SSE-KMS work without a master key.
 
 Keep the master key unchanged for the life of the data directory and store a copy outside the server. To change the key used for new objects, rotate it through Hangar instead: see [Encryption key rotation](/docs/operate/key-rotation/).
 
@@ -48,7 +58,7 @@ To encrypt every upload to a bucket without changing clients, set a [bucket defa
 
 ## SSE-KMS
 
-Hangar holds named KMS keys and encrypts each object under the key the request names. You create, list, enable and disable keys with the [`hangar kms`](/docs/operate/kms-keys/) commands. There is no external KMS: the keys live in Hangar and are protected by the [master key](#set-the-master-key), so SSE-KMS needs the master key set, like SSE-S3.
+Each object is encrypted under the KMS key the request names. You create, list, rotate, enable and disable keys with the [`hangar kms`](/docs/operate/kms-keys/) commands.
 
 ### Write and read
 
@@ -69,19 +79,27 @@ aws --endpoint-url http://localhost:9000 \
 
 Hangar accepts these headers on `PutObject`, `CreateMultipartUpload`, `CopyObject` (for the destination) and POST policy uploads. Parts of an SSE-KMS multipart upload need no header: they use the key named on `CreateMultipartUpload`.
 
-Without a key id, Hangar uses the bucket default key if the [bucket default](/docs/s3/bucket-encryption/) names one, and otherwise the key `hangar-default`, which it creates on the first request that needs it. A key id that does not exist is an error: only `hangar-default` is created for you.
+Without a key id, Hangar uses the bucket default key if the [bucket default](/docs/s3/bucket-encryption/) names one, and otherwise the KMS default key, which it creates on the first request that needs it. A key id that does not exist is an error: only the default key is created for you.
 
-Hangar stores the encryption context and the bucket key flag with the object and returns them as given. The bucket key flag has no effect on how the object is encrypted.
+### Encryption context
+
+The encryption context you send is bound to the data key together with `aws:s3:arn`, set to `arn:aws:s3:::<bucket>/<key>`, as on AWS. Hangar stores the context you sent and returns it as given; reads need no context header. The bucket key flag is stored and returned, and has no effect on how the object is encrypted.
 
 Reads need no header. `GetObject`, `HeadObject`, `PutObject`, `CopyObject`, `CreateMultipartUpload`, `UploadPart`, `UploadPartCopy` and `CompleteMultipartUpload` responses carry `x-amz-server-side-encryption: aws:kms`, the key id in `x-amz-server-side-encryption-aws-kms-key-id`, the context if one was sent, and `x-amz-server-side-encryption-bucket-key-enabled: true` when the flag is set.
 
 ### Disabled keys
 
-Disabling a key blocks every read and write that needs it until you enable it again. `HeadObject` still answers, since it does not decrypt. Keys are never deleted, because the objects encrypted under them would become unreadable.
+With the local backend, disabling a key blocks every read and write that needs it until you enable it again. `HeadObject` still answers, since it does not decrypt. Keys are never deleted, because the objects encrypted under them would become unreadable.
+
+### When the KMS is unreachable
+
+Hangar never stores an object unencrypted because the KMS did not answer. An SSE-S3 or SSE-KMS write, or a read of such an object, fails with `503 ServiceUnavailable` while the KMS is unreachable, and succeeds again once it answers. SDKs retry `503` on their own.
+
+Recently used data keys are kept in memory for up to 5 minutes, so reads of hot objects do not reach the KMS every time.
 
 ## SSE-C
 
-Your client holds the key and sends it on every request that reads or writes the object. Hangar uses the key for the request and then discards it. It keeps only the key's MD5 digest, to check that later requests send the same key.
+Your client holds the key and sends it on every request that reads or writes the object. Hangar uses the key for the request and then discards it. It keeps only the key's MD5 digest, to check that later requests send the same key. SSE-C does not use the KMS.
 
 ### Headers
 
@@ -124,7 +142,9 @@ A copy without any destination encryption header uses the [bucket default](/docs
 
 | Situation                                                           | Status | Code                                              |
 |---------------------------------------------------------------------|--------|---------------------------------------------------|
-| SSE-S3 or SSE-KMS write, or read of such an object, with no master key set | 503 | `ServerSideEncryptionConfigurationNotFoundError` |
+| SSE-S3 or SSE-KMS write, or read of such an object, with the local backend and no master key set | 503 | `ServerSideEncryptionConfigurationNotFoundError` |
+| SSE-S3 or SSE-KMS write, or read of such an object, while the KMS is unreachable | 503 | `ServiceUnavailable` |
+| Sealed data key that does not open for this object (copied from another object, or context changed) | 403 | `AccessDenied` |
 | Algorithm other than `AES256` or `aws:kms`                          | 400    | `InvalidArgument`                                 |
 | KMS key id that does not exist                                      | 400    | `KMS.NotFoundException`                           |
 | SSE-KMS write, or read of an SSE-KMS object, with a disabled key    | 400    | `KMS.DisabledException`                           |
@@ -141,8 +161,9 @@ A copy without any destination encryption header uses the [bucket default](/docs
 
 ## Limits
 
-- SSE-KMS keys live in Hangar. There is no connection to AWS KMS or another external KMS, and `aws:kms:dsse` is rejected.
+- AWS KMS is not a supported backend, and `aws:kms:dsse` is rejected.
 - Encrypted objects are not deduplicated: two identical encrypted objects take twice the space.
 - A copy that reads or writes an encrypted object decrypts and re-encrypts the whole object, so it costs as much as a new upload.
+- A data key opened by the KMS stays usable from memory for up to 5 minutes. A key revoked or disabled in Vault or KES stops reads of hot objects within that time.
 
 Next: make SSE-S3 or SSE-KMS the default for a bucket with [Bucket default encryption](/docs/s3/bucket-encryption/).

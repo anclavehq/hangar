@@ -49,7 +49,7 @@ echo "HANGAR_MASTER_KEY=$(openssl rand -base64 32)" >> .env
 chmod 600 .env
 ```
 
-Keep a copy of the master key outside the server. Objects encrypted with SSE-S3 cannot be read without it, and neither can S3 key secrets stored while it was set.
+Keep a copy of the master key outside the server. With the built-in KMS backend, objects encrypted with SSE-S3 or SSE-KMS cannot be read without it, and neither can S3 key secrets stored while it was set.
 
 ## 3. Write the Compose file
 

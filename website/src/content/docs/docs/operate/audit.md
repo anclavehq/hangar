@@ -40,8 +40,8 @@ Rotation renames the active file to `<path>.<unix-nanoseconds>` and starts a new
   "actor": "admin",
   "actor_type": "admin",
   "action": "sse.rotate",
-  "target_type": "sse_key",
-  "target": "k-3f2a-1764412980",
+  "target_type": "kms_key",
+  "target": "hangar-default",
   "result": "success",
   "ip": "127.0.0.1",
   "user_agent": "curl/8.6.0"
@@ -67,7 +67,7 @@ Recorded actions:
 - Bucket configuration: `cors.set`, `cors.delete`, `encryption.set`, `encryption.delete`, `lifecycle.set`, `lifecycle.delete`, `logging.set`, `logging.delete`, `objectlock.set`, `tagging.set`, `tagging.delete`, `website.set`, `website.delete`.
 - Access: `token.create`, `token.delete`, `s3key.create`, `s3key.update`, `s3key.delete`.
 - S3 API bucket changes: `s3.bucket.create`, `s3.bucket.delete`, and `s3.bucket.<setting>.put` or `s3.bucket.<setting>.delete` for `acl`, `cors`, `encryption`, `lifecycle`, `logging`, `notification`, `object-lock`, `policy`, `publicaccessblock`, `replication`, `requestpayment`, `tagging`, `versioning` and `website`. A refused or failed request is recorded with `result` `error` and its HTTP status.
-- Encryption keys: `sse.rotate`, `sse.activate`.
+- Encryption keys: `sse.rotate`, `kms.create`, `kms.rotate`, `kms.enable`, `kms.disable`, `kms.rewrap`.
 - Jobs: `lifecycle.run`.
 
 ## Read the log

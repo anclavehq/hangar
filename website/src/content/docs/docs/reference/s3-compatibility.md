@@ -96,11 +96,11 @@ See [Encryption](/docs/s3/encryption/).
 
 | Header | Status | Notes |
 |--------|--------|-------|
-| `x-amz-server-side-encryption: AES256` | Supported | PutObject, CopyObject, CreateMultipartUpload. Echoed on reads. Needs a master key |
+| `x-amz-server-side-encryption: AES256` | Supported | PutObject, CopyObject, CreateMultipartUpload. Echoed on reads. Uses the KMS default key |
 | `x-amz-server-side-encryption-customer-algorithm`, `-customer-key`, `-customer-key-MD5` | Supported | PutObject, GetObject, HeadObject, UploadPart, CopyObject destination |
 | `x-amz-copy-source-server-side-encryption-customer-*` | Supported | CopyObject and UploadPartCopy source |
-| `x-amz-server-side-encryption: aws:kms`, `x-amz-server-side-encryption-aws-kms-key-id` | Supported | PutObject, CopyObject, CreateMultipartUpload, POST policy. Key id, `alias/<id>` or key ARN. Keys are managed by Hangar, no external KMS. Echoed on reads. Needs a master key. See [KMS keys](/docs/operate/kms-keys/) |
-| `x-amz-server-side-encryption-context`, `x-amz-server-side-encryption-bucket-key-enabled` | Supported | Stored with the object and echoed back; they do not change how the object is encrypted |
+| `x-amz-server-side-encryption: aws:kms`, `x-amz-server-side-encryption-aws-kms-key-id` | Supported | PutObject, CopyObject, CreateMultipartUpload, POST policy. Key id, `alias/<id>` or key ARN. Keys live in the built-in KMS, Vault Transit or MinIO KES; AWS KMS is not a backend. Echoed on reads. See [KMS backends and keys](/docs/operate/kms-keys/) |
+| `x-amz-server-side-encryption-context`, `x-amz-server-side-encryption-bucket-key-enabled` | Supported | Stored with the object and echoed back. The context, with `aws:s3:arn`, is bound to the object's data key; the bucket key flag does not change how the object is encrypted |
 | `x-amz-server-side-encryption: aws:kms:dsse` | Not supported | Rejected with `400` |
 
 ### Checksums

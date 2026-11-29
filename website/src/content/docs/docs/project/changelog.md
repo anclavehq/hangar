@@ -7,6 +7,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## Unreleased
 
+- Feature: SSE-S3 and SSE-KMS use envelope encryption with pluggable KMS backends (the built-in KMS, HashiCorp Vault Transit with token or AppRole auth, MinIO KES over mTLS) selected under `[kms]`; data keys are bound to their object and encryption context, keys rotate with `hangar kms rotate` and `hangar sse rotate`, `hangar kms rewrap` re-seals stored data keys, an unreachable KMS answers `503`, existing objects stay readable, and `hangar sse activate` with `PUT /admin/sse/keys/:id/activate` is removed.
 - Feature: bucket creation, deletion and configuration changes made through the S3 API are written to the audit log.
 - Feature: SSE-KMS (`aws:kms`) with named keys managed by Hangar, including bucket default encryption with `KMSMasterKeyID` and `BucketKeyEnabled`, admin API routes under `/admin/kms/keys` and `hangar kms create|list|enable|disable` commands.
 - Feature: bucket event notifications (`PutBucketNotificationConfiguration`, `GetBucketNotificationConfiguration`) delivered to webhooks declared under `[[notify.webhook]]`, in the AWS S3 event format, at least once and in order per bucket, with `GET /admin/notify/status` and `hangar_notify_*` metrics.

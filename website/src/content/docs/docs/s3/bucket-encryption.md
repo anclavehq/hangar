@@ -5,7 +5,7 @@ description: Make SSE-S3 or SSE-KMS the default for a bucket so uploads are encr
 
 This page shows you how to set a bucket default so that every upload to the bucket is encrypted with SSE-S3 or SSE-KMS, including uploads from clients that send no encryption header.
 
-Both defaults need a master key on the server. Set it first as described in [Encryption](/docs/s3/encryption/#set-the-master-key).
+Both defaults need a working KMS: a master key with the built-in backend, set as described in [Encryption](/docs/s3/encryption/#set-the-master-key), or a [Vault or KES backend](/docs/operate/kms-keys/#choose-a-backend).
 
 ## Set the default
 
@@ -16,7 +16,7 @@ hangar bucket encryption set photos
 hangar bucket encryption set --algorithm aws:kms --kms-key-id app-data --bucket-key-enabled photos
 ```
 
-`--algorithm` takes `AES256` (the default) or `aws:kms`. `--kms-key-id` names the [KMS key](/docs/operate/kms-keys/) used with `aws:kms`; without it, uploads use `hangar-default`. `--bucket-key-enabled` stores the S3 Bucket Keys flag. The CLI talks to the admin API, so it needs `HANGAR_ADMIN_TOKEN` and, if the server is not on `http://localhost:8080`, `--server`.
+`--algorithm` takes `AES256` (the default) or `aws:kms`. `--kms-key-id` names the [KMS key](/docs/operate/kms-keys/) used with `aws:kms`; without it, uploads use the KMS default key (`hangar-default` unless `[kms] default_key` says otherwise). `--bucket-key-enabled` stores the S3 Bucket Keys flag. The CLI talks to the admin API, so it needs `HANGAR_ADMIN_TOKEN` and, if the server is not on `http://localhost:8080`, `--server`.
 
 With an S3 client:
 
@@ -68,7 +68,7 @@ The default applies to `PutObject`, `CreateMultipartUpload`, `CopyObject`, POST 
 
 Responses to uploads that inherit the default carry the same encryption headers as if the client had asked for it: `x-amz-server-side-encryption: AES256`, or `aws:kms` with the key id and `x-amz-server-side-encryption-bucket-key-enabled: true` when the flag is set.
 
-If no master key is configured, an upload that inherits the default fails with `503 ServerSideEncryptionConfigurationNotFoundError`, the same answer as an explicit request.
+With the built-in KMS backend and no master key configured, an upload that inherits the default fails with `503 ServerSideEncryptionConfigurationNotFoundError`, the same answer as an explicit request.
 
 ## Limits
 

@@ -185,22 +185,25 @@ Permissions are `read`, `write`, `delete` and `admin`.
 
 ## sse
 
-Manage SSE-S3 keys. Every subcommand takes `--server`. See [Key rotation](/docs/operate/key-rotation/).
+Manage the key behind SSE-S3. Every subcommand takes `--server`. See [Key rotation](/docs/operate/key-rotation/).
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `sse list` | | List keys and show which one is active |
-| `sse rotate` | | Generate a new key and make it active |
-| `sse activate` | `<key-id>` | Make an existing key active |
+| `sse list` | | Show the KMS default key and the legacy keyring entries |
+| `sse rotate` | | Add a version to the KMS default key |
 
 ## kms
 
-Manage SSE-KMS keys. Every subcommand takes `--server`. See [KMS keys](/docs/operate/kms-keys/).
+Manage KMS keys. Every subcommand takes `--server`. See [KMS backends and keys](/docs/operate/kms-keys/).
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
 | `kms create` | `[--description TEXT]` `[key-id]` | Create a key. Without an id, a UUID is generated |
 | `kms list` | | List keys and whether each is enabled |
+| `kms show` | `<key-id>` | Show a key with its latest version |
+| `kms rotate` | `<key-id>` | Add a version to a key: new objects use it, existing objects stay readable |
+| `kms rewrap` | `[--bucket NAME]` | Start or resume the job that re-seals stored data keys under the latest key version |
+| `kms rewrap status` | | Show the rewrap job progress |
 | `kms enable` | `<key-id>` | Enable a key |
 | `kms disable` | `<key-id>` | Disable a key: objects encrypted with it can no longer be read or written |
 
