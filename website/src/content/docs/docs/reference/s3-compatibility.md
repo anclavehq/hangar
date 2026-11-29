@@ -14,7 +14,7 @@ This page answers "does Hangar support this S3 feature?". Each row has one statu
 | SigV4 in the `Authorization` header | Supported | `host` and every `x-amz-*` header must be signed |
 | SigV4 presigned URLs | Supported | Any operation. `X-Amz-Expires` up to 604800 seconds |
 | `aws-chunked` streaming payloads | Supported | Signed and unsigned, with trailing checksums |
-| POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. See [POST policy](/docs/s3/post-policy/) |
+| POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. SSE-S3, SSE-C, `tagging`, Object Lock and `success_action_redirect` fields. See [POST policy](/docs/s3/post-policy/) |
 | Anonymous access | Partial | `GET` and `HEAD` on public buckets only |
 | SigV2 | Not supported | |
 | IAM, STS, temporary credentials | Not supported | Access keys have `read`, `write`, `delete`, `admin` permissions and an optional bucket list |

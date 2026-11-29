@@ -79,6 +79,5 @@ aws --endpoint-url http://127.0.0.1:9000 \
 ## Limits
 
 - Tags are stored and returned only. Lifecycle rules do not filter on tags, and there are no tag-based access conditions.
-- POST policy uploads ignore a `tagging` form field.
 
 Next: let browsers call the bucket directly with [CORS](/docs/s3/cors/).

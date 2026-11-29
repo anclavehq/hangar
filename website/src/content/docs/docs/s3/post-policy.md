@@ -59,7 +59,7 @@ curl -i "http://127.0.0.1:9000/photos" \
 | `policy` | Base64-encoded JSON policy |
 | `x-amz-algorithm` | Must be `AWS4-HMAC-SHA256` |
 | `x-amz-credential` | `<access-key>/<yyyymmdd>/<region>/s3/aws4_request` |
-| `x-amz-date` | Signing timestamp |
+| `x-amz-date` | Signing timestamp, `yyyymmddThhmmssZ`. Its date must match the date in `x-amz-credential` |
 | `x-amz-signature` | Hex HMAC-SHA256 of the base64 policy, with the SigV4 signing key for the credential scope |
 | `file` | The file. If no field is named `file`, the first file field is used |
 
@@ -68,6 +68,13 @@ Optional fields:
 - `Content-Type`: stored as the object's content type. Without it, the file part's content type is used, then `application/octet-stream`.
 - `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires` and `x-amz-meta-*`: stored like the matching `PutObject` headers.
 - `success_action_status`: `201` returns `201 Created`. Any other value, or none, returns `204 No Content`.
+- `success_action_redirect` (or the older `redirect`): an `http` or `https` URL. On success Hangar answers `303 See Other` with `Location` set to that URL plus the `bucket`, `key` and `etag` query parameters. The policy must have a condition on this field, or the upload is refused. A value that is not an absolute `http` or `https` URL is ignored and `success_action_status` applies.
+- `x-amz-server-side-encryption`: `AES256` encrypts the object with [SSE-S3](/docs/s3/encryption/). `aws:kms` is refused with `400 InvalidArgument`, as on `PutObject`.
+- `x-amz-server-side-encryption-customer-algorithm`, `x-amz-server-side-encryption-customer-key` and `x-amz-server-side-encryption-customer-key-MD5`: encrypt the object with your own key ([SSE-C](/docs/s3/encryption/)), validated like the matching `PutObject` headers.
+- `tagging`: an XML `Tagging` document, the same body as `PutObjectTagging`. It sets the object's [tags](/docs/s3/tagging/).
+- `x-amz-object-lock-mode`, `x-amz-object-lock-retain-until-date` and `x-amz-object-lock-legal-hold`: set the object's retention and legal hold, as on `PutObject`. The bucket must have Object Lock enabled.
+
+Without SSE fields, the [bucket default encryption](/docs/s3/bucket-encryption/) applies.
 
 Field names are case-insensitive.
 
@@ -99,21 +106,18 @@ Field names are case-insensitive.
 |---|---|
 | `204 No Content` | Upload stored (default) |
 | `201 Created` | Upload stored and `success_action_status=201` |
+| `303 See Other` | Upload stored and a valid `success_action_redirect` or `redirect` URL |
 | `400 MalformedPOSTRequest` | A required field or the file is missing |
-| `400 InvalidArgument` | Wrong algorithm, malformed credential, or a service other than `s3` |
+| `400 InvalidArgument` | Wrong algorithm, malformed credential, a service other than `s3`, an `x-amz-date` whose date differs from the credential date, or an invalid SSE or Object Lock field |
+| `400 InvalidRequest` | Object Lock fields on a bucket without Object Lock |
+| `400 MalformedXML` | The `tagging` field is not a valid `Tagging` document |
+| `400 InvalidTag` | The tag set breaks the [tag limits](/docs/s3/tagging/) |
 | `400 MalformedPolicy` | The policy is not valid base64 or JSON, or has no valid `expiration` |
 | `403 InvalidAccessKeyId` | Unknown access key |
 | `403 SignatureDoesNotMatch` | The signature does not match the policy |
-| `403 AccessDenied` | The policy expired, a condition failed, or the key lacks `write` or bucket access |
+| `403 AccessDenied` | The policy expired, a condition failed, the redirect field has no condition, or the key lacks `write` or bucket access |
 | `404 NoSuchBucket` | The bucket does not exist |
 
 Successful responses carry `ETag`, `Location` and, on versioned buckets, `x-amz-version-id`. If the bucket has a default Object Lock retention, it applies to the new object.
-
-## Limits
-
-- `success_action_redirect` is not supported.
-- Tags, server-side encryption and Object Lock fields in the form are ignored.
-- SSE form fields are ignored. To encrypt POST uploads, set [bucket default encryption](/docs/s3/bucket-encryption/), which applies to them.
-- `x-amz-date` is not checked against the credential date; the policy `expiration` bounds the form's lifetime.
 
 Next: build objects from existing data with [Multipart copy](/docs/s3/multipart-copy/).

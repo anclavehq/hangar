@@ -107,6 +107,5 @@ A copy without any destination encryption header uses the [bucket default](/docs
 - SSE-KMS is not supported. `aws:kms` and the `x-amz-server-side-encryption-aws-kms-key-id` header are rejected.
 - Encrypted objects are not deduplicated: two identical encrypted objects take twice the space.
 - A copy that reads or writes an encrypted object decrypts and re-encrypts the whole object, so it costs as much as a new upload.
-- Browser POST uploads (POST policy) ignore SSE form fields. They are encrypted only through the [bucket default](/docs/s3/bucket-encryption/).
 
 Next: make SSE-S3 the default for a bucket with [Bucket default encryption](/docs/s3/bucket-encryption/).
