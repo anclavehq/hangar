@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 WORKLOADS = ["put-4KiB", "get-4KiB", "put-1MiB", "get-1MiB", "put-64MiB", "get-64MiB", "list-1KiB"]
-TARGETS = ["hangar", "rustfs"]
+TARGETS = ["hangar", "rustfs", "minio"]
 MEMORY_METRICS = [("RSS", "mem"), ("anon", "anon")]
 CHALLENGER = "hangar"
 BASELINE = "rustfs"
@@ -136,7 +136,7 @@ def main(out: Path) -> None:
         print("```")
         print()
 
-    header = ["workload", *present] + (["verdict"] if compare else [])
+    header = ["workload", *present] + ([f"verdict vs {BASELINE}"] if compare else [])
     print("| " + " | ".join(header) + " |")
     print("|---" * len(header) + "|")
     for workload in WORKLOADS:
@@ -158,6 +158,20 @@ def main(out: Path) -> None:
         print(f"| idle {label} (MiB) | " + " | ".join(idle_row(rounds, t, suffix) for t in present) + " |")
         for workload in WORKLOADS:
             print(f"| peak {label} {workload} (MiB) | " + " | ".join(memory_row(rounds, t, f"{t}-{workload}.{suffix}") for t in present) + " |")
+
+
+    disk = out / "disk"
+    if disk.is_dir():
+        print()
+        print(f"Disk used after upload ({read_text(disk / 'dataset.txt')}):")
+        print()
+        print("| disk | " + " | ".join(present) + " |")
+        print("|---" * (len(present) + 1) + "|")
+        cells = []
+        for t in present:
+            kib = read_text(disk / f"{t}.kib")
+            cells.append(f"{int(kib) / 1024:.0f} MiB" if kib.lstrip("-").isdigit() else "-")
+        print("| volume growth | " + " | ".join(cells) + " |")
 
 
 if __name__ == "__main__":

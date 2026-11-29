@@ -5,18 +5,24 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-$ROOT/docs/bench/$(date +%Y%m%d-%H%M%S)}"
 WARP="${WARP:-warp}"
 RUSTFS_IMAGE="${RUSTFS_IMAGE:-rustfs/rustfs:1.0.7}"
+MINIO_VERSION="${MINIO_VERSION:-RELEASE.2025-10-15T17-29-55Z}"
+MINIO_IMAGE="${MINIO_IMAGE:-minio:bench}"
+AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.27.0}"
 HANGAR_IMAGE="${HANGAR_IMAGE:-hangar:bench}"
 BUSYBOX_IMAGE="${BUSYBOX_IMAGE:-busybox:1.37.0-musl}"
 DURATION="${DURATION:-5s}"
 ROUNDS="${ROUNDS:-3}"
 CPUS="${CPUS:-2}"
 MEMORY="${MEMORY:-2g}"
-TARGETS="${TARGETS:-hangar rustfs}"
+TARGETS="${TARGETS:-hangar rustfs minio}"
 ACCESS_KEY="benchaccesskey"
 SECRET_KEY="$(openssl rand -hex 20)"
 HANGAR_ADMIN_TOKEN="$(openssl rand -hex 24)"
 API_PORT=19180
-declare -A S3_PORTS=([hangar]=19100 [rustfs]=19200)
+declare -A S3_PORTS=([hangar]=19100 [rustfs]=19200 [minio]=19300)
+DISK_UNIQUE_FILES="${DISK_UNIQUE_FILES:-16}"
+DISK_FILE_MIB="${DISK_FILE_MIB:-16}"
+DISK_COPIES="${DISK_COPIES:-4}"
 declare -A ACCESS_KEYS=()
 declare -A SECRET_KEYS=()
 
@@ -58,9 +64,9 @@ warn_noisy_host() {
 }
 
 cleanup() {
-  docker unpause bench-hangar bench-rustfs >/dev/null 2>&1 || true
-  docker rm -f bench-hangar bench-rustfs >/dev/null 2>&1 || true
-  docker volume rm -f bench-hangar-data bench-rustfs-data bench-tools >/dev/null 2>&1 || true
+  docker unpause bench-hangar bench-rustfs bench-minio >/dev/null 2>&1 || true
+  docker rm -f bench-hangar bench-rustfs bench-minio >/dev/null 2>&1 || true
+  docker volume rm -f bench-hangar-data bench-rustfs-data bench-minio-data bench-tools bench-dataset >/dev/null 2>&1 || true
 }
 
 prepare_bench_tools() {
@@ -163,6 +169,25 @@ start_rustfs() {
   ACCESS_KEYS[rustfs]="$ACCESS_KEY"
   SECRET_KEYS[rustfs]="$SECRET_KEY"
   docker image inspect "$RUSTFS_IMAGE" --format '{{.Size}}' >"$OUT/rustfs.image"
+}
+
+MINIO_IMAGE_BUILT=""
+
+start_minio() {
+  if [[ -z "$MINIO_IMAGE_BUILT" ]]; then
+    docker build -q -t "$MINIO_IMAGE" --build-arg MINIO_VERSION="$MINIO_VERSION" \
+      -f "$ROOT/tools/bench/minio.Dockerfile" "$ROOT/tools/bench" >/dev/null
+    MINIO_IMAGE_BUILT=1
+  fi
+  docker volume create bench-minio-data >/dev/null
+  docker run -d --name bench-minio --cpus "$CPUS" --memory "$MEMORY" \
+    -p "127.0.0.1:${S3_PORTS[minio]}:9000" \
+    -e MINIO_ROOT_USER="$ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$SECRET_KEY" \
+    -v bench-minio-data:/data -v bench-tools:/bench-tools:ro "$MINIO_IMAGE" >/dev/null
+  wait_for_port "http://127.0.0.1:${S3_PORTS[minio]}/minio/health/live" >"$TARGET_OUT/minio.startup"
+  ACCESS_KEYS[minio]="$ACCESS_KEY"
+  SECRET_KEYS[minio]="$SECRET_KEY"
+  docker image inspect "$MINIO_IMAGE" --format '{{.Size}}' >"$OUT/minio.image"
 }
 
 run_workload() {
@@ -274,5 +299,62 @@ for round in $(seq 1 "$ROUNDS"); do
 done
 
 record_state "$OUT"
+
+volume_kib() {
+  docker run --rm -v "bench-$1-data:/data:ro" "$BUSYBOX_IMAGE" du -sk /data | awk '{print $1}'
+}
+
+prepare_disk_dataset() {
+  docker volume create bench-dataset >/dev/null
+  docker run --rm -v bench-dataset:/dataset "$BUSYBOX_IMAGE" sh -c "
+    for i in \$(seq 1 $DISK_UNIQUE_FILES); do
+      dd if=/dev/urandom of=/dataset/file-\$i bs=1048576 count=$DISK_FILE_MIB 2>/dev/null
+    done"
+}
+
+upload_disk_dataset() {
+  local target="$1"
+  docker run --rm --network host -v bench-dataset:/dataset:ro \
+    -e AWS_ACCESS_KEY_ID="${ACCESS_KEYS[$target]}" -e AWS_SECRET_ACCESS_KEY="${SECRET_KEYS[$target]}" \
+    -e AWS_DEFAULT_REGION=us-east-1 --entrypoint sh "$AWS_CLI_IMAGE" -c "
+      endpoint=http://127.0.0.1:${S3_PORTS[$target]}
+      aws --endpoint-url \$endpoint s3 mb s3://bench-disk >/dev/null
+      for copy in \$(seq 1 $DISK_COPIES); do
+        aws --endpoint-url \$endpoint s3 cp --recursive --only-show-errors /dataset s3://bench-disk/copy-\$copy/
+      done"
+}
+
+measure_disk() {
+  local disk_out="$OUT/disk" target before
+  mkdir -p "$disk_out"
+  TARGET_OUT="$disk_out"
+  echo "$DISK_UNIQUE_FILES files x $DISK_FILE_MIB MiB random, uploaded $DISK_COPIES times" >"$disk_out/dataset.txt"
+
+  cleanup
+  prepare_bench_tools
+  prepare_disk_dataset
+  for target in $TARGETS; do
+    start_target "$target"
+  done
+
+  for target in $TARGETS; do
+    echo "$(date +%s) disk: uploading dataset to $target" >&2
+    resume_target "$target"
+    before=$(volume_kib "$target")
+    if upload_disk_dataset "$target"; then
+      sleep 10
+      echo $(( $(volume_kib "$target") - before )) >"$disk_out/$target.kib"
+    else
+      echo "disk upload to $target failed" >&2
+    fi
+    pause_target "$target"
+  done
+
+  docker volume rm -f bench-dataset >/dev/null
+}
+
+if [[ -z "${SKIP_DISK:-}" ]]; then
+  measure_disk || echo "disk measurement failed, summary keeps the throughput results" >&2
+fi
 
 python3 "$ROOT/tools/bench/summarize.py" "$OUT" | tee "$OUT/summary.md"
