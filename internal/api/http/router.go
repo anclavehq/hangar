@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/api/http/admin"
 	"github.com/sowahq/hangar/internal/api/http/handlers"
 	"github.com/sowahq/hangar/internal/api/http/middleware"
@@ -12,9 +15,6 @@ import (
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/pkg/ioutils"
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/limiter"
-	"github.com/phuslu/log"
 )
 
 const readBufferBytes = 16 << 10
@@ -92,11 +92,12 @@ func Router() *fiber.App {
 	adminGroup.Get("/audit", admin.TailAudit)
 	adminGroup.Get("/sse/keys", admin.ListSSEKeys)
 	adminGroup.Post("/sse/keys/rotate", admin.RotateSSEKey)
-	adminGroup.Put("/sse/keys/:id/activate", admin.ActivateSSEKey)
 	adminGroup.Post("/kms/keys", admin.CreateKMSKey)
 	adminGroup.Get("/kms/keys", admin.ListKMSKeys)
+	adminGroup.Get("/kms/keys/:id", admin.GetKMSKey)
 	adminGroup.Post("/kms/keys/:id/enable", admin.EnableKMSKey)
 	adminGroup.Post("/kms/keys/:id/disable", admin.DisableKMSKey)
+	adminGroup.Post("/kms/keys/:id/rotate", admin.RotateKMSKey)
 	adminGroup.Post("/lifecycle/run", admin.RunLifecycle)
 	adminGroup.Get("/notify/status", admin.NotifyStatus)
 	adminGroup.Get("/cluster/status", admin.ClusterStatus)

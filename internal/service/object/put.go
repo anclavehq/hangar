@@ -160,7 +160,7 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		fullReader = io.MultiReader(bytes.NewReader(probeBuf[:n]), req.Body)
 	}
 
-	sse, err := setupSSEWrite(withBucketDefaultSSE(req.Bucket, req.SSE))
+	sse, err := setupSSEWrite(requestContext(req.Ctx), sseTarget{bucket: req.Bucket, key: req.Key}, withBucketDefaultSSE(req.Bucket, req.SSE))
 	if err != nil {
 		return nil, err
 	}
@@ -232,4 +232,11 @@ func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 		ChecksumAlgorithm: req.ChecksumAlgorithm,
 		ChecksumValue:     req.ChecksumValue,
 	}, nil
+}
+
+func requestContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }

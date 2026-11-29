@@ -1,6 +1,7 @@
 package object
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"time"
@@ -88,7 +89,7 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 
 	var reader io.Reader = io.LimitReader(srcReader, length)
 
-	encParams, keySalt, encErr := uploadPartEncryptParams(header, &UploadPartRequest{
+	encParams, keySalt, encErr := uploadPartEncryptParams(context.Background(), header, &UploadPartRequest{
 		PartNumber: req.PartNumber,
 		SSE:        req.DstSSE,
 	})

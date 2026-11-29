@@ -2,6 +2,7 @@ package sse
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/config"
@@ -9,7 +10,7 @@ import (
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
-func TestKeyringBootstrapAndRotate(t *testing.T) {
+func TestKeyringBootstrap(t *testing.T) {
 	tests := []struct {
 		name string
 		fn   func(t *testing.T)
@@ -21,15 +22,16 @@ func TestKeyringBootstrapAndRotate(t *testing.T) {
 				if err := Bootstrap(master); err != nil {
 					t.Fatalf("bootstrap: %v", err)
 				}
-				id, k, err := ActiveKey()
+				k, err := KeyBytes("")
 				if err != nil {
-					t.Fatalf("active: %v", err)
-				}
-				if id != defaultKeyID {
-					t.Fatalf("id=%q", id)
+					t.Fatalf("default key: %v", err)
 				}
 				if !bytes.Equal(k, master) {
 					t.Fatal("master mismatch")
+				}
+				keys, err := List()
+				if err != nil || len(keys) != 1 || keys[0].ID != defaultKeyID {
+					t.Fatalf("list=%+v err=%v", keys, err)
 				}
 			},
 		},
@@ -39,48 +41,32 @@ func TestKeyringBootstrapAndRotate(t *testing.T) {
 				if err := Bootstrap(nil); err != nil {
 					t.Fatalf("bootstrap: %v", err)
 				}
-				if _, _, err := ActiveKey(); err == nil {
-					t.Fatal("expected no active key")
+				if _, err := KeyBytes(defaultKeyID); !errors.Is(err, ErrKeyNotFound) {
+					t.Fatalf("err=%v want ErrKeyNotFound", err)
 				}
 			},
 		},
 		{
-			name: "rotate-keeps-old-key-readable",
+			name: "bootstrap-replaces-changed-master",
 			fn: func(t *testing.T) {
-				master := bytes.Repeat([]byte{7}, 32)
-				if err := Bootstrap(master); err != nil {
+				if err := Bootstrap(bytes.Repeat([]byte{7}, 32)); err != nil {
 					t.Fatalf("bootstrap: %v", err)
 				}
-				newID, err := Rotate()
-				if err != nil {
-					t.Fatalf("rotate: %v", err)
+				next := bytes.Repeat([]byte{8}, 32)
+				if err := Bootstrap(next); err != nil {
+					t.Fatalf("second bootstrap: %v", err)
 				}
-				if newID == defaultKeyID {
-					t.Fatal("expected new id")
-				}
-				id, _, err := ActiveKey()
-				if err != nil || id != newID {
-					t.Fatalf("active=%q err=%v", id, err)
-				}
-				old, err := KeyBytes(defaultKeyID)
-				if err != nil || !bytes.Equal(old, master) {
-					t.Fatalf("default key lost: err=%v", err)
-				}
-				keys, err := List()
-				if err != nil || len(keys) != 2 {
-					t.Fatalf("list err=%v len=%d", err, len(keys))
+				k, err := KeyBytes(defaultKeyID)
+				if err != nil || !bytes.Equal(k, next) {
+					t.Fatalf("default key not updated: err=%v", err)
 				}
 			},
 		},
 		{
-			name: "set-active-unknown",
+			name: "unknown-key",
 			fn: func(t *testing.T) {
-				master := bytes.Repeat([]byte{3}, 32)
-				if err := Bootstrap(master); err != nil {
-					t.Fatalf("bootstrap: %v", err)
-				}
-				if err := SetActive("does-not-exist"); err == nil {
-					t.Fatal("expected error")
+				if _, err := KeyBytes("does-not-exist"); !errors.Is(err, ErrKeyNotFound) {
+					t.Fatalf("err=%v want ErrKeyNotFound", err)
 				}
 			},
 		},
@@ -114,9 +100,9 @@ func TestKeyringStoredCiphertext(t *testing.T) {
 		t.Fatal("keyring stored the raw key material in cleartext")
 	}
 
-	_, k, err := ActiveKey()
+	k, err := KeyBytes(defaultKeyID)
 	if err != nil {
-		t.Fatalf("active: %v", err)
+		t.Fatalf("key bytes: %v", err)
 	}
 	if !bytes.Equal(k, master) {
 		t.Fatal("unwrapped key does not match the master")

@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"errors"
 	"io"
@@ -294,7 +295,7 @@ func TestPartsSealedWithoutKeySaltStayReadable(t *testing.T) {
 
 			legacyBody, saltedBody := randBytes(t, 900), randBytes(t, 700)
 
-			uploadKey, err := uploadPartKey(header, &UploadPartRequest{PartNumber: 1, SSE: sse})
+			uploadKey, err := uploadPartKey(context.Background(), header, &UploadPartRequest{PartNumber: 1, SSE: sse})
 			if err != nil {
 				t.Fatalf("uploadPartKey: %v", err)
 			}

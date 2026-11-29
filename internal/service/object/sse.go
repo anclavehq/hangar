@@ -1,14 +1,15 @@
 package object
 
 import (
+	"context"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/storage"
 	"github.com/sowahq/hangar/pkg/crypto"
@@ -20,12 +21,14 @@ const (
 	SSEAlgoC    = "AES256-C"
 	SSEAlgoKMS  = "aws:kms"
 
-	hkdfInfoS3   = "hangar-sse-s3"
-	hkdfInfoKMS  = "hangar-sse-kms"
 	hkdfInfoC    = "hangar-sse-c"
 	hkdfInfoPart = "hangar-sse-part"
 
 	partKeySaltLen = 16
+
+	objectARNContextKey = "aws:s3:arn"
+	objectARNPrefix     = "arn:aws:s3:::"
+	keyCheckAADInfo     = "hangar-sse-key-check-v1"
 )
 
 var partNoncePrefixSource = randomNoncePrefix
@@ -53,7 +56,10 @@ var (
 	ErrSSEKMSKeyNotFound         = sse.ErrKMSKeyNotFound
 	ErrSSEKMSKeyDisabled         = sse.ErrKMSKeyDisabled
 	ErrSSEKMSKeyIDInvalid        = sse.ErrKMSKeyIDInvalid
+	ErrSSEKMSUnavailable         = sse.ErrKMSUnavailable
 	ErrSSEContextInvalid         = errors.New("sse encryption context must be a base64-encoded JSON object")
+	ErrSSEDataKeyMismatch        = errors.New("sse data key does not open for this object")
+	ErrSSEObjectLocationUnknown  = errors.New("sse object read without its bucket")
 )
 
 type SSERequest struct {
@@ -120,44 +126,68 @@ func ParseCustomerKey(b64Key, md5Header string) ([]byte, string, error) {
 	return key, md5Header, nil
 }
 
-func resolveSSEKey(id string) ([]byte, error) {
-	master, err := sse.KeyBytes(id)
-	if err != nil || len(master) == 0 {
-		if bsErr := sse.Bootstrap(config.MasterKey()); bsErr != nil {
-			return nil, ErrSSEMasterKeyMissing
-		}
-		master, err = sse.KeyBytes(id)
-		if err != nil || len(master) == 0 {
-			return nil, ErrSSEMasterKeyMissing
-		}
-	}
-	return master, nil
-}
-
 func kmsError(err error) error {
-	if errors.Is(err, sse.ErrKeyringMasterMissing) {
+	switch {
+	case errors.Is(err, sse.ErrKeyringMasterMissing):
 		return ErrSSEMasterKeyMissing
+	case errors.Is(err, sse.ErrKMSDecryptFailed):
+		return fmt.Errorf("%w: %v", ErrSSEDataKeyMismatch, err)
 	}
 	return err
 }
 
-func resolveKMSKey(id string) ([]byte, error) {
-	material, err := sse.KMSKeyMaterial(id)
-	if err != nil {
-		return nil, kmsError(err)
+func encryptionContext(bucketName, key, userContext string) ([]byte, error) {
+	pairs := map[string]string{}
+	if userContext != "" {
+		decoded, err := base64.StdEncoding.DecodeString(userContext)
+		if err != nil {
+			return nil, ErrSSEContextInvalid
+		}
+		if err := json.Unmarshal(decoded, &pairs); err != nil || pairs == nil {
+			return nil, ErrSSEContextInvalid
+		}
 	}
-	return material, nil
+
+	pairs[objectARNContextKey] = objectARNPrefix + bucketName + "/" + key
+
+	canonical, err := json.Marshal(pairs)
+	if err != nil {
+		return nil, fmt.Errorf("encode encryption context: %w", err)
+	}
+	return canonical, nil
 }
 
-func newSSEKMSParams(req *SSERequest) (*ssePutCtx, error) {
-	id, material, err := sse.ResolveKMSKeyForWrite(req.KMSKeyID)
+func keyCheckAAD(encCtx []byte) []byte {
+	aad := make([]byte, 0, len(keyCheckAADInfo)+1+len(encCtx))
+	aad = append(aad, keyCheckAADInfo...)
+	aad = append(aad, 0)
+	return append(aad, encCtx...)
+}
+
+type sseTarget struct {
+	bucket string
+	key    string
+}
+
+func newEnvelopeParams(ctx context.Context, target sseTarget, req *SSERequest) (*ssePutCtx, error) {
+	keyID, userContext := "", ""
+	if req.Algorithm == SSEAlgoKMS {
+		keyID, userContext = req.KMSKeyID, req.Context
+	}
+
+	encCtx, err := encryptionContext(target.bucket, target.key, userContext)
+	if err != nil {
+		return nil, err
+	}
+
+	dk, resolvedID, err := sse.GenerateDataKey(ctx, keyID, encCtx)
 	if err != nil {
 		return nil, kmsError(err)
 	}
 
-	salt := make([]byte, crypto.SaltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, fmt.Errorf("salt rand: %w", err)
+	keyCheck, err := crypto.EnvelopeSeal(dk.Plaintext, nil, keyCheckAAD(encCtx))
+	if err != nil {
+		return nil, fmt.Errorf("seal key check: %w", err)
 	}
 
 	noncePrefix := make([]byte, crypto.NoncePrefixLen)
@@ -165,71 +195,64 @@ func newSSEKMSParams(req *SSERequest) (*ssePutCtx, error) {
 		return nil, fmt.Errorf("nonce rand: %w", err)
 	}
 
-	key, err := crypto.DeriveKey(material, salt, []byte(hkdfInfoKMS))
-	if err != nil {
-		return nil, fmt.Errorf("derive kms object key: %w", err)
+	p := &ssePutCtx{
+		algo:        req.Algorithm,
+		noncePrefix: noncePrefix,
+		keyID:       resolvedID,
+		sealedKey:   dk.Sealed,
+		keyVersion:  dk.Version,
+		keyCheck:    keyCheck,
+		encParams:   &storage.EncryptParams{Key: dk.Plaintext, NoncePrefix: noncePrefix, PartNumber: 1},
 	}
-
-	return &ssePutCtx{
-		algo:             SSEAlgoKMS,
-		salt:             salt,
-		noncePrefix:      noncePrefix,
-		keyID:            id,
-		context:          req.Context,
-		bucketKeyEnabled: req.BucketKeyEnabled,
-		encParams:        &storage.EncryptParams{Key: key, NoncePrefix: noncePrefix, PartNumber: 1},
-	}, nil
+	if req.Algorithm == SSEAlgoKMS {
+		p.context = req.Context
+		p.bucketKeyEnabled = req.BucketKeyEnabled
+	}
+	return p, nil
 }
 
-type sseS3Params struct {
-	key, salt, noncePrefix []byte
-	keyID                  string
+type envelopeKey struct {
+	bucket  string
+	key     string
+	keyID   string
+	sealed  []byte
+	check   []byte
+	userCtx string
 }
 
-func newSSES3Params() (*sseS3Params, error) {
-	id, master, err := sse.ActiveKey()
+func openEnvelopeKey(ctx context.Context, e envelopeKey) ([]byte, error) {
+	if e.bucket == "" {
+		return nil, ErrSSEObjectLocationUnknown
+	}
+
+	encCtx, err := encryptionContext(e.bucket, e.key, e.userCtx)
 	if err != nil {
-		if bsErr := sse.Bootstrap(config.MasterKey()); bsErr != nil {
-			return nil, ErrSSEMasterKeyMissing
-		}
-		id, master, err = sse.ActiveKey()
-		if err != nil || len(master) == 0 {
-			return nil, ErrSSEMasterKeyMissing
-		}
-	}
-	if len(master) == 0 {
-		return nil, ErrSSEMasterKeyMissing
+		return nil, err
 	}
 
-	salt := make([]byte, crypto.SaltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, fmt.Errorf("salt rand: %w", err)
-	}
-
-	noncePrefix := make([]byte, crypto.NoncePrefixLen)
-	if _, err := rand.Read(noncePrefix); err != nil {
-		return nil, fmt.Errorf("nonce rand: %w", err)
-	}
-
-	key, err := crypto.DeriveKey(master, salt, []byte(hkdfInfoS3))
+	dek, err := sse.OpenDataKey(ctx, e.keyID, e.sealed, encCtx)
 	if err != nil {
-		return nil, fmt.Errorf("derive: %w", err)
+		return nil, kmsError(err)
 	}
 
-	return &sseS3Params{key: key, salt: salt, noncePrefix: noncePrefix, keyID: id}, nil
+	if _, err := crypto.EnvelopeOpen(dek, e.check, keyCheckAAD(encCtx)); err != nil {
+		return nil, fmt.Errorf("%w: %s/%s", ErrSSEDataKeyMismatch, e.bucket, e.key)
+	}
+	return dek, nil
+}
+
+func metadataEnvelopeKey(m *storage.Metadatas) envelopeKey {
+	return envelopeKey{bucket: m.Bucket, key: m.Key, keyID: m.SSEKeyID, sealed: m.SSESealedKey, check: m.SSEKeyCheck, userCtx: m.SSEContext}
+}
+
+func multipartEnvelopeKey(h *storage.MultipartHeader) envelopeKey {
+	return envelopeKey{bucket: h.Bucket, key: h.Key, keyID: h.SSEKeyID, sealed: h.SSESealedKey, check: h.SSEKeyCheck, userCtx: h.SSEContext}
 }
 
 func NewSSEParams(req *SSERequest) (key []byte, salt, noncePrefix []byte, customerMD5 string, err error) {
 	switch req.Algorithm {
 	case SSEAlgoNone:
 		return nil, nil, nil, "", nil
-
-	case SSEAlgoS3:
-		p, err := newSSES3Params()
-		if err != nil {
-			return nil, nil, nil, "", err
-		}
-		return p.key, p.salt, p.noncePrefix, "", nil
 
 	case SSEAlgoC:
 		if len(req.CustomerKey) != crypto.KeySize {
@@ -265,6 +288,10 @@ type ssePutCtx struct {
 	keyID          string
 	encParams      *storage.EncryptParams
 
+	sealedKey  []byte
+	keyVersion int64
+	keyCheck   []byte
+
 	context          string
 	bucketKeyEnabled bool
 }
@@ -287,26 +314,32 @@ func (p *ssePutCtx) applyTo(m *storage.Metadatas) {
 	m.SSEKeyID = p.keyID
 	m.SSEContext = p.context
 	m.SSEBucketKeyEnabled = p.bucketKeyEnabled
+	m.SSESealedKey = p.sealedKey
+	m.SSEKeyVersion = p.keyVersion
+	m.SSEKeyCheck = p.keyCheck
 }
 
-func setupSSEWrite(req *SSERequest) (*ssePutCtx, error) {
+func (p *ssePutCtx) applyToMultipart(h *storage.MultipartHeader) {
+	h.SSEAlgorithm = p.algo
+	h.SSECustomerKeyMD5 = p.customerKeyMD5
+	h.SSESalt = p.salt
+	h.SSENoncePrefix = p.noncePrefix
+	h.SSEKeyID = p.keyID
+	h.SSEContext = p.context
+	h.SSEBucketKeyEnabled = p.bucketKeyEnabled
+	h.SSESealedKey = p.sealedKey
+	h.SSEKeyVersion = p.keyVersion
+	h.SSEKeyCheck = p.keyCheck
+}
+
+func setupSSEWrite(ctx context.Context, target sseTarget, req *SSERequest) (*ssePutCtx, error) {
 	if req == nil || req.Algorithm == SSEAlgoNone {
 		return &ssePutCtx{algo: SSEAlgoNone}, nil
 	}
 
 	switch req.Algorithm {
-	case SSEAlgoS3:
-		p, err := newSSES3Params()
-		if err != nil {
-			return nil, err
-		}
-		return &ssePutCtx{
-			algo:        SSEAlgoS3,
-			salt:        p.salt,
-			noncePrefix: p.noncePrefix,
-			keyID:       p.keyID,
-			encParams:   &storage.EncryptParams{Key: p.key, NoncePrefix: p.noncePrefix, PartNumber: 1},
-		}, nil
+	case SSEAlgoS3, SSEAlgoKMS:
+		return newEnvelopeParams(ctx, target, req)
 
 	case SSEAlgoC:
 		key, salt, np, md5sum, err := NewSSEParams(req)
@@ -320,9 +353,6 @@ func setupSSEWrite(req *SSERequest) (*ssePutCtx, error) {
 			customerKeyMD5: md5sum,
 			encParams:      &storage.EncryptParams{Key: key, NoncePrefix: np, PartNumber: 1},
 		}, nil
-
-	case SSEAlgoKMS:
-		return newSSEKMSParams(req)
 	}
 
 	return nil, ErrSSEAlgorithmInvalid
@@ -336,29 +366,15 @@ func ResolveReadKey(m *storage.Metadatas, req *SSERequest) ([]byte, error) {
 		}
 		return nil, nil
 
-	case SSEAlgoS3:
+	case SSEAlgoS3, SSEAlgoKMS:
 		if req != nil && req.Algorithm == SSEAlgoC {
 			return nil, ErrSSECustomerForS3Object
 		}
 
-		master, err := resolveSSEKey(m.SSEKeyID)
-		if err != nil {
-			return nil, err
+		if len(m.SSESealedKey) == 0 {
+			return legacyObjectKey(m.SSEAlgorithm, m.SSEKeyID, m.SSESalt)
 		}
-
-		return crypto.DeriveKey(master, m.SSESalt, []byte(hkdfInfoS3))
-
-	case SSEAlgoKMS:
-		if req != nil && req.Algorithm == SSEAlgoC {
-			return nil, ErrSSECustomerForS3Object
-		}
-
-		material, err := resolveKMSKey(m.SSEKeyID)
-		if err != nil {
-			return nil, err
-		}
-
-		return crypto.DeriveKey(material, m.SSESalt, []byte(hkdfInfoKMS))
+		return openEnvelopeKey(context.Background(), metadataEnvelopeKey(m))
 
 	case SSEAlgoC:
 		if req == nil || req.Algorithm != SSEAlgoC {
@@ -383,12 +399,12 @@ func ResolveReadKey(m *storage.Metadatas, req *SSERequest) ([]byte, error) {
 	return nil, ErrSSEAlgorithmInvalid
 }
 
-func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest) (*storage.EncryptParams, []byte, error) {
+func uploadPartEncryptParams(ctx context.Context, h *storage.MultipartHeader, req *UploadPartRequest) (*storage.EncryptParams, []byte, error) {
 	if h.SSEAlgorithm == SSEAlgoNone {
 		return nil, nil, nil
 	}
 
-	uploadKey, err := uploadPartKey(h, req)
+	uploadKey, err := uploadPartKey(ctx, h, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -411,29 +427,17 @@ func uploadPartEncryptParams(h *storage.MultipartHeader, req *UploadPartRequest)
 	return &storage.EncryptParams{Key: key, NoncePrefix: noncePrefix, PartNumber: uint16(req.PartNumber)}, keySalt, nil
 }
 
-func uploadPartKey(h *storage.MultipartHeader, req *UploadPartRequest) ([]byte, error) {
+func uploadPartKey(ctx context.Context, h *storage.MultipartHeader, req *UploadPartRequest) ([]byte, error) {
 	switch h.SSEAlgorithm {
-	case SSEAlgoS3:
-		master, err := resolveSSEKey(h.SSEKeyID)
-		if err != nil {
-			return nil, err
+	case SSEAlgoS3, SSEAlgoKMS:
+		if len(h.SSESealedKey) == 0 {
+			key, err := legacyObjectKey(h.SSEAlgorithm, h.SSEKeyID, h.SSESalt)
+			if err != nil {
+				return nil, fmt.Errorf("upload key for %s: %w", h.UploadID, err)
+			}
+			return key, nil
 		}
-		key, err := crypto.DeriveKey(master, h.SSESalt, []byte(hkdfInfoS3))
-		if err != nil {
-			return nil, fmt.Errorf("derive: %w", err)
-		}
-		return key, nil
-
-	case SSEAlgoKMS:
-		material, err := resolveKMSKey(h.SSEKeyID)
-		if err != nil {
-			return nil, err
-		}
-		key, err := crypto.DeriveKey(material, h.SSESalt, []byte(hkdfInfoKMS))
-		if err != nil {
-			return nil, fmt.Errorf("derive: %w", err)
-		}
-		return key, nil
+		return openEnvelopeKey(ctx, multipartEnvelopeKey(h))
 
 	case SSEAlgoC:
 		if req.SSE == nil || req.SSE.Algorithm != SSEAlgoC {

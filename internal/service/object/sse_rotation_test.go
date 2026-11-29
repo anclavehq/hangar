@@ -2,6 +2,7 @@ package object
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"testing"
 
@@ -19,12 +20,12 @@ func TestSSES3ReadAfterRotation(t *testing.T) {
 		t.Fatalf("put obj1: %v", err)
 	}
 
-	newID, err := sse.Rotate()
+	rotated, err := sse.RotateKey(context.Background(), sse.DefaultKeyID())
 	if err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
-	if newID == "" {
-		t.Fatal("empty new key id")
+	if rotated.LatestVersion != 2 {
+		t.Fatalf("latest version=%d want 2", rotated.LatestVersion)
 	}
 
 	body2 := randBytes(t, 800)

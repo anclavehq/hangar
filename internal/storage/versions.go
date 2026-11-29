@@ -55,7 +55,7 @@ func GetObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to read version: %w", err)
 	}
-	m, err := DecodeMetadata(data)
+	m, err := decodeBucketMetadata(bucket, data)
 	if err != nil {
 		return nil, fmt.Errorf("version %s/%s@%s: %w", bucket, key, versionID, err)
 	}
@@ -79,7 +79,7 @@ func ListObjectVersions(bucket, key string) ([]*Metadatas, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		m, err := DecodeMetadata(iter.Value())
+		m, err := decodeBucketMetadata(bucket, iter.Value())
 		if err != nil {
 			continue
 		}
@@ -126,7 +126,7 @@ func DeleteObjectVersion(bucket, key, versionID string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to read version: %w", err)
 	}
-	m, err := DecodeMetadata(data)
+	m, err := decodeBucketMetadata(bucket, data)
 	if err != nil {
 		return nil, fmt.Errorf("version %s/%s@%s: %w", bucket, key, versionID, err)
 	}
@@ -162,7 +162,7 @@ func ScanObjectVersionGroups(bucket string, cursor []byte, limit int, visit func
 			break
 		}
 
-		m, err := DecodeMetadata(iter.Value())
+		m, err := decodeBucketMetadata(bucket, iter.Value())
 		if err != nil {
 			continue
 		}
@@ -203,7 +203,7 @@ func ScanBucketVersions(bucket string) ([]*Metadatas, [][]byte, error) {
 		if !bytes.HasPrefix(iter.Key(), prefix) {
 			break
 		}
-		m, err := DecodeMetadata(iter.Value())
+		m, err := decodeBucketMetadata(bucket, iter.Value())
 		if err != nil {
 			continue
 		}

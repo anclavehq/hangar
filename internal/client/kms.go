@@ -45,6 +45,14 @@ func (c *Client) DisableKMSKey(id string) (*sse.KMSKey, error) {
 	return c.kmsKeyRequest("POST", "/admin/kms/keys/"+url.PathEscape(id)+"/disable", nil)
 }
 
+func (c *Client) GetKMSKey(id string) (*sse.KMSKey, error) {
+	return c.kmsKeyRequest("GET", "/admin/kms/keys/"+url.PathEscape(id), nil)
+}
+
+func (c *Client) RotateKMSKey(id string) (*sse.KMSKey, error) {
+	return c.kmsKeyRequest("POST", "/admin/kms/keys/"+url.PathEscape(id)+"/rotate", nil)
+}
+
 func (c *Client) kmsKeyRequest(method, path string, body any) (*sse.KMSKey, error) {
 	resp, err := c.doRequest(method, path, body)
 	if err != nil {

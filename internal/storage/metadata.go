@@ -10,6 +10,8 @@ import (
 var ErrMetadataNotFound = errors.New("metadata not found")
 
 type Metadatas struct {
+	Bucket string `json:"-"`
+
 	Key            string   `json:"key"`
 	ETag           string   `json:"etag"`
 	Size           int64    `json:"size"`
@@ -34,6 +36,9 @@ type Metadatas struct {
 	SSEKeyID             string   `json:"sse_key_id,omitempty"`
 	SSEContext           string   `json:"sse_context,omitempty"`
 	SSEBucketKeyEnabled  bool     `json:"sse_bucket_key_enabled,omitempty"`
+	SSESealedKey         []byte   `json:"sse_sealed_key,omitempty"`
+	SSEKeyVersion        int64    `json:"sse_key_version,omitempty"`
+	SSEKeyCheck          []byte   `json:"sse_key_check,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 	ChecksumValue     string `json:"checksum_value,omitempty"`
@@ -78,7 +83,7 @@ func DeleteMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to delete metadata: %w", err)
 	}
-	return DecodeMetadata(data)
+	return decodeBucketMetadata(bucket, data)
 }
 
 func GetMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
@@ -89,5 +94,5 @@ func GetMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 		}
 		return nil, fmt.Errorf("failed to get metadata: %w", err)
 	}
-	return DecodeMetadata(data)
+	return decodeBucketMetadata(bucket, data)
 }

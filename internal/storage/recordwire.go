@@ -52,6 +52,9 @@ const (
 	fieldChecksumValue        protowire.Number = 31
 	fieldSSEContext           protowire.Number = 32
 	fieldSSEBucketKeyEnabled  protowire.Number = 33
+	fieldSSESealedKey         protowire.Number = 34
+	fieldSSEKeyVersion        protowire.Number = 35
+	fieldSSEKeyCheck          protowire.Number = 36
 	fieldObjectLockMode       protowire.Number = 40
 	fieldObjectLockRetain     protowire.Number = 41
 	fieldObjectLockLegalHold  protowire.Number = 42

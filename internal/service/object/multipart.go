@@ -1,6 +1,7 @@
 package object
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -126,17 +127,11 @@ func InitiateMultipart(req *InitiateMultipartRequest) (*InitiateMultipartRespons
 	}
 
 	if sseReq := withBucketDefaultSSE(req.Bucket, req.SSE); sseReq != nil && sseReq.Algorithm != SSEAlgoNone {
-		setup, sErr := setupSSEWrite(sseReq)
+		setup, sErr := setupSSEWrite(context.Background(), sseTarget{bucket: req.Bucket, key: req.Key}, sseReq)
 		if sErr != nil {
 			return nil, sErr
 		}
-		h.SSEAlgorithm = sseReq.Algorithm
-		h.SSESalt = setup.salt
-		h.SSENoncePrefix = setup.noncePrefix
-		h.SSECustomerKeyMD5 = setup.customerKeyMD5
-		h.SSEKeyID = setup.keyID
-		h.SSEContext = setup.context
-		h.SSEBucketKeyEnabled = setup.bucketKeyEnabled
+		setup.applyToMultipart(h)
 	}
 
 	if err := storage.StoreMultipartHeader(h); err != nil {
@@ -193,7 +188,7 @@ func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
 		return nil, err
 	}
 
-	encParams, keySalt, encErr := uploadPartEncryptParams(header, req)
+	encParams, keySalt, encErr := uploadPartEncryptParams(context.Background(), header, req)
 	if encErr != nil {
 		return nil, encErr
 	}
@@ -374,6 +369,9 @@ func CompleteMultipart(req *CompleteMultipartRequest) (*PutObjectResponse, error
 
 		SSEContext:          header.SSEContext,
 		SSEBucketKeyEnabled: header.SSEBucketKeyEnabled,
+		SSESealedKey:        header.SSESealedKey,
+		SSEKeyVersion:       header.SSEKeyVersion,
+		SSEKeyCheck:         header.SSEKeyCheck,
 
 		Tags:          header.Tags,
 		ObjectHeaders: header.ObjectHeaders,

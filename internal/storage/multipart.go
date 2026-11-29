@@ -35,6 +35,9 @@ type MultipartHeader struct {
 	SSEKeyID            string `json:"sse_key_id,omitempty"`
 	SSEContext          string `json:"sse_context,omitempty"`
 	SSEBucketKeyEnabled bool   `json:"sse_bucket_key_enabled,omitempty"`
+	SSESealedKey        []byte `json:"sse_sealed_key,omitempty"`
+	SSEKeyVersion       int64  `json:"sse_key_version,omitempty"`
+	SSEKeyCheck         []byte `json:"sse_key_check,omitempty"`
 
 	ChecksumAlgorithm string `json:"checksum_algorithm,omitempty"`
 

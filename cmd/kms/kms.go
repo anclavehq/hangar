@@ -7,6 +7,7 @@ import (
 
 	"github.com/sowahq/hangar/cmd/common"
 	"github.com/sowahq/hangar/internal/client"
+	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/urfave/cli/v2"
 )
 
@@ -27,6 +28,20 @@ func Commands() []*cli.Command {
 			Usage:  "List KMS keys",
 			Flags:  []cli.Flag{common.ServerFlag()},
 			Action: listKeys,
+		},
+		{
+			Name:      "show",
+			Usage:     "Show a KMS key with its status and latest version",
+			ArgsUsage: "<key-id>",
+			Flags:     []cli.Flag{common.ServerFlag()},
+			Action:    showKey,
+		},
+		{
+			Name:      "rotate",
+			Usage:     "Add a new version to a KMS key: new objects use it, existing objects stay readable",
+			ArgsUsage: "<key-id>",
+			Flags:     []cli.Flag{common.ServerFlag()},
+			Action:    rotateKey,
 		},
 		{
 			Name:      "enable",
@@ -67,31 +82,32 @@ func listKeys(c *cli.Context) error {
 	return printJSON(keys)
 }
 
+func showKey(c *cli.Context) error {
+	return keyAction(c, "show", (*client.Client).GetKMSKey)
+}
+
+func rotateKey(c *cli.Context) error {
+	return keyAction(c, "rotate", (*client.Client).RotateKMSKey)
+}
+
 func enableKey(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("key id is required")
-	}
-
-	apiClient := client.NewClient(c.String("server"))
-
-	key, err := apiClient.EnableKMSKey(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("failed to enable kms key %s: %w", c.Args().First(), err)
-	}
-
-	return printJSON(key)
+	return keyAction(c, "enable", (*client.Client).EnableKMSKey)
 }
 
 func disableKey(c *cli.Context) error {
+	return keyAction(c, "disable", (*client.Client).DisableKMSKey)
+}
+
+func keyAction(c *cli.Context, verb string, call func(*client.Client, string) (*sse.KMSKey, error)) error {
 	if c.NArg() == 0 {
 		return fmt.Errorf("key id is required")
 	}
 
 	apiClient := client.NewClient(c.String("server"))
 
-	key, err := apiClient.DisableKMSKey(c.Args().First())
+	key, err := call(apiClient, c.Args().First())
 	if err != nil {
-		return fmt.Errorf("failed to disable kms key %s: %w", c.Args().First(), err)
+		return fmt.Errorf("failed to %s kms key %s: %w", verb, c.Args().First(), err)
 	}
 
 	return printJSON(key)

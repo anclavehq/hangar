@@ -45,15 +45,51 @@ var (
 )
 
 type KMSKey struct {
-	ID          string `json:"id"`
-	Description string `json:"description,omitempty"`
-	CreatedAt   int64  `json:"created_at"`
-	Enabled     bool   `json:"enabled"`
+	ID            string `json:"id"`
+	Description   string `json:"description,omitempty"`
+	CreatedAt     int64  `json:"created_at,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	LatestVersion int64  `json:"latest_version,omitempty"`
 }
 
 type storedKMSKey struct {
 	KMSKey
-	Material []byte `json:"material"`
+	Material []byte             `json:"material"`
+	Versions []storedKMSVersion `json:"versions,omitempty"`
+}
+
+type storedKMSVersion struct {
+	Version   int64  `json:"version"`
+	Material  []byte `json:"material"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+const firstKMSKeyVersion int64 = 1
+
+func (k *storedKMSKey) latestVersion() int64 {
+	if len(k.Versions) == 0 {
+		return firstKMSKeyVersion
+	}
+	return k.Versions[len(k.Versions)-1].Version
+}
+
+func (k *storedKMSKey) versionMaterial(version int64) ([]byte, error) {
+	if version == firstKMSKeyVersion {
+		return unwrapKeyBytes(k.Material)
+	}
+
+	for _, v := range k.Versions {
+		if v.Version == version {
+			return unwrapKeyBytes(v.Material)
+		}
+	}
+	return nil, fmt.Errorf("%w: %s has no version %d", ErrKMSDecryptFailed, k.ID, version)
+}
+
+func (k *storedKMSKey) info() *KMSKey {
+	out := k.KMSKey
+	out.LatestVersion = k.latestVersion()
+	return &out
 }
 
 func ValidateKMSKeyID(id string) error {
@@ -119,7 +155,7 @@ func CreateKMSKey(id, description string) (*KMSKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stored.KMSKey, nil
+	return stored.info(), nil
 }
 
 func ListKMSKeys() ([]KMSKey, error) {
@@ -140,7 +176,7 @@ func ListKMSKeys() ([]KMSKey, error) {
 		if err := json.Unmarshal(iter.Value(), &k); err != nil {
 			return nil, fmt.Errorf("decode kms key %s: %w", iter.Key(), err)
 		}
-		out = append(out, k.KMSKey)
+		out = append(out, *k.info())
 	}
 	return out, nil
 }
@@ -154,45 +190,67 @@ func DisableKMSKey(id string) (*KMSKey, error) {
 }
 
 func KMSKeyMaterial(id string) ([]byte, error) {
-	k, err := loadKMSKey(id)
+	k, err := usableKMSKey(id)
 	if err != nil {
 		return nil, err
 	}
-	if !k.Enabled {
-		return nil, fmt.Errorf("%w: %s", ErrKMSKeyDisabled, id)
-	}
-	return unwrapKeyBytes(k.Material)
+	return k.versionMaterial(firstKMSKeyVersion)
 }
 
-func ResolveKMSKeyForWrite(id string) (string, []byte, error) {
-	if id == "" {
-		id = DefaultKMSKeyID
-	}
-
-	material, err := KMSKeyMaterial(id)
-	if err == nil || id != DefaultKMSKeyID || !errors.Is(err, ErrKMSKeyNotFound) {
-		return id, material, err
-	}
-
-	material, err = ensureDefaultKMSKey()
-	return id, material, err
-}
-
-func ensureDefaultKMSKey() ([]byte, error) {
+func RotateKMSKey(id string) (*KMSKey, error) {
 	kmsMu.Lock()
 	defer kmsMu.Unlock()
 
-	k, err := loadKMSKey(DefaultKMSKeyID)
-	if errors.Is(err, ErrKMSKeyNotFound) {
-		k, err = createDefaultKMSKey()
+	k, err := loadOrCreateDefaultKMSKey(id)
+	if err != nil {
+		return nil, err
+	}
+
+	material := make([]byte, crypto.KeySize)
+	if _, err := rand.Read(material); err != nil {
+		return nil, fmt.Errorf("kms key material rand: %w", err)
+	}
+
+	wrapped, err := wrapKeyBytes(material)
+	if err != nil {
+		return nil, err
+	}
+
+	k.Versions = append(k.Versions, storedKMSVersion{Version: k.latestVersion() + 1, Material: wrapped, CreatedAt: time.Now().UnixMilli()})
+	if err := putKMSKey(k); err != nil {
+		return nil, err
+	}
+	return k.info(), nil
+}
+
+func usableKMSKey(id string) (*storedKMSKey, error) {
+	k, err := loadKMSKey(id)
+	if errors.Is(err, ErrKMSKeyNotFound) && id == DefaultKMSKeyID {
+		k, err = ensureDefaultKMSKey()
 	}
 	if err != nil {
 		return nil, err
 	}
+
 	if !k.Enabled {
-		return nil, fmt.Errorf("%w: %s", ErrKMSKeyDisabled, DefaultKMSKeyID)
+		return nil, fmt.Errorf("%w: %s", ErrKMSKeyDisabled, id)
 	}
-	return unwrapKeyBytes(k.Material)
+	return k, nil
+}
+
+func ensureDefaultKMSKey() (*storedKMSKey, error) {
+	kmsMu.Lock()
+	defer kmsMu.Unlock()
+
+	return loadOrCreateDefaultKMSKey(DefaultKMSKeyID)
+}
+
+func loadOrCreateDefaultKMSKey(id string) (*storedKMSKey, error) {
+	k, err := loadKMSKey(id)
+	if errors.Is(err, ErrKMSKeyNotFound) && id == DefaultKMSKeyID {
+		return createDefaultKMSKey()
+	}
+	return k, err
 }
 
 func updateKMSKey(id string, apply func(*KMSKey)) (*KMSKey, error) {
@@ -208,7 +266,9 @@ func updateKMSKey(id string, apply func(*KMSKey)) (*KMSKey, error) {
 	if err := putKMSKey(k); err != nil {
 		return nil, err
 	}
-	return &k.KMSKey, nil
+
+	dataKeys.purge()
+	return k.info(), nil
 }
 
 func createDefaultKMSKey() (*storedKMSKey, error) {

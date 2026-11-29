@@ -14,22 +14,15 @@ func Commands() []*cli.Command {
 	return []*cli.Command{
 		{
 			Name:   "list",
-			Usage:  "List SSE-S3 encryption keys",
+			Usage:  "Show the KMS default key used by SSE-S3 and the legacy SSE-S3 keyring",
 			Flags:  []cli.Flag{common.ServerFlag()},
 			Action: listKeys,
 		},
 		{
 			Name:   "rotate",
-			Usage:  "Generate a new active SSE-S3 key",
+			Usage:  "Rotate the KMS default key used by SSE-S3",
 			Flags:  []cli.Flag{common.ServerFlag()},
 			Action: rotateKey,
-		},
-		{
-			Name:      "activate",
-			Usage:     "Set an existing SSE-S3 key as active",
-			ArgsUsage: "<key-id>",
-			Flags:     []cli.Flag{common.ServerFlag()},
-			Action:    activateKey,
 		},
 	}
 }
@@ -51,21 +44,6 @@ func rotateKey(c *cli.Context) error {
 	out, err := apiClient.RotateSSEKey()
 	if err != nil {
 		return fmt.Errorf("failed to rotate sse key: %w", err)
-	}
-
-	return printJSON(out)
-}
-
-func activateKey(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("key id is required")
-	}
-
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.ActivateSSEKey(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("failed to activate sse key: %w", err)
 	}
 
 	return printJSON(out)

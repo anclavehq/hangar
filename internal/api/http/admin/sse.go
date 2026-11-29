@@ -1,38 +1,32 @@
 package admin
 
 import (
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/gofiber/fiber/v2"
 )
 
 func ListSSEKeys(c *fiber.Ctx) error {
-	keys, err := sse.List()
+	defaultKey, err := sse.KeyStatus(c.UserContext(), sse.DefaultKeyID())
+	if err != nil {
+		return kmsError(c, err)
+	}
+
+	legacy, err := sse.List()
 	if err != nil {
 		return response.InternalError(c, err)
 	}
-	return response.JSON(c, fiber.Map{"keys": keys})
+	return response.JSON(c, fiber.Map{"default_key": defaultKey, "keys": legacy})
 }
 
 func RotateSSEKey(c *fiber.Ctx) error {
-	id, err := sse.Rotate()
+	id := sse.DefaultKeyID()
+	key, err := sse.RotateKey(c.UserContext(), id)
 
-	recordAdmin(c, "sse.rotate", "sse_key", id, err)
-
-	if err != nil {
-		return response.InternalError(c, err)
-	}
-	return response.JSON(c, fiber.Map{"active_key_id": id})
-}
-
-func ActivateSSEKey(c *fiber.Ctx) error {
-	id := c.Params("id")
-	err := sse.SetActive(id)
-
-	recordAdmin(c, "sse.activate", "sse_key", id, err)
+	recordAdmin(c, "sse.rotate", "kms_key", id, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return kmsError(c, err)
 	}
-	return response.JSON(c, fiber.Map{"active_key_id": id})
+	return response.JSON(c, fiber.Map{"active_key_id": key.ID, "latest_version": key.LatestVersion})
 }

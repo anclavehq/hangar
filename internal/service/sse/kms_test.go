@@ -2,6 +2,7 @@ package sse
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"regexp"
 	"testing"
@@ -169,7 +170,10 @@ func TestKMSKeyUnknown(t *testing.T) {
 		{name: "enable", fn: func() error { _, err := EnableKMSKey("missing"); return err }},
 		{name: "disable", fn: func() error { _, err := DisableKMSKey("missing"); return err }},
 		{name: "material", fn: func() error { _, err := KMSKeyMaterial("missing"); return err }},
-		{name: "write with named key", fn: func() error { _, _, err := ResolveKMSKeyForWrite("missing"); return err }},
+		{name: "write with named key", fn: func() error {
+			_, err := LocalBackend{}.GenerateDataKey(context.Background(), "missing", nil)
+			return err
+		}},
 	}
 
 	for _, tt := range tests {
@@ -204,18 +208,15 @@ func TestListKMSKeys(t *testing.T) {
 	}
 }
 
-func TestResolveKMSKeyForWriteDefault(t *testing.T) {
+func TestDefaultKMSKeyCreatedOnFirstUse(t *testing.T) {
 	setupKMS(t)
 
-	id, first, err := ResolveKMSKeyForWrite("")
+	first, err := KMSKeyMaterial(DefaultKMSKeyID)
 	if err != nil {
 		t.Fatalf("first resolve: %v", err)
 	}
-	if id != DefaultKMSKeyID {
-		t.Fatalf("id=%q want %q", id, DefaultKMSKeyID)
-	}
 
-	_, second, err := ResolveKMSKeyForWrite(DefaultKMSKeyID)
+	second, err := KMSKeyMaterial(DefaultKMSKeyID)
 	if err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
@@ -231,20 +232,20 @@ func TestResolveKMSKeyForWriteDefault(t *testing.T) {
 	if _, err := DisableKMSKey(DefaultKMSKeyID); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
-	if _, _, err := ResolveKMSKeyForWrite(""); !errors.Is(err, ErrKMSKeyDisabled) {
+	if _, err := KMSKeyMaterial(DefaultKMSKeyID); !errors.Is(err, ErrKMSKeyDisabled) {
 		t.Fatalf("disabled default err=%v want ErrKMSKeyDisabled", err)
 	}
 }
 
 func TestDefaultKMSKeyIsDerivedFromMasterKey(t *testing.T) {
 	setupKMS(t)
-	_, first, err := ResolveKMSKeyForWrite("")
+	first, err := KMSKeyMaterial(DefaultKMSKeyID)
 	if err != nil {
 		t.Fatalf("first node: %v", err)
 	}
 
 	setupKMS(t)
-	_, second, err := ResolveKMSKeyForWrite("")
+	second, err := KMSKeyMaterial(DefaultKMSKeyID)
 	if err != nil {
 		t.Fatalf("second node: %v", err)
 	}

@@ -2,32 +2,23 @@ package sse
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 )
 
 const (
 	defaultKeyID = "default"
 	keyPrefix    = "ssekr:keys:"
-	activeKey    = "ssekr:active"
 )
 
-var (
-	ErrKeyNotFound  = errors.New("sse key not found")
-	ErrNoActiveKey  = errors.New("sse keyring has no active key")
-	ErrKeyExists    = errors.New("sse key already exists")
-	ErrKeyInUse     = errors.New("sse key still referenced")
-)
+var ErrKeyNotFound = errors.New("sse key not found")
 
 type Key struct {
 	ID        string `json:"id"`
@@ -39,33 +30,9 @@ type Key struct {
 type KeyInfo struct {
 	ID        string `json:"id"`
 	CreatedAt int64  `json:"created_at"`
-	Active    bool   `json:"active"`
 }
 
 var mu sync.RWMutex
-
-const activeKeyCacheTTL = 5 * time.Second
-
-type cachedActiveKey struct {
-	db        *database.PebbleDB
-	masterKey []byte
-	id        string
-	bytes     []byte
-	loadedAt  time.Time
-}
-
-var activeKeyCache atomic.Pointer[cachedActiveKey]
-
-func (k *cachedActiveKey) isValid(db *database.PebbleDB, masterKey []byte, now time.Time) bool {
-	return k != nil &&
-		k.db == db &&
-		bytes.Equal(k.masterKey, masterKey) &&
-		now.Sub(k.loadedAt) < activeKeyCacheTTL
-}
-
-func invalidateActiveKey() {
-	activeKeyCache.Store(nil)
-}
 
 func storeKey(k *Key) error {
 	db := database.LocalStore()
@@ -113,33 +80,9 @@ func loadKey(id string) (*Key, error) {
 	return &k, nil
 }
 
-func setActiveID(id string) error {
-	db := database.LocalStore()
-	if db == nil {
-		return fmt.Errorf("database not initialized")
-	}
-	return db.Put([]byte(activeKey), []byte(id))
-}
-
-func activeID() (string, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return "", fmt.Errorf("database not initialized")
-	}
-	data, err := db.Get([]byte(activeKey))
-	if err != nil {
-		if errors.Is(err, pebble.ErrNotFound) {
-			return "", ErrNoActiveKey
-		}
-		return "", err
-	}
-	return string(data), nil
-}
-
 func Bootstrap(configMaster []byte) error {
 	mu.Lock()
 	defer mu.Unlock()
-	defer invalidateActiveKey()
 
 	if len(configMaster) == 0 {
 		return nil
@@ -163,38 +106,7 @@ func Bootstrap(configMaster []byte) error {
 		}
 	}
 
-	if _, err := activeID(); errors.Is(err, ErrNoActiveKey) {
-		return setActiveID(defaultKeyID)
-	} else if err != nil {
-		return err
-	}
-
 	return nil
-}
-
-func ActiveKey() (string, []byte, error) {
-	mu.RLock()
-	defer mu.RUnlock()
-
-	db := database.LocalStore()
-	masterKey := config.MasterKey()
-	now := time.Now()
-
-	if cached := activeKeyCache.Load(); cached.isValid(db, masterKey, now) {
-		return cached.id, append([]byte(nil), cached.bytes...), nil
-	}
-
-	id, err := activeID()
-	if err != nil {
-		return "", nil, err
-	}
-	k, err := loadKey(id)
-	if err != nil {
-		return "", nil, err
-	}
-
-	activeKeyCache.Store(&cachedActiveKey{db: db, masterKey: masterKey, id: k.ID, bytes: k.Bytes, loadedAt: now})
-	return k.ID, append([]byte(nil), k.Bytes...), nil
 }
 
 func KeyBytes(id string) ([]byte, error) {
@@ -220,8 +132,6 @@ func List() ([]KeyInfo, error) {
 		return nil, fmt.Errorf("database not initialized")
 	}
 
-	cur, _ := activeID()
-
 	iter, err := db.NewIteratorWithPrefix([]byte(keyPrefix))
 	if err != nil {
 		return nil, err
@@ -234,49 +144,7 @@ func List() ([]KeyInfo, error) {
 		if err := json.Unmarshal(iter.Value(), &k); err != nil {
 			continue
 		}
-		out = append(out, KeyInfo{ID: k.ID, CreatedAt: k.CreatedAt, Active: k.ID == cur})
+		out = append(out, KeyInfo{ID: k.ID, CreatedAt: k.CreatedAt})
 	}
 	return out, nil
-}
-
-func Rotate() (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	defer invalidateActiveKey()
-
-	id, err := newKeyID()
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	k := &Key{ID: id, Bytes: buf, CreatedAt: time.Now().UnixMilli()}
-	if err := storeKey(k); err != nil {
-		return "", err
-	}
-	if err := setActiveID(id); err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
-func SetActive(id string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	defer invalidateActiveKey()
-
-	if _, err := loadKey(id); err != nil {
-		return err
-	}
-	return setActiveID(id)
-}
-
-func newKeyID() (string, error) {
-	var buf [6]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("k-%x-%d", buf, time.Now().Unix()), nil
 }

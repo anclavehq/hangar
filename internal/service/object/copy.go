@@ -1,6 +1,7 @@
 package object
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -179,7 +180,7 @@ func reencryptCopy(req *CopyObjectRequest, dstSSE *SSERequest, info *bucket.Buck
 		return nil, err
 	}
 
-	sse, err := setupSSEWrite(dstSSE)
+	sse, err := setupSSEWrite(context.Background(), sseTarget{bucket: req.DstBucket, key: req.DstKey}, dstSSE)
 	if err != nil {
 		return nil, err
 	}

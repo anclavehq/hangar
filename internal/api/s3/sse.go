@@ -6,23 +6,23 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/storage"
-	"github.com/gofiber/fiber/v2"
 )
 
 const (
-	hdrSSEAlgorithm     = "x-amz-server-side-encryption"
-	hdrSSECAlgorithm    = "x-amz-server-side-encryption-customer-algorithm"
-	hdrSSECKey          = "x-amz-server-side-encryption-customer-key"
-	hdrSSECKeyMD5       = "x-amz-server-side-encryption-customer-key-md5"
-	hdrCopySrcCAlgo     = "x-amz-copy-source-server-side-encryption-customer-algorithm"
-	hdrCopySrcCKey      = "x-amz-copy-source-server-side-encryption-customer-key"
-	hdrCopySrcCKeyMD5   = "x-amz-copy-source-server-side-encryption-customer-key-md5"
-	hdrSSEKMSKeyID      = "x-amz-server-side-encryption-aws-kms-key-id"
-	hdrSSEContext       = "x-amz-server-side-encryption-context"
-	hdrSSEBucketKey     = "x-amz-server-side-encryption-bucket-key-enabled"
+	hdrSSEAlgorithm   = "x-amz-server-side-encryption"
+	hdrSSECAlgorithm  = "x-amz-server-side-encryption-customer-algorithm"
+	hdrSSECKey        = "x-amz-server-side-encryption-customer-key"
+	hdrSSECKeyMD5     = "x-amz-server-side-encryption-customer-key-md5"
+	hdrCopySrcCAlgo   = "x-amz-copy-source-server-side-encryption-customer-algorithm"
+	hdrCopySrcCKey    = "x-amz-copy-source-server-side-encryption-customer-key"
+	hdrCopySrcCKeyMD5 = "x-amz-copy-source-server-side-encryption-customer-key-md5"
+	hdrSSEKMSKeyID    = "x-amz-server-side-encryption-aws-kms-key-id"
+	hdrSSEContext     = "x-amz-server-side-encryption-context"
+	hdrSSEBucketKey   = "x-amz-server-side-encryption-bucket-key-enabled"
 )
 
 type fieldLookup func(name string) string
@@ -159,6 +159,10 @@ func sseErrorResponse(c *fiber.Ctx, err error, resource string) (bool, error) {
 	switch {
 	case errors.Is(err, object.ErrSSEMasterKeyMissing):
 		return true, writeError(c, fiber.StatusServiceUnavailable, "ServerSideEncryptionConfigurationNotFoundError", err.Error(), resource)
+	case errors.Is(err, object.ErrSSEKMSUnavailable):
+		return true, writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The KMS is unreachable; retry later", resource)
+	case errors.Is(err, object.ErrSSEDataKeyMismatch):
+		return true, writeError(c, fiber.StatusForbidden, "AccessDenied", "The object's data key does not open for this object", resource)
 	case errors.Is(err, object.ErrSSECustomerKeyRequired),
 		errors.Is(err, object.ErrSSECustomerOnUnencrypted),
 		errors.Is(err, object.ErrSSECustomerForS3Object):
