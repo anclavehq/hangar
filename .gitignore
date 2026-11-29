@@ -37,7 +37,8 @@ hangar
 
 # Ignore files related to Claude
 CLAUDE.md
-.claude/
+.claude/*
+!.claude/skills/
 /docs/
 bin/s3interop
 
