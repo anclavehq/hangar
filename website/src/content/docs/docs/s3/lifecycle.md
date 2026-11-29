@@ -1,9 +1,9 @@
 ---
 title: Lifecycle
-description: Expire objects after a number of days and abort stale multipart uploads, with standard S3 lifecycle rules.
+description: Expire objects, old versions and leftover delete markers, and abort stale multipart uploads, with standard S3 lifecycle rules.
 ---
 
-Lifecycle rules delete objects once they reach a given age and clean up multipart uploads that were never completed. You write the rules with any S3 client, and Hangar applies them on a schedule or when you trigger a run.
+Lifecycle rules delete objects once they reach a given age or date, clean up old versions and leftover delete markers, and abort multipart uploads that were never completed. A rule can target a key prefix, object tags and a size range. You write the rules with any S3 client, and Hangar applies them on a schedule or when you trigger a run.
 
 ## Configure rules
 
@@ -53,13 +53,18 @@ These map to `PUT`, `GET` and `DELETE` on `/:bucket?lifecycle`. The equivalent X
 </LifecycleConfiguration>
 ```
 
-A `PUT` replaces the whole configuration. It returns `400 MalformedXML` when there is no rule, when a `Status` is not `Enabled` or `Disabled`, or when a rule has neither `Expiration` nor `AbortIncompleteMultipartUpload`. `GET` on a bucket without rules returns `404 NoSuchLifecycleConfiguration`.
+A `PUT` replaces the whole configuration. `GET` on a bucket without rules returns `404 NoSuchLifecycleConfiguration`.
 
 The `hangar` CLI talks to the admin API and uses its own JSON shape:
 
 ```bash
 cat > rules.json <<'EOF'
-{"rules":[{"id":"logs","enabled":true,"prefix":"logs/","expiration_days":30,"abort_multipart_after_days":2}]}
+{"rules":[
+  {"id":"logs","enabled":true,"prefix":"logs/","expiration_days":30,"abort_multipart_after_days":2},
+  {"id":"tmp-tag","enabled":true,"tags":[{"key":"class","value":"tmp"}],"object_size_greater_than":1048576,"expiration_days":1},
+  {"id":"old-versions","enabled":true,"noncurrent_days":30,"newer_noncurrent_versions":3},
+  {"id":"markers","enabled":true,"expired_object_delete_marker":true}
+]}
 EOF
 
 hangar bucket lifecycle set --file rules.json photos
@@ -67,26 +72,52 @@ hangar bucket lifecycle get photos
 hangar bucket lifecycle delete photos
 ```
 
+Each JSON rule takes `id`, `enabled`, and any of these fields:
+
+| Field | S3 element |
+|---|---|
+| `prefix` | `Filter.Prefix`, or the top-level `Prefix` |
+| `tags`, a list of `{"key": ..., "value": ...}` | `Filter.Tag`, or every `Tag` inside `Filter.And` |
+| `object_size_greater_than`, `object_size_less_than` | `Filter.ObjectSizeGreaterThan`, `Filter.ObjectSizeLessThan` |
+| `expiration_days` | `Expiration.Days` |
+| `expiration_date`, RFC 3339 at midnight UTC | `Expiration.Date` |
+| `expired_object_delete_marker` | `Expiration.ExpiredObjectDeleteMarker` |
+| `noncurrent_days`, `newer_noncurrent_versions` | `NoncurrentVersionExpiration` |
+| `abort_multipart_after_days` | `AbortIncompleteMultipartUpload.DaysAfterInitiation` |
+
+The admin API checks rules the same way as the S3 API and returns `400` with the reason.
+
 ## Supported elements
 
 | Element | Status |
 |---|---|
-| `Rule.ID` | Supported |
+| `Rule.ID`, up to 255 characters and unique | Supported |
 | `Rule.Status` (`Enabled` / `Disabled`) | Supported |
-| `Rule.Prefix` and `Rule.Filter.Prefix` | Supported |
-| `Rule.Expiration.Days` | Supported |
-| `Rule.AbortIncompleteMultipartUpload.DaysAfterInitiation` | Supported |
-| `Filter.Tag`, `Filter.And`, `Filter.ObjectSizeGreaterThan`, `Filter.ObjectSizeLessThan` | Not supported |
-| `Expiration.Date`, `Expiration.ExpiredObjectDeleteMarker` | Not supported |
-| `NoncurrentVersionExpiration`, `Transition`, `NoncurrentVersionTransition` | Not supported |
+| `Rule.Prefix` | Supported |
+| `Filter.Prefix`, `Filter.Tag`, `Filter.ObjectSizeGreaterThan`, `Filter.ObjectSizeLessThan` | Supported |
+| `Filter.And` with a `Prefix`, several `Tag` and both size bounds | Supported |
+| `Expiration.Days`, `Expiration.Date` | Supported |
+| `Expiration.ExpiredObjectDeleteMarker` | Supported |
+| `NoncurrentVersionExpiration.NoncurrentDays`, `NoncurrentVersionExpiration.NewerNoncurrentVersions` | Supported |
+| `AbortIncompleteMultipartUpload.DaysAfterInitiation` | Supported |
+| `Transition`, `NoncurrentVersionTransition` | Not supported |
 
-Unsupported elements are ignored, not rejected. A rule that uses only `Filter.Tag` therefore matches every key; do not rely on it.
+Hangar has a single storage class, so a rule with `Transition` or `NoncurrentVersionTransition` is rejected with `400 InvalidStorageClass`, the same answer MinIO gives when a transition names a tier it does not know.
+
+A `PUT` is checked the way AWS S3 checks it:
+
+- `400 MalformedXML`: no rule, a `Status` other than `Enabled` or `Disabled`, a rule without any action, both `Prefix` and `Filter` on one rule, a `Filter` with more than one condition outside `And`, an empty `Expiration`, or `Days` together with `Date`.
+- `400 InvalidArgument`: a `Days`, `NoncurrentDays` or `DaysAfterInitiation` that is not a positive integer, a `NewerNoncurrentVersions` outside 1 to 100, a `Date` that is not at midnight UTC, `ExpiredObjectDeleteMarker` together with `Days` or `Date`, an empty or too long tag key, the same tag key twice, an `ObjectSizeGreaterThan` that is not below `ObjectSizeLessThan`, a duplicate or too long rule `ID`, or a tag or size filter on a rule with `AbortIncompleteMultipartUpload` or `ExpiredObjectDeleteMarker`.
 
 ## How rules apply
 
-- **Expiration.** Each object is matched against the enabled rules that have `Expiration.Days`. When several prefixes match, the longest prefix wins. An object is expired once its age since last write reaches that number of days.
-- **Versioned buckets.** Expiration works like a `DELETE` without `versionId`: it adds a delete marker on top of the current version and keeps older versions. Delete markers are never expired. Versions under [Object Lock](/docs/s3/object-lock/) are never removed; an expired locked object in an unversioned bucket is skipped.
-- **Stale multipart uploads.** Hangar takes the largest `DaysAfterInitiation` among the enabled rules and aborts every upload in the bucket that was started longer ago than that, whatever its key.
+An object matches a rule when its key starts with the rule prefix, it carries every tag of the rule with the same value, and its size is strictly between the size bounds that are set. A rule without a filter matches every object. When several enabled rules match, each of them applies, so the shortest delay wins.
+
+- **Expiration.** The current version expires once its age since last write reaches `Days`, or once `Date` has passed, whatever its age. In an unversioned bucket the object is deleted. In a versioned bucket expiration works like a `DELETE` without `versionId`: it adds a delete marker and keeps the older versions.
+- **Expired delete markers.** A delete marker that is the only version left of a key is removed when a matching rule sets `ExpiredObjectDeleteMarker`, or when a matching rule has `Expiration.Days` and the marker is at least that old. A marker that still hides older versions is kept.
+- **Noncurrent versions.** In a versioned bucket, a version becomes noncurrent when a newer version or a delete marker replaces it. It is deleted once it has been noncurrent for `NoncurrentDays`. With `NewerNoncurrentVersions`, that many of the newest noncurrent versions are kept whatever their age. Tag and size filters are checked against each version.
+- **Stale multipart uploads.** An upload is aborted when a rule with `DaysAfterInitiation` matches its key prefix and the upload was started at least that many days ago.
+- **Object Lock.** Versions under [Object Lock](/docs/s3/object-lock/) are never removed: a locked noncurrent version is skipped, and so is an expired locked object in an unversioned bucket.
 
 Disk space held by expired objects and aborted uploads is reclaimed afterwards by garbage collection.
 
@@ -117,15 +148,14 @@ The response reports what the pass did:
 {
   "BucketsScanned": 3,
   "ObjectsExpired": 142,
+  "DeleteMarkersRemoved": 4,
+  "NoncurrentVersionsExpired": 37,
   "MultipartsAborted": 2
 }
 ```
 
 ## Limits
 
-- Expiration only acts on current versions. Noncurrent versions and expired delete markers are not cleaned up by lifecycle; delete them by `versionId`.
-- Rules filter by key prefix only, not by tag or object size.
-- No storage-class transitions: Hangar has a single storage class.
 - In cluster mode, the scheduled pass runs on one node only, the active node with the lowest id.
 
 Next: encrypt objects at rest with [Encryption](/docs/s3/encryption/).

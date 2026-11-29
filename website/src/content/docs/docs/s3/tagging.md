@@ -78,6 +78,6 @@ aws --endpoint-url http://127.0.0.1:9000 \
 
 ## Limits
 
-- Tags are stored and returned only. Lifecycle rules do not filter on tags, and there are no tag-based access conditions.
+- Stored tags are used by [Lifecycle](/docs/s3/lifecycle/) filters. [Bucket policies](/docs/s3/bucket-policies/) can test the tag keys a request sends (`s3:RequestObjectTagKeys`), not the tags already stored on an object.
 
 Next: let browsers call the bucket directly with [CORS](/docs/s3/cors/).

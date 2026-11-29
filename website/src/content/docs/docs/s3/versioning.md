@@ -100,7 +100,6 @@ If the newest remaining version is itself a delete marker, the key stays deleted
 ## Limits
 
 - `MFA Delete` is not supported. `MfaDelete` in the request body is ignored.
-- Lifecycle rules act on current versions only. There is no `NoncurrentVersionExpiration`, so old versions stay until you delete them by `versionId`.
 - A bucket with [Object Lock](/docs/s3/object-lock/) cannot be suspended: the request gets `409 InvalidBucketState`.
 
 Next: protect versions from deletion with [Object Lock](/docs/s3/object-lock/).

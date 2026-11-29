@@ -13,6 +13,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 - Fix: deleting a bucket deletes its tokens and removes it from S3 key bucket lists, so a bucket created later with the same name does not inherit that access; a key left with no bucket works on none.
 - Feature: conditional deletes: `DeleteObject` honours `If-Match` and `DeleteObjects` honours a per-key `ETag`, with `412 PreconditionFailed` and `404 NoSuchKey` as on AWS S3.
 - Feature: `CreateBucket` honours `x-amz-bucket-object-lock-enabled: true` and creates the bucket with versioning and Object Lock enabled.
+- Feature: lifecycle rules filter on tags, object size and `And`, and support `Expiration.Date`, `ExpiredObjectDeleteMarker`, `NoncurrentVersionExpiration` and per-rule `AbortIncompleteMultipartUpload`. A tag-only rule no longer expires every object, every matching rule now applies instead of only the longest prefix, and transitions are rejected with `400 InvalidStorageClass`.
 - Change: the native `GET /:bucket` listing is paginated (1000 objects per page) and accepts `prefix`, `max_keys` and `continuation_token`.
 - Feature: static website hosting supports `RedirectAllRequestsTo`, routing rules and the `x-amz-website-redirect-location` object header; index and error documents honour `Range`, conditional headers and `Cache-Control`, `HEAD` resolves index documents, and a directory path without its trailing slash redirects to it.
 - Fix: bucket access log records carry the object size.
