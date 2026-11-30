@@ -99,6 +99,32 @@ func TestGeneratedSecretsLiveOnEveryDrive(t *testing.T) {
 	}
 }
 
+func TestOfflineCommandsLeaveSecretsOnDrivesAlone(t *testing.T) {
+	resetConfigForTest(t)
+	cfg, _, drives := driveSetConfig(t, 2, "")
+
+	if err := StartServer(cfg); err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	lost := driveSecretsDir(drives[0])
+	if err := os.RemoveAll(lost); err != nil {
+		t.Fatal(err)
+	}
+	resetConfigForTest(t)
+	if err := OpenExisting(cfg); err != nil {
+		t.Fatalf("OpenExisting: %v", err)
+	}
+	defer database.Close()
+
+	if _, err := os.Stat(lost); !os.IsNotExist(err) {
+		t.Fatalf("an offline command wrote secrets onto a drive: %v", err)
+	}
+}
+
 func TestConflictingSecretsRefuseToStart(t *testing.T) {
 	resetConfigForTest(t)
 	cfg, _, drives := driveSetConfig(t, 2, "")

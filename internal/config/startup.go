@@ -77,6 +77,8 @@ func start(path string, mode startMode) error {
 		if set, err = openDriveSet(loaded.cfg); err != nil {
 			return err
 		}
+	}
+	if set != nil && mode != modeExisting {
 		if err := mirrorSecrets(loaded.SecretsDir(), set); err != nil {
 			return fmt.Errorf("copy secrets onto the drives: %w", err)
 		}
@@ -104,7 +106,7 @@ func start(path string, mode startMode) error {
 		return err
 	}
 	openedDriveSet.Store(set)
-	if set != nil {
+	if set != nil && mode != modeExisting {
 		set.OnReplace(func(index int) {
 			if err := mirrorSecrets(loaded.SecretsDir(), set); err != nil {
 				log.Error().Err(err).Int("drive", index).Msg("Could not copy the secrets to the replacement drive")
