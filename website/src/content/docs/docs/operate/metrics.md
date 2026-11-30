@@ -79,6 +79,8 @@ Sampled every 30 seconds on a node with a [drive set](/docs/operate/drives/). `d
 | `hangar_drive_free_bytes{drive}` | gauge | Free bytes on the drive's filesystem. |
 | `hangar_drive_total_bytes{drive}` | gauge | Size of the drive's filesystem. |
 | `hangar_ec_degraded_chunks` | gauge | Chunks stored with shards missing, waiting for the healer. |
+| `hangar_metadata_copy_online{drive}` | gauge | `1` when the [metadata copy](/docs/operate/drives/#metadata-protection) on the drive takes every write, `0` while it is missing, stale or being rebuilt. |
+| `hangar_metadata_copy_lag{drive}` | gauge | Metadata batches the copy on the drive is behind the others; `0` for a copy that takes every write. |
 
 ### Notifications
 
@@ -125,6 +127,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 - `hangar_scrub_missing_files > 0`: objects whose data is gone.
 - `min(hangar_drive_online) == 0`: a drive of the drive set is offline or being refilled. `hangar storage status` shows its last error.
 - `hangar_ec_degraded_chunks > 0` for more than an hour: shards wait for a drive that does not come back. Replace it.
+- `min(hangar_metadata_copy_online) == 0` for more than a few minutes: a metadata copy is out of the mirror and the node runs with one copy less. `hangar storage status` shows why under `metadata`.
 - `hangar_disk_free_bytes` projected to fall under your `min_free_bytes` within the hour, for example with `predict_linear(hangar_disk_free_bytes[6h], 3600) < 5368709120`.
 - `rate(hangar_requests_total{status=~"5.."}[5m]) > 0` sustained.
 - `histogram_quantile(0.99, sum(rate(hangar_request_duration_seconds_bucket[5m])) by (le, api))` above your latency objective.

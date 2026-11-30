@@ -151,6 +151,9 @@ drives = []
 # Parity shards per chunk, 1 to half the drives. 0 picks 1 for 2 or 3 drives,
 # else a quarter of the drives but at least 2.
 parity = 0
+# Drives that hold a synchronous copy of the metadata store, 2 to the number of
+# drives. 0 picks 3, or 2 with two drives.
+metadata_copies = 0
 
 [gc]
 # Time between runs that reclaim space no object uses any more. At least 1m.
@@ -259,6 +262,8 @@ The disk safeguards refuse uploads on both APIs once a write would cross a thres
 `sync_writes = true` means an acknowledged write survives a power loss. With `false`, writes are acknowledged before they reach the disk: a crashed process loses nothing, but a power loss or kernel crash can lose writes from the last few seconds, and the [scrub](/docs/operate/scrub/) can then report missing or corrupted data. Turn it off only on a host with a UPS or for data you can recreate.
 
 `drives` lists one directory per disk. Two or more erasure-code every chunk across them with `parity` parity shards, so the node keeps reading with `parity` drives lost and keeps writing with `parity - 1` lost; the drive count and the parity cannot change once the drives are formatted. A single entry only moves the chunks to `<drive>/chunks`. A drive cannot sit inside `data_directory` or contain it. `drives` cannot be combined with cluster mode. See [Multiple drives and erasure coding](/docs/operate/drives/).
+
+`metadata_copies` sets how many drives of a drive set hold a copy of the metadata store, which also keeps the objects up to 128 KiB. Every write reaches all of them before it is acknowledged, so losing `metadata_copies - 1` of those drives loses nothing. It defaults to 3, or 2 with two drives, takes a value from 2 to the number of drives, and needs at least two `drives`. The copies go to the first drives by index. See [Metadata protection](/docs/operate/drives/#metadata-protection).
 
 ### `[rate_limit]`
 

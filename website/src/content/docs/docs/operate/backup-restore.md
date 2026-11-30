@@ -30,7 +30,7 @@ The command copies the metadata store and every stored object into the destinati
 }
 ```
 
-On a node with a [drive set](/docs/operate/drives/), the backup also copies the chunks and the format of every drive under `drives/<n>/`, and the manifest gets `"drives": <n>`. Every drive must be available: the command refuses to back up a drive set with a drive missing, so heal it first. `chunk_bytes` then counts the shards, parity included.
+On a node with a [drive set](/docs/operate/drives/), the backup also copies the chunks and the format of every drive under `drives/<n>/`, and the manifest gets `"drives": <n>`. The [metadata copies](/docs/operate/drives/#metadata-protection) on the drives go into the backup once, as `store/`, taken from the copy with the highest sequence, and the secrets come from `<data_directory>/secrets`, or from the first drive that holds them. Every drive must be available: the command refuses to back up a drive set with a drive missing, so heal it first. `chunk_bytes` then counts the shards, parity included.
 
 Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem. Plan free space for the full size of the data directory. Files and directories are synced to disk before the command returns. If the command fails, it removes the partial destination, so you can retry with the same destination.
 
@@ -47,13 +47,13 @@ hangar backup restore /backups/2026-11-29 -c config.toml
 | `-c`, `--config` | `config.toml` | Optional configuration file. The restore writes into its `data_directory`. |
 | `<dir>` | required | Backup directory to restore. |
 
-A backup of a drive set restores onto a configuration that lists the same number of drives in `[storage] drives`, none of them holding a `chunks` or `.hangar` directory; each drive gets its chunks and format back, so the restored node recognises its drive set. A backup made before this release, with manifest version `1`, restores as before.
+A backup of a drive set restores onto a configuration that lists the same number of drives in `[storage] drives`, none of them holding a `chunks` or `.hangar` directory; each drive gets its chunks and format back, so the restored node recognises its drive set. The metadata store is written to every metadata copy of the restored configuration, on its first `metadata_copies` drives, instead of `<data_directory>/store`, and the secrets to every drive. A backup made before this release, with manifest version `1`, restores as before.
 
 The command asks for confirmation; pass `--yes` when it runs without a terminal, as in a script. The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
 
 ## What a backup does not contain
 
-A backup holds the metadata store, the stored objects and, when the server generated them, the secrets in `<data_directory>/secrets` (admin token and master key, kept with mode `0600`). Protect the backup like the data directory. Keep these next to it, in a separate safe place:
+A backup holds the metadata store, the stored objects and, when the server generated them, the secrets in `<data_directory>/secrets`, or `<drive>/.hangar/secrets` on a drive set (admin token and master key, kept with mode `0600`). Protect the backup like the data directory. Keep these next to it, in a separate safe place:
 
 - **The configuration file**, if you use one. Restore needs `data_directory` from it or from `HANGAR_DATA_DIRECTORY`, and the server needs the rest.
 - **The master key**, when it comes from `[security] master_key`, `HANGAR_MASTER_KEY` or `HANGAR_MASTER_KEY_FILE` rather than the generated file. The SSE-S3 keyring and the S3 secret keys are stored encrypted under it. Restored without the same master key, SSE-S3 objects cannot be decrypted and S3 keys stop working.
@@ -79,7 +79,7 @@ Use the same image tag as your server. Restore works the same way with `backup r
 
 ## Backups without downtime
 
-Hangar has no online backup. If the server cannot stop, snapshot the volume that holds `data_directory` with your filesystem or volume manager (ZFS, btrfs, LVM). The snapshot must cover the whole data directory at one instant. Hangar recovers from such a snapshot the way it recovers from a power cut. With `[storage] sync_writes = false`, the last writes before the snapshot may be missing.
+Hangar has no online backup. If the server cannot stop, snapshot the volume that holds `data_directory` with your filesystem or volume manager (ZFS, btrfs, LVM). The snapshot must cover the whole data directory at one instant, and on a drive set every drive too, since the metadata copies live there. Hangar recovers from such a snapshot the way it recovers from a power cut. With `[storage] sync_writes = false`, the last writes before the snapshot may be missing.
 
 ## Routine
 
