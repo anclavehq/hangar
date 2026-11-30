@@ -7,7 +7,7 @@ This page takes you from an empty host to a Hangar server you can keep running: 
 
 ## The image
 
-The image is `ghcr.io/sowahq/hangar`, built for `linux/amd64` and `linux/arm64`. Release tags follow the version number: `vX.Y.Z`, `X.Y.Z`, `X.Y` and `X`. `latest` points to the newest stable release and is not moved by pre-releases.
+The image is `ghcr.io/anclavehq/hangar`, built for `linux/amd64` and `linux/arm64`. Release tags follow the version number: `vX.Y.Z`, `X.Y.Z`, `X.Y` and `X`. `latest` points to the newest stable release and is not moved by pre-releases.
 
 The image is built from `scratch`. It contains the static `hangar` binary, CA certificates, `/tmp` and `/data`, and nothing else:
 
@@ -56,7 +56,7 @@ Keep a copy of the master key outside the server. With the built-in KMS backend,
 ```yaml
 services:
   hangar:
-    image: ghcr.io/sowahq/hangar:latest
+    image: ghcr.io/anclavehq/hangar:latest
     container_name: hangar
     restart: unless-stopped
     ports:
@@ -116,7 +116,7 @@ See [Configuration](/docs/configure/configuration/) for every key.
 
 ### Upgrading from an older image
 
-Older images kept data in `/data/data`. The server now refuses to start on such a volume with an error that names the directory, rather than open an empty one. Either set `HANGAR_DATA_DIRECTORY=/data/data`, or stop the container and move the contents of `/data/data` up one level. A `config.toml` written by an older first start still loads; run `hangar config check` to see the deprecated keys it uses.
+Older images kept data in `/data/data`. The server now refuses to start on such a volume with an error that names the directory, rather than open an empty one. Either set `HANGAR_DATA_DIRECTORY=/data/data`, or stop the container and move the contents of `/data/data` up one level. A `config.toml` written by an older first start still loads; run `hangar config check` to see the deprecated keys it uses. For every other change between 0.15 and 0.16, follow [Upgrading to 0.16](/docs/deploy/upgrade/).
 
 ## 5. Create a bucket
 

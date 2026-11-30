@@ -14,7 +14,7 @@ docker run -d --name hangar \
   -p 127.0.0.1:8080:8080 \
   -p 9000:9000 \
   -v hangar-data:/data \
-  ghcr.io/sowahq/hangar:latest
+  ghcr.io/anclavehq/hangar:latest
 ```
 
 Port `9000` serves the S3 API. Port `8080` serves the admin API, published on the host's `127.0.0.1` only. On first start Hangar generates an admin token and a master key into `/data/secrets/` and prints the token once in the logs.

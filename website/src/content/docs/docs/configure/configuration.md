@@ -330,7 +330,7 @@ Garbage collection reclaims the space of data no object uses any more, every `in
 
 ### Deprecated names
 
-These names still load, with a warning at startup, and will be removed in the next release. Setting an old name and its new name together is an error.
+These names still load, with a warning at startup, and are removed in v0.17. Setting an old name and its new name together is an error.
 
 | Old | New |
 |---|---|

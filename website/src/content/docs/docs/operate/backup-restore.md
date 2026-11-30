@@ -70,7 +70,7 @@ docker compose stop hangar
 docker run --rm \
   -v /srv/hangar/data:/data \
   -v /srv/hangar/backups:/backups \
-  ghcr.io/sowahq/hangar:latest \
+  ghcr.io/anclavehq/hangar:latest \
   backup create /backups/2026-11-29 -c /data/config.toml
 docker compose start hangar
 ```

@@ -1,59 +1,55 @@
 # Hangar
 
-Self-hosted object storage in Go. Content-addressed chunks (blake3 + zstd) on Pebble, served via Fiber. S3-compatible API for data, admin API for management.
+S3-compatible object storage in a single Go binary, with inline deduplication. Identical data is written to disk once, so repeated uploads and near-copies cost a fraction of their size. Hangar runs on modest hardware, from a Raspberry Pi with one disk to a server with several drives.
 
 > Full documentation: **[hangar.mth.lc](https://hangar.mth.lc)**
 
-Single-node or cluster mode. Cluster mode (HRW chunk placement RF=2 or Reed-Solomon `k+m`, key-sharded metadata, replicated system state, WAL catchup, anti-entropy, seed-based dynamic membership, zone-aware placement, deep-scrub, secret rotation, optional dRPC TLS) is experimental — see [hangar.mth.lc](https://hangar.mth.lc).
+- **S3 API:** SigV4 and presigned URLs, multipart uploads, versioning, Object Lock, lifecycle rules, CORS, bucket policies, static website hosting, event notifications to webhooks and bucket replication to any S3-compatible store.
+- **Encryption:** SSE-S3, SSE-KMS and SSE-C with AES-256-GCM, through the built-in KMS, HashiCorp Vault Transit or MinIO KES.
+- **Several drives on one node:** list them in `[storage] drives` and Hangar spreads every chunk over them with erasure coding, and mirrors the metadata store on them, so the node keeps serving its data when drives fail.
+- **Operations:** one static binary, an admin API on loopback by default, a CLI for humans and scripts, backup and restore, integrity scrub, disk safeguards, an audit log and Prometheus metrics.
 
-> [!CAUTION]
-> Cluster mode is experimental and not recommended for production data yet. Metadata and listing are per-node, writes are acknowledged before full replication, and garbage collection does not sweep in cluster mode.
+Cluster mode, across several nodes, is in Beta: see [Cluster mode](https://hangar.mth.lc/docs/cluster/overview/).
 
 ## Quickstart
 
 ```sh
-make build
-./bin/hangar server
+docker run -d --name hangar -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/anclavehq/hangar:latest
+docker exec hangar hangar access-key create -p read,write
 ```
 
-No config file is needed. The S3 API listens on `:9000`, the admin API on `127.0.0.1:8080`, and data goes to `./data`. On first start Hangar generates an admin token and a master key into `./data/secrets/` and prints the token once. Every key can also be set from the environment (`HANGAR_S3_BIND_ADDR`, `HANGAR_ADMIN_TOKEN_FILE`, ...); `hangar config check` validates a setup without starting the server.
+The S3 API listens on `9000` and the admin API on `8080`, published on the host's loopback only. On first start Hangar generates an admin token and a master key into `/data/secrets/`; the CLI inside the container finds the token on its own. No config file is needed: every key can be set from the environment (`HANGAR_S3_BIND_ADDR`, `HANGAR_ADMIN_TOKEN_FILE`, ...), and `hangar config check` validates a setup without starting the server.
 
-### Docker
-
-Pre-built multi-arch image on GHCR:
+Point any S3 client at it with the key you just created:
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/anclavehq/hangar:latest
-docker exec <container> hangar access-key create -p read,write
+aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://photos
+aws --endpoint-url http://127.0.0.1:9000 s3 cp ./photo.jpg s3://photos/
 ```
 
-The image keeps data and generated secrets in `/data` and binds the admin API to `0.0.0.0:8080` inside the container, so publish that port on the host's loopback only.
+The image is built `FROM scratch` (static binary, CA certificates, no shell) for `linux/amd64` and `linux/arm64`, and runs as `uid 10001`, so a bind-mounted directory must belong to that uid.
 
-The image is built `FROM scratch` (static binary, CA certificates, no shell) and runs as `uid 10001`, so a bind-mounted directory must belong to that uid. Its `HEALTHCHECK` runs `hangar healthcheck`, which probes `GET /healthz` on the configured `[api] bind_addr`.
+Binaries for Linux, macOS and Windows are on the [releases page](https://github.com/anclavehq/hangar/releases).
 
-Or build locally:
+Upgrading from 0.15: follow [Upgrading to 0.16](https://hangar.mth.lc/docs/deploy/upgrade/). The image moved from `ghcr.io/sowahq/hangar` to `ghcr.io/anclavehq/hangar`.
 
-```sh
-make docker
-docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data hangar:dev
-```
+## Benchmarks
 
-### Pre-built binaries
-
-Linux / macOS / Windows binaries for tagged releases: [github.com/anclavehq/hangar/releases](https://github.com/anclavehq/hangar/releases).
+Against RustFS and MinIO on the same machine, each capped at 2 CPUs and 2 GiB: 4× less disk for data with duplicates, about half the memory of RustFS, 2.6× MinIO's throughput on small writes and 4× faster listings. Methodology and every figure: [Benchmarks](https://hangar.mth.lc/docs/project/benchmarks/). Reproduce them with `tools/bench/run.sh` (needs Docker and [warp](https://github.com/minio/warp)).
 
 ## Development
 
 ```sh
+make build       # bin/hangar
+make run         # run the server from source
 make test        # tests
 make test-race   # race detector
 make vet         # static analysis
 make fmt         # format
 make interop     # S3 interop suite against a throwaway local server
 make check       # vet, race tests and S3 interop
+make docker      # build the image, tagged with the git version
 ```
-
-`tools/bench/run.sh` benchmarks Hangar against RustFS with [warp](https://github.com/minio/warp) (needs Docker and `warp`). Set `WORKLOADS_FILTER="put-1MiB list-1KiB"` and `DURATION=10s` for a quick partial run.
 
 ## License
 
