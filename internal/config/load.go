@@ -364,6 +364,18 @@ func (l *LoadedConfig) DataDirectory() string {
 	return l.cfg.DataDirectory
 }
 
+// MetadataCopies is storage.metadata_copies with its default applied for the configured drives.
+func (l *LoadedConfig) MetadataCopies() int {
+	n := len(l.cfg.Storage.Drives)
+	if n < minDriveSetSize {
+		return 0
+	}
+	if l.cfg.Storage.MetadataCopies == 0 {
+		return min(defaultMetadataCopies, n)
+	}
+	return l.cfg.Storage.MetadataCopies
+}
+
 // Drives lists storage.drives as written in the configuration.
 func (l *LoadedConfig) Drives() []string {
 	return slices.Clone(l.cfg.Storage.Drives)

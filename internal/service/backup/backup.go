@@ -31,12 +31,14 @@ type Manifest struct {
 	Drives     int       `json:"drives,omitempty"`
 }
 
-// Layout says where a node keeps its data: the data directory always holds the metadata store
-// and secrets; chunks live in ChunksDir, plus one tree per drive of a drive set.
+// Layout says where a node keeps its data. The data directory holds the metadata store and the
+// secrets, except on a drive set: there the store lives as MetadataCopies on the drives and the
+// secrets on every drive. Chunks live in ChunksDir, plus one tree per drive of a drive set.
 type Layout struct {
-	DataDir   string
-	ChunksDir string
-	Drives    []string
+	DataDir        string
+	ChunksDir      string
+	Drives         []string
+	MetadataCopies []string
 }
 
 func (l Layout) chunksDir() string {
@@ -50,6 +52,7 @@ const (
 	drivesDir     = "drives"
 	driveDataDirs = "chunks"
 	driveSysDir   = ".hangar"
+	driveFormat   = "format.json"
 )
 
 var ErrDriveCountMismatch = errors.New("backup and configuration list a different number of drives")
@@ -77,11 +80,11 @@ func Create(layout Layout, outDir string) (m *Manifest, err error) {
 		return nil, fmt.Errorf("stat outDir: %w", err)
 	}
 
-	storeSrc := filepath.Join(dataDir, "store")
 	chunksSrc := layout.chunksDir()
 
-	if _, err := os.Stat(storeSrc); err != nil {
-		return nil, fmt.Errorf("source store missing: %w", err)
+	storeSrc, err := layout.storeSource()
+	if err != nil {
+		return nil, err
 	}
 	for _, drive := range layout.Drives {
 		if _, err := os.Stat(filepath.Join(drive, driveSysDir)); err != nil {
@@ -119,7 +122,7 @@ func Create(layout Layout, outDir string) (m *Manifest, err error) {
 		chunkBytes += bytes
 	}
 
-	if err := copySecrets(filepath.Join(dataDir, secretsDir), filepath.Join(outDir, secretsDir)); err != nil {
+	if err := copySecrets(layout.secretsSource(), filepath.Join(outDir, secretsDir)); err != nil {
 		return nil, fmt.Errorf("copy secrets: %w", err)
 	}
 
@@ -142,6 +145,40 @@ func Create(layout Layout, outDir string) (m *Manifest, err error) {
 	}
 
 	return m, nil
+}
+
+// storeSource is the most recent metadata copy of a drive set, or the data directory store before
+// the copies exist.
+func (l Layout) storeSource() (string, error) {
+	if len(l.MetadataCopies) > 0 {
+		dir, err := database.NewestCopy(l.MetadataCopies)
+		if err != nil {
+			return "", fmt.Errorf("find the metadata copy to back up: %w", err)
+		}
+		if dir != "" {
+			return dir, nil
+		}
+	}
+
+	store := filepath.Join(l.DataDir, "store")
+	if _, err := os.Stat(store); err != nil {
+		return "", fmt.Errorf("source store missing: %w", err)
+	}
+	return store, nil
+}
+
+func (l Layout) secretsSource() string {
+	dataSecrets := filepath.Join(l.DataDir, secretsDir)
+	if _, err := os.Stat(dataSecrets); err == nil || len(l.Drives) == 0 {
+		return dataSecrets
+	}
+	for _, drive := range l.Drives {
+		dir := filepath.Join(drive, driveSysDir, secretsDir)
+		if _, err := os.Stat(dir); err == nil {
+			return dir
+		}
+	}
+	return dataSecrets
 }
 
 func checkpointStore(dataDir, storeSrc, storeDst string) error {
@@ -173,15 +210,29 @@ func checkpointStore(dataDir, storeSrc, storeDst string) error {
 	return nil
 }
 
+// copyDrive copies the chunks and the format of a drive; its metadata copy and secrets are backed
+// up once, as the store and the secrets of the backup.
 func copyDrive(src, dst string) (int64, int64, error) {
 	files, bytes, err := copyTree(filepath.Join(src, driveDataDirs), filepath.Join(dst, driveDataDirs))
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, _, err := copyTree(filepath.Join(src, driveSysDir), filepath.Join(dst, driveSysDir)); err != nil {
+
+	if err := os.MkdirAll(filepath.Join(dst, driveSysDir), 0o755); err != nil {
 		return 0, 0, err
 	}
-	return files, bytes, nil
+	format := filepath.Join(src, driveSysDir, driveFormat)
+	info, err := os.Stat(format)
+	if errors.Is(err, fs.ErrNotExist) {
+		return files, bytes, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := copyFile(format, filepath.Join(dst, driveSysDir, driveFormat), info.Mode()); err != nil {
+		return 0, 0, err
+	}
+	return files, bytes, syncDir(filepath.Join(dst, driveSysDir))
 }
 
 func Restore(inDir string, layout Layout) (m *Manifest, err error) {
@@ -238,10 +289,6 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 		}
 	}()
 
-	if _, _, err := copyTree(storeSrc, storeDst); err != nil {
-		return nil, fmt.Errorf("restore store: %w", err)
-	}
-
 	if _, _, err := copyTree(chunksSrc, chunksDst); err != nil {
 		return nil, fmt.Errorf("restore chunks: %w", err)
 	}
@@ -255,8 +302,11 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 		}
 	}
 
-	if err := copySecrets(filepath.Join(inDir, secretsDir), secretsDst); err != nil {
-		return nil, fmt.Errorf("restore secrets: %w", err)
+	if err := restoreMetadata(storeSrc, storeDst, layout.MetadataCopies); err != nil {
+		return nil, err
+	}
+	if err := restoreSecrets(filepath.Join(inDir, secretsDir), secretsDst, layout); err != nil {
+		return nil, err
 	}
 
 	if err := syncDir(dataDir); err != nil {
@@ -264,6 +314,36 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 	}
 
 	return m, nil
+}
+
+// restoreMetadata writes the backed-up store to every metadata copy of a drive set, or to the data
+// directory without one.
+func restoreMetadata(src, dataStore string, copies []string) error {
+	if len(copies) == 0 {
+		copies = []string{dataStore}
+	}
+	for _, dst := range copies {
+		if _, _, err := copyTree(src, dst); err != nil {
+			return fmt.Errorf("restore metadata into %s: %w", dst, err)
+		}
+	}
+	return nil
+}
+
+func restoreSecrets(src, dataSecrets string, layout Layout) error {
+	if len(layout.MetadataCopies) == 0 {
+		if err := copySecrets(src, dataSecrets); err != nil {
+			return fmt.Errorf("restore secrets: %w", err)
+		}
+		return nil
+	}
+
+	for _, drive := range layout.Drives {
+		if err := copySecrets(src, filepath.Join(drive, driveSysDir, secretsDir)); err != nil {
+			return fmt.Errorf("restore secrets onto %s: %w", drive, err)
+		}
+	}
+	return nil
 }
 
 // ensureEmpty refuses a restore over existing data: dir must not hold any of the names given,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/database"
 	backupsvc "github.com/sowahq/hangar/internal/service/backup"
 )
 
@@ -99,6 +100,7 @@ func loadLayout(path string) (backupsvc.Layout, error) {
 		layout.ChunksDir = filepath.Join(drives[0], "chunks")
 	default:
 		layout.Drives = drives
+		layout.MetadataCopies = database.CopyDirs(drives, loaded.MetadataCopies())
 	}
 	return layout, nil
 }

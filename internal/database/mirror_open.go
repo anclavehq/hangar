@@ -463,3 +463,29 @@ func sortByDrive(copies []*mirrorCopy) []*mirrorCopy {
 	slices.SortFunc(out, func(a, b *mirrorCopy) int { return a.drive - b.drive })
 	return out
 }
+
+// NewestCopy returns the metadata copy among dirs holding the highest sequence, or "" when none
+// exists. Copies with the same sequence hold the same data.
+func NewestCopy(dirs []string) (string, error) {
+	newest := ""
+	var newestSeq uint64
+	for _, dir := range dirs {
+		if !dirExists(dir) {
+			continue
+		}
+
+		cp, err := openCopy(dir, minBlockCacheBytes)
+		if err != nil {
+			return "", fmt.Errorf("open metadata copy %s: %w", dir, err)
+		}
+		seq, err := readSeq(cp.db)
+		if err = errors.Join(err, cp.close()); err != nil {
+			return "", fmt.Errorf("read metadata copy %s: %w", dir, err)
+		}
+
+		if newest == "" || seq > newestSeq {
+			newest, newestSeq = dir, seq
+		}
+	}
+	return newest, nil
+}
