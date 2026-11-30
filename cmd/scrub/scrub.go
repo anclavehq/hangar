@@ -1,7 +1,6 @@
 package scrub
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -35,7 +34,7 @@ func runCommand(rt *cmdutil.Runtime) *cobra.Command {
 				_ = database.Close() // read-mostly run: a close error leaves nothing to recover
 			}()
 
-			opts.Context = context.Background()
+			opts.Context = cmd.Context()
 			stats, err := scrubsvc.Run(opts)
 			if err != nil {
 				return fmt.Errorf("scrub failed: %w", err)

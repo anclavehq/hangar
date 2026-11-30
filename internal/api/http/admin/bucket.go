@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/replication"
@@ -67,9 +68,10 @@ func GetBucket(c *fiber.Ctx) error {
 	if storage.MetadataStoreIsLocal() {
 		bytes, objects, err := bucketService.GetUsage(bucketName)
 		if err != nil {
-			return response.ServiceError(c, err)
+			log.Warn().Err(err).Str("bucket", bucketName).Msg("Bucket usage unavailable; answering without it.")
+		} else {
+			view.Usage = &bucketUsage{Bytes: bytes, Objects: objects}
 		}
-		view.Usage = &bucketUsage{Bytes: bytes, Objects: objects}
 	}
 
 	return c.JSON(view)

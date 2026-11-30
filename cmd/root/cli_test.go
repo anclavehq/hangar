@@ -462,3 +462,35 @@ func TestDeprecatedAliasesWarnAndWork(t *testing.T) {
 		})
 	}
 }
+
+func TestDeprecatedS3KeysUpdateKeepsReplaceSemantics(t *testing.T) {
+	s := newCLIServer(t)
+	s.mustRun(t, "bucket", "create", "scoped")
+
+	var created struct {
+		AccessKeyID string `json:"access_key_id"`
+	}
+	decodeOne(t, s.mustRun(t, "access-key", "create", "-p", "read", "-b", "scoped", "-o", "json").stdout, &created)
+
+	s.mustRun(t, "s3keys", "update", created.AccessKeyID, "--perm", "read,write")
+
+	var got struct {
+		Buckets []string `json:"buckets"`
+	}
+	decodeOne(t, s.mustRun(t, "access-key", "get", created.AccessKeyID, "-o", "json").stdout, &got)
+	if len(got.Buckets) != 0 {
+		t.Errorf("buckets = %v, want every bucket as with the old s3keys update", got.Buckets)
+	}
+}
+
+func TestBareKMSRewrapStillStartsAJob(t *testing.T) {
+	s := newCLIServer(t)
+
+	res := s.run(t, "kms", "rewrap", "--bucket", "ghost")
+	if !strings.Contains(res.stderr, "deprecated") || !strings.Contains(res.stderr, "kms rewrap start") {
+		t.Errorf("stderr = %q, want a deprecation notice naming kms rewrap start", res.stderr)
+	}
+	if res.exit == cmdutil.ExitUsage || res.exit == cmdutil.ExitOK && strings.Contains(res.stdout, "Usage:") {
+		t.Errorf("exit %d stdout %q: the bare command must call the rewrap API, not print help", res.exit, res.stdout)
+	}
+}

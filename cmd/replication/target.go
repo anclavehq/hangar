@@ -1,7 +1,9 @@
 package replication
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -118,9 +120,13 @@ func readRemoteSecret(rt *cmdutil.Runtime) (string, error) {
 		fmt.Fprint(rt.Err, "Target secret key: ")
 	}
 	line, err := rt.Stdin().ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read secret key from stdin: %w", err)
+	}
+
 	secret := strings.TrimSpace(line)
 	if secret == "" {
-		return "", fmt.Errorf("secret key is required: set %s or pass it on stdin: %w", remoteSecretEnv, err)
+		return "", fmt.Errorf("secret key is required: set %s or pass it on stdin", remoteSecretEnv)
 	}
 	return secret, nil
 }

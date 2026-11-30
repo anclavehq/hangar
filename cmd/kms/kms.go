@@ -15,10 +15,7 @@ import (
 func Command(rt *cmdutil.Runtime) *cobra.Command {
 	return cmdutil.Group(&cobra.Command{Use: "kms", Short: "Manage the KMS keys behind SSE-S3 and SSE-KMS"},
 		cmdutil.Group(&cobra.Command{Use: "key", Short: "Create, rotate, enable and disable KMS keys"}, keyCommands(rt)...),
-		cmdutil.Group(&cobra.Command{Use: "rewrap", Short: "Re-seal stored data keys under the latest key versions"},
-			rewrapStartCommand(rt),
-			rewrapStatusCommand(rt),
-		),
+		rewrapCommand(rt),
 		legacy(rt, createCommand(rt), "hangar kms key create"),
 		legacy(rt, listCommand(rt), "hangar kms key list"),
 		legacy(rt, keyActionCommand(rt, keyGet, "show"), "hangar kms key get"),
@@ -164,11 +161,35 @@ func printKey(rt *cmdutil.Runtime, k *sse.KMSKey) error {
 	)
 }
 
-func rewrapStartCommand(rt *cmdutil.Runtime) *cobra.Command {
+// rewrapCommand groups start and status; run bare, it still starts a job as it did before the
+// rename, with a deprecation notice, so existing scripts keep rewrapping.
+func rewrapCommand(rt *cmdutil.Runtime) *cobra.Command {
+	start := rewrapStartCommand(rt, "start")
+	legacy := rewrapStartCommand(rt, "rewrap")
+
+	cmd := cmdutil.Group(&cobra.Command{Use: "rewrap", Short: "Re-seal stored data keys under the latest key versions"},
+		start,
+		rewrapStatusCommand(rt),
+	)
+	cmd.Flags().AddFlagSet(legacy.Flags())
+	_ = cmd.Flags().MarkHidden("bucket") // added on the line above, marking cannot fail
+
+	group := cmd.RunE
+	cmd.RunE = func(c *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return group(c, args)
+		}
+		rt.Warn("'hangar kms rewrap' without a subcommand is deprecated and will be removed in the next release: use 'hangar kms rewrap start'")
+		return legacy.RunE(c, args)
+	}
+	return cmd
+}
+
+func rewrapStartCommand(rt *cmdutil.Runtime, use string) *cobra.Command {
 	var bucketName string
 
 	cmd := &cobra.Command{
-		Use:   "start",
+		Use:   use,
 		Short: "Start re-sealing data keys without re-encrypting data; resumes an interrupted run",
 		Args:  cmdutil.ExactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {

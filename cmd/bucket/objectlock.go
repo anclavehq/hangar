@@ -38,6 +38,10 @@ func objectLockSetCommand(rt *cmdutil.Runtime, verb string) *cobra.Command {
 		Short: "Enable object lock on a versioned bucket, with an optional default retention",
 		Args:  cmdutil.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if mode == "" && (days > 0 || years > 0) {
+				return cmdutil.NewUsageError(cmd, "--default-days and --default-years need --default-mode GOVERNANCE or COMPLIANCE")
+			}
+
 			cfg := &bucket.ObjectLockConfig{Enabled: true}
 			if mode != "" {
 				cfg.DefaultRetention = &bucket.DefaultRetention{Mode: mode, Days: days, Years: years}
