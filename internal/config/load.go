@@ -139,7 +139,7 @@ func Load(path string) (*LoadedConfig, error) {
 }
 
 func (l *LoadedConfig) keepOldDefaults() {
-	if !storeExists(l.cfg.DataDirectory) {
+	if !metadataExists(l.cfg) {
 		return
 	}
 

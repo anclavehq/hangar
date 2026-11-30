@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/phuslu/log"
 
@@ -30,9 +31,9 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 		return nil, openSingleDirectory()
 	}
 
-	set, err := driveset.Open(drives, config.StorageParity())
+	set, err := openedOrNewDriveSet(drives)
 	if err != nil {
-		return nil, fmt.Errorf("open drive set: %w", err)
+		return nil, err
 	}
 
 	store, err := NewLocalECChunkStore(set, legacyChunksRoot())
@@ -53,6 +54,32 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 
 	log.Info().Str("set", set.ID).Int("drives", set.Total()).Int("data", set.Data).Int("parity", set.Parity).Int("writable", set.WritableCount()).Msg("Drive set ready")
 	return store, nil
+}
+
+// openedOrNewDriveSet reuses the drive set opened with the metadata copies, so both see the same
+// drive states.
+func openedOrNewDriveSet(drives []string) (*driveset.Set, error) {
+	if set := config.DriveSet(); set != nil && sameDrives(set, drives) {
+		return set, nil
+	}
+
+	set, err := driveset.Open(drives, config.StorageParity())
+	if err != nil {
+		return nil, fmt.Errorf("open drive set: %w", err)
+	}
+	return set, nil
+}
+
+func sameDrives(set *driveset.Set, drives []string) bool {
+	if set.Total() != len(drives) {
+		return false
+	}
+	for _, d := range set.Drives() {
+		if !slices.Contains(drives, d.Path()) {
+			return false
+		}
+	}
+	return true
 }
 
 func openSingleDirectory() error {

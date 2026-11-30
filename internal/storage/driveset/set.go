@@ -161,7 +161,7 @@ type Set struct {
 	refilling  []string
 	drives     []*Drive
 
-	onReplace func(index int)
+	onReplace []func(index int)
 }
 
 func (s *Set) Total() int {
@@ -177,12 +177,18 @@ func (s *Set) Drive(index int) *Drive {
 	return s.drives[index]
 }
 
-// OnReplace registers the callback run after Replace put an empty drive in place of a missing
-// member, so the caller can refill it.
+// OnReplace registers a callback run after Replace put an empty drive in place of a missing
+// member, or when such a drive comes back before its refill ended, so the caller can refill it.
 func (s *Set) OnReplace(fn func(index int)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.onReplace = fn
+	s.onReplace = append(s.onReplace, fn)
+}
+
+func notifyReplaced(callbacks []func(int), index int) {
+	for _, fn := range callbacks {
+		fn(index)
+	}
 }
 
 func (s *Set) WritableCount() int {
@@ -497,12 +503,10 @@ func (s *Set) Replace(path string) (int, error) {
 	}
 	d.errors.Store(0)
 	d.lastErr.Store(nil)
-	onReplace := s.onReplace
+	onReplace := slices.Clone(s.onReplace)
 	s.mu.Unlock()
 
-	if onReplace != nil {
-		onReplace(d.Index)
-	}
+	notifyReplaced(onReplace, d.Index)
 	return d.Index, nil
 }
 
@@ -630,7 +634,7 @@ func (s *Set) bringBack(d *Drive, f Format) []int {
 	d.errors.Store(0)
 	d.unbound = false
 	refill := s.awaitsRefill(f.DriveID)
-	onReplace := s.onReplace
+	onReplace := slices.Clone(s.onReplace)
 
 	if !refill {
 		d.setState(StateOnline)
@@ -642,9 +646,7 @@ func (s *Set) bringBack(d *Drive, f Format) []int {
 	d.setState(StateHealing)
 	s.mu.Unlock()
 	log.Info().Int("drive", d.Index).Str("path", d.Path()).Msg("Replacement drive back, its refill resumes")
-	if onReplace != nil {
-		onReplace(d.Index)
-	}
+	notifyReplaced(onReplace, d.Index)
 	return []int{d.Index}
 }
 

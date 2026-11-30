@@ -48,9 +48,11 @@ const (
 
 	defaultNotifyQueueLimit = 100000
 
-	minDriveSetSize      = 2
-	minParityTwoDrives   = 4
-	defaultParityDivisor = 4
+	minDriveSetSize       = 2
+	minParityTwoDrives    = 4
+	minMetadataCopies     = 2
+	defaultMetadataCopies = 3
+	defaultParityDivisor  = 4
 )
 
 var notifyTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -340,6 +342,9 @@ func validateDrives(cfg *serverConfig) error {
 		if cfg.Storage.Parity != 0 {
 			return errors.New("storage.parity needs storage.drives: list the drives of the drive set")
 		}
+		if cfg.Storage.MetadataCopies != 0 {
+			return errors.New("storage.metadata_copies needs storage.drives: list the drives of the drive set")
+		}
 		return nil
 	}
 
@@ -380,6 +385,9 @@ func validateDrives(cfg *serverConfig) error {
 		if cfg.Storage.Parity != 0 {
 			return errors.New("storage.parity needs at least two storage.drives")
 		}
+		if cfg.Storage.MetadataCopies != 0 {
+			return errors.New("storage.metadata_copies needs at least two storage.drives")
+		}
 		return nil
 	}
 
@@ -392,6 +400,13 @@ func validateDrives(cfg *serverConfig) error {
 	}
 	if n > maxErasureShards {
 		return fmt.Errorf("storage.drives lists %d drives, at most %d are supported", n, maxErasureShards)
+	}
+
+	if cfg.Storage.MetadataCopies == 0 {
+		cfg.Storage.MetadataCopies = min(defaultMetadataCopies, n)
+	}
+	if cfg.Storage.MetadataCopies < minMetadataCopies || cfg.Storage.MetadataCopies > n {
+		return fmt.Errorf("storage.metadata_copies must be between %d and %d for %d drives (got %d)", minMetadataCopies, n, n, cfg.Storage.MetadataCopies)
 	}
 	return nil
 }

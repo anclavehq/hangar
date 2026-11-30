@@ -34,8 +34,9 @@ type serverConfig struct {
 
 		SyncWrites bool `toml:"sync_writes"`
 
-		Drives []string `toml:"drives"`
-		Parity int      `toml:"parity"`
+		Drives         []string `toml:"drives"`
+		Parity         int      `toml:"parity"`
+		MetadataCopies int      `toml:"metadata_copies"`
 	} `toml:"storage"`
 
 	GC struct {
@@ -465,6 +466,13 @@ func StorageParity() int {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Storage.Parity
+}
+
+// MetadataCopies is how many drives of a drive set hold a copy of the metadata store.
+func MetadataCopies() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Storage.MetadataCopies
 }
 
 func SetStorageDrivesForTest(drives []string, parity int) {

@@ -25,6 +25,7 @@ type driveSetFixture struct {
 	dataDir string
 	drives  []string
 	parity  int
+	config  string
 }
 
 func setupDriveSet(t *testing.T, n, parity int) *driveSetFixture {
@@ -67,17 +68,23 @@ drives = [%s]
 parity = %d
 `, f.dataDir, ecTestChunkSize, strings.Join(quoted, ", "), f.parity)
 
-	path := filepath.Join(filepath.Dir(f.dataDir), "config.toml")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+	f.config = filepath.Join(filepath.Dir(f.dataDir), "config.toml")
+	if err := os.WriteFile(f.config, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
-	}
-	if err := config.LoadServerConfig(path); err != nil {
-		t.Fatalf("LoadServerConfig: %v", err)
 	}
 }
 
+// reopen restarts the node: the database, its metadata copies and the drive set are opened again
+// from the drives.
 func (f *driveSetFixture) reopen(t *testing.T) {
 	t.Helper()
+
+	if err := database.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+	if err := config.LoadServerConfig(f.config); err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
 
 	store, err := OpenChunkBackend()
 	if err != nil {

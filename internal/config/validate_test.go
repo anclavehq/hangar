@@ -63,6 +63,10 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "parity without drives", extra: "\n[storage]\nparity = 1\n", wantErr: "storage.parity needs storage.drives"},
 		{name: "parity above half the drives", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\", \"/mnt/c\", \"/mnt/d\"]\nparity = 3\n", wantErr: "storage.parity must be between 1 and 2"},
 		{name: "negative parity", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\"]\nparity = -1\n", wantErr: "storage.parity must be between"},
+		{name: "metadata copies without drives", extra: "\n[storage]\nmetadata_copies = 2\n", wantErr: "storage.metadata_copies needs storage.drives"},
+		{name: "metadata copies with one drive", extra: "\n[storage]\ndrives = [\"/mnt/a\"]\nmetadata_copies = 2\n", wantErr: "storage.metadata_copies needs at least two"},
+		{name: "single metadata copy", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\", \"/mnt/c\"]\nmetadata_copies = 1\n", wantErr: "storage.metadata_copies must be between 2 and 3"},
+		{name: "more metadata copies than drives", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\"]\nmetadata_copies = 3\n", wantErr: "storage.metadata_copies must be between 2 and 2"},
 		{name: "duplicate drive", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\", \"/mnt/a/\"]\n", wantErr: "overlaps storage.drives[0]"},
 		{name: "nested drive", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/a/inner\"]\n", wantErr: "overlaps"},
 		{name: "empty drive entry", extra: "\n[storage]\ndrives = [\"/mnt/a\", \" \"]\n", wantErr: "storage.drives[1] is empty"},
@@ -308,6 +312,9 @@ func TestStorageDrivesDefaultParity(t *testing.T) {
 			}
 			if got := len(StorageDrives()); got != tt.drives {
 				t.Fatalf("drives = %d, want %d", got, tt.drives)
+			}
+			if got, want := MetadataCopies(), min(3, tt.drives); got != want {
+				t.Fatalf("metadata copies = %d, want %d", got, want)
 			}
 		})
 	}

@@ -7,7 +7,7 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/internal/storage/driveset"
 )
 
 const storeDirName = "store"
@@ -68,8 +68,15 @@ func start(path string, mode startMode) error {
 	}
 
 	dataDir := loaded.cfg.DataDirectory
-	if mode == modeExisting && !storeExists(dataDir) {
+	if mode == modeExisting && !metadataExists(loaded.cfg) {
 		return fmt.Errorf("no Hangar database in data_directory %q (%s): check the configuration or start the server once", dataDir, loaded.source("data_directory"))
+	}
+
+	var set *driveset.Set
+	if usesDriveSet(loaded.cfg) {
+		if set, err = openDriveSet(loaded.cfg); err != nil {
+			return err
+		}
 	}
 
 	if mode == modeServer {
@@ -90,9 +97,10 @@ func start(path string, mode startMode) error {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 
-	if err := database.Init(dataDir, loaded.cfg.Storage.SyncWrites); err != nil {
+	if err := openDatabase(loaded.cfg, set); err != nil {
 		return err
 	}
+	openedDriveSet.Store(set)
 
 	mu.Lock()
 	c = loaded.cfg
