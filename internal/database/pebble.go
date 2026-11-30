@@ -375,7 +375,7 @@ func (p *PebbleDB) Checkpoint(dest string) error {
 	}
 	defer p.gate.leave(slot)
 
-	return p.db.Checkpoint(dest)
+	return p.db.Checkpoint(dest, pebble.WithFlushedWAL())
 }
 
 func (p *PebbleDB) NewIteratorWithPrefix(prefix []byte) (*Iterator, error) {

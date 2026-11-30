@@ -161,3 +161,41 @@ func TestBlockCacheSize(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointHoldsUnsyncedWrites(t *testing.T) {
+	tests := []struct {
+		name string
+		sync bool
+	}{
+		{"sync writes", true},
+		{"async writes", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := NewPebbleDBWithSync(t.TempDir(), tc.sync)
+			if err != nil {
+				t.Fatalf("NewPebbleDBWithSync: %v", err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+
+			if err := db.Put([]byte("k"), []byte("v")); err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+
+			dir := t.TempDir() + "/cp"
+			if err := db.Checkpoint(dir); err != nil {
+				t.Fatalf("Checkpoint: %v", err)
+			}
+
+			restored, err := NewPebbleDBWithSync(dir, false)
+			if err != nil {
+				t.Fatalf("open checkpoint: %v", err)
+			}
+			defer restored.Close()
+
+			if got, err := restored.Get([]byte("k")); err != nil || string(got) != "v" {
+				t.Fatalf("checkpoint holds %q (%v), want %q", got, err, "v")
+			}
+		})
+	}
+}
