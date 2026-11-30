@@ -123,6 +123,7 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
+	applyHelp(root)
 	return root
 }
 
