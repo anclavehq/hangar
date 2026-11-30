@@ -54,21 +54,33 @@ func chunkDirIndex(id string) (int, bool) {
 }
 
 func (c *chunkDirCache) contains(id string) bool {
+	return c.bitmap().contains(id)
+}
+
+func (c *chunkDirCache) remember(id string) {
+	c.bitmap().remember(id)
+}
+
+func (c *chunkDirCache) forget(id string) {
+	c.bitmap().forget(id)
+}
+
+func (b *chunkDirBitmap) contains(id string) bool {
 	index, ok := chunkDirIndex(id)
 	if !ok {
 		return false
 	}
-	return c.bitmap().bits[index/64].Load()&(1<<(index%64)) != 0
+	return b.bits[index/64].Load()&(1<<(index%64)) != 0
 }
 
-func (c *chunkDirCache) remember(id string) {
+func (b *chunkDirBitmap) remember(id string) {
 	if index, ok := chunkDirIndex(id); ok {
-		c.bitmap().bits[index/64].Or(1 << (index % 64))
+		b.bits[index/64].Or(1 << (index % 64))
 	}
 }
 
-func (c *chunkDirCache) forget(id string) {
+func (b *chunkDirBitmap) forget(id string) {
 	if index, ok := chunkDirIndex(id); ok {
-		c.bitmap().bits[index/64].And(^uint64(1 << (index % 64)))
+		b.bits[index/64].And(^uint64(1 << (index % 64)))
 	}
 }

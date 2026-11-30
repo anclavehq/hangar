@@ -52,7 +52,10 @@ func TrashChunkIfUnpinned(hash, path string) (bool, error) {
 }
 
 func EmptyChunkTrash() error {
-	dir := chunkTrashDir()
+	return emptyTrashDir(chunkTrashDir())
+}
+
+func emptyTrashDir(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create chunk trash %s: %w", dir, err)
 	}
@@ -81,7 +84,10 @@ func IsStaleChunkTemp(modTime time.Time, grace time.Duration, now time.Time) boo
 }
 
 func SweepStaleChunkTemps(ctx context.Context, grace time.Duration, now time.Time) (int, error) {
-	root := config.ChunksPath()
+	return sweepStaleTemps(ctx, config.ChunksPath(), grace, now)
+}
+
+func sweepStaleTemps(ctx context.Context, root string, grace time.Duration, now time.Time) (int, error) {
 	removed := 0
 	visited := 0
 
