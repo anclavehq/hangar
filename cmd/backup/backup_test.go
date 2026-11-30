@@ -9,7 +9,7 @@ import (
 	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
 )
 
-func TestLoadDataDirUsesServerDefaultsAndEnv(t *testing.T) {
+func TestLoadLayoutUsesServerDefaultsAndEnv(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
@@ -31,12 +31,46 @@ func TestLoadDataDirUsesServerDefaultsAndEnv(t *testing.T) {
 				}
 			}
 
-			got, err := loadDataDir(path)
+			layout, err := loadLayout(path)
 			if err != nil {
-				t.Fatalf("loadDataDir: %v", err)
+				t.Fatalf("loadLayout: %v", err)
 			}
-			if got != tt.want {
+			if got := layout.DataDir; got != tt.want {
 				t.Errorf("data dir = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadLayoutFollowsStorageDrives(t *testing.T) {
+	tests := []struct {
+		name       string
+		drives     string
+		wantChunks string
+		wantDrives int
+	}{
+		{name: "no drives", wantChunks: ""},
+		{name: "one drive holds the chunks", drives: "\"/mnt/a\"", wantChunks: "/mnt/a/chunks"},
+		{name: "drive set", drives: "\"/mnt/a\", \"/mnt/b\", \"/mnt/c\"", wantDrives: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			body := "data_directory = \"/srv/hangar\"\n"
+			if tt.drives != "" {
+				body += "\n[storage]\ndrives = [" + tt.drives + "]\n"
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+
+			layout, err := loadLayout(path)
+			if err != nil {
+				t.Fatalf("loadLayout: %v", err)
+			}
+			if layout.ChunksDir != tt.wantChunks || len(layout.Drives) != tt.wantDrives {
+				t.Fatalf("layout = %+v, want chunks %q and %d drives", layout, tt.wantChunks, tt.wantDrives)
 			}
 		})
 	}

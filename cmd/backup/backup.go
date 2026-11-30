@@ -2,6 +2,7 @@ package backup
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -26,12 +27,12 @@ func createCommand(rt *cmdutil.Runtime) *cobra.Command {
 		Short: "Write a consistent backup of the database and chunks to a new directory (server stopped)",
 		Args:  cmdutil.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dataDir, err := loadDataDir(configPath)
+			layout, err := loadLayout(configPath)
 			if err != nil {
 				return err
 			}
 
-			manifest, err := backupsvc.Create(dataDir, args[0])
+			manifest, err := backupsvc.Create(layout, args[0])
 			if err != nil {
 				return fmt.Errorf("backup failed: %w", err)
 			}
@@ -54,22 +55,26 @@ func restoreCommand(rt *cmdutil.Runtime) *cobra.Command {
 		Short: "Restore a backup into the configured data directory, which must be empty (server stopped)",
 		Args:  cmdutil.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dataDir, err := loadDataDir(configPath)
+			layout, err := loadLayout(configPath)
 			if err != nil {
 				return err
 			}
 
-			if err := rt.Confirm(fmt.Sprintf("Restore backup %s into %s?", args[0], dataDir)); err != nil {
+			target := layout.DataDir
+			if len(layout.Drives) > 0 {
+				target = fmt.Sprintf("%s and %d drives", layout.DataDir, len(layout.Drives))
+			}
+			if err := rt.Confirm(fmt.Sprintf("Restore backup %s into %s?", args[0], target)); err != nil {
 				return err
 			}
 
-			manifest, err := backupsvc.Restore(args[0], dataDir)
+			manifest, err := backupsvc.Restore(args[0], layout)
 			if err != nil {
 				return fmt.Errorf("restore failed: %w", err)
 			}
 
 			if !rt.JSON() {
-				rt.Notice("Backup %s restored into %s.", args[0], dataDir)
+				rt.Notice("Backup %s restored into %s.", args[0], target)
 			}
 			return rt.PrintObject(manifest)
 		},
@@ -78,13 +83,22 @@ func restoreCommand(rt *cmdutil.Runtime) *cobra.Command {
 	return cmd
 }
 
-func loadDataDir(path string) (string, error) {
+func loadLayout(path string) (backupsvc.Layout, error) {
 	loaded, err := config.Load(path)
 	if err != nil {
-		return "", err
+		return backupsvc.Layout{}, err
 	}
 	if loaded.DataDirectory() == "" {
-		return "", fmt.Errorf("data_directory is empty in %s", path)
+		return backupsvc.Layout{}, fmt.Errorf("data_directory is empty in %s", path)
 	}
-	return loaded.DataDirectory(), nil
+
+	layout := backupsvc.Layout{DataDir: loaded.DataDirectory()}
+	switch drives := loaded.Drives(); len(drives) {
+	case 0:
+	case 1:
+		layout.ChunksDir = filepath.Join(drives[0], "chunks")
+	default:
+		layout.Drives = drives
+	}
+	return layout, nil
 }

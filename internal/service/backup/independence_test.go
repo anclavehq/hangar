@@ -74,10 +74,10 @@ func TestBackupFilesAreIndependentCopies(t *testing.T) {
 			backupDir := filepath.Join(root, "backup")
 			restored := filepath.Join(root, "restored")
 
-			if _, err := Create(src, backupDir); err != nil {
+			if _, err := Create(Layout{DataDir: src}, backupDir); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
-			if _, err := Restore(backupDir, restored); err != nil {
+			if _, err := Restore(backupDir, Layout{DataDir: restored}); err != nil {
 				t.Fatalf("Restore: %v", err)
 			}
 
@@ -106,7 +106,7 @@ func TestFailedCreateCleansUpAndRetrySucceeds(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
 
 	out := filepath.Join(t.TempDir(), "backup")
-	if _, err := Create(src, out); err == nil {
+	if _, err := Create(Layout{DataDir: src}, out); err == nil {
 		t.Fatalf("Create succeeded on unreadable chunk")
 	}
 
@@ -118,7 +118,7 @@ func TestFailedCreateCleansUpAndRetrySucceeds(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 
-	m, err := Create(src, out)
+	m, err := Create(Layout{DataDir: src}, out)
 	if err != nil {
 		t.Fatalf("retry Create: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestFailedRestoreCleansUpAndRetrySucceeds(t *testing.T) {
 
 	src := seedSourceDataDir(t, map[string][]byte{"k": []byte("v")}, map[string][]byte{"ab/cd/locked": []byte("data")})
 	backupDir := filepath.Join(t.TempDir(), "backup")
-	if _, err := Create(src, backupDir); err != nil {
+	if _, err := Create(Layout{DataDir: src}, backupDir); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -145,7 +145,7 @@ func TestFailedRestoreCleansUpAndRetrySucceeds(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o644) })
 
 	dst := filepath.Join(t.TempDir(), "data")
-	if _, err := Restore(backupDir, dst); err == nil {
+	if _, err := Restore(backupDir, Layout{DataDir: dst}); err == nil {
 		t.Fatalf("Restore succeeded on unreadable chunk")
 	}
 
@@ -153,7 +153,7 @@ func TestFailedRestoreCleansUpAndRetrySucceeds(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 
-	if _, err := Restore(backupDir, dst); err != nil {
+	if _, err := Restore(backupDir, Layout{DataDir: dst}); err != nil {
 		t.Fatalf("retry Restore: %v", err)
 	}
 }

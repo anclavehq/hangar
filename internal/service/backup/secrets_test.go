@@ -28,11 +28,11 @@ func TestBackupCarriesGeneratedSecrets(t *testing.T) {
 			}
 
 			out := filepath.Join(t.TempDir(), "backup")
-			if _, err := Create(src, out); err != nil {
+			if _, err := Create(Layout{DataDir: src}, out); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
 			restored := filepath.Join(t.TempDir(), "restored")
-			if _, err := Restore(out, restored); err != nil {
+			if _, err := Restore(out, Layout{DataDir: restored}); err != nil {
 				t.Fatalf("Restore: %v", err)
 			}
 

@@ -363,3 +363,8 @@ func (l *LoadedConfig) source(path string) string {
 func (l *LoadedConfig) DataDirectory() string {
 	return l.cfg.DataDirectory
 }
+
+// Drives lists storage.drives as written in the configuration.
+func (l *LoadedConfig) Drives() []string {
+	return slices.Clone(l.cfg.Storage.Drives)
+}

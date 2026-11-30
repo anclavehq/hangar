@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/sowahq/hangar/internal/database"
@@ -15,7 +17,10 @@ import (
 
 const ManifestFile = "manifest.json"
 
-const ManifestVersion = 1
+const (
+	ManifestVersion       = 2
+	singleDirectoryLayout = 1
+)
 
 type Manifest struct {
 	Version    int       `json:"version"`
@@ -23,7 +28,31 @@ type Manifest struct {
 	StoreBytes int64     `json:"store_bytes"`
 	ChunkBytes int64     `json:"chunk_bytes"`
 	ChunkFiles int64     `json:"chunk_files"`
+	Drives     int       `json:"drives,omitempty"`
 }
+
+// Layout says where a node keeps its data: the data directory always holds the metadata store
+// and secrets; chunks live in ChunksDir, plus one tree per drive of a drive set.
+type Layout struct {
+	DataDir   string
+	ChunksDir string
+	Drives    []string
+}
+
+func (l Layout) chunksDir() string {
+	if l.ChunksDir != "" {
+		return l.ChunksDir
+	}
+	return filepath.Join(l.DataDir, "chunks")
+}
+
+const (
+	drivesDir     = "drives"
+	driveDataDirs = "chunks"
+	driveSysDir   = ".hangar"
+)
+
+var ErrDriveCountMismatch = errors.New("backup and configuration list a different number of drives")
 
 var (
 	ErrBackupExists    = errors.New("backup destination already exists")
@@ -36,7 +65,8 @@ const (
 	secretsDirMode fs.FileMode = 0o700
 )
 
-func Create(dataDir, outDir string) (m *Manifest, err error) {
+func Create(layout Layout, outDir string) (m *Manifest, err error) {
+	dataDir := layout.DataDir
 	if dataDir == "" || outDir == "" {
 		return nil, fmt.Errorf("dataDir and outDir are required")
 	}
@@ -48,10 +78,15 @@ func Create(dataDir, outDir string) (m *Manifest, err error) {
 	}
 
 	storeSrc := filepath.Join(dataDir, "store")
-	chunksSrc := filepath.Join(dataDir, "chunks")
+	chunksSrc := layout.chunksDir()
 
 	if _, err := os.Stat(storeSrc); err != nil {
 		return nil, fmt.Errorf("source store missing: %w", err)
+	}
+	for _, drive := range layout.Drives {
+		if _, err := os.Stat(filepath.Join(drive, driveSysDir)); err != nil {
+			return nil, fmt.Errorf("drive %s is not available: %w", drive, err)
+		}
 	}
 
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -75,6 +110,15 @@ func Create(dataDir, outDir string) (m *Manifest, err error) {
 		return nil, fmt.Errorf("copy chunks: %w", err)
 	}
 
+	for i, drive := range layout.Drives {
+		files, bytes, err := copyDrive(drive, filepath.Join(outDir, drivesDir, strconv.Itoa(i)))
+		if err != nil {
+			return nil, fmt.Errorf("copy drive %s: %w", drive, err)
+		}
+		chunkFiles += files
+		chunkBytes += bytes
+	}
+
 	if err := copySecrets(filepath.Join(dataDir, secretsDir), filepath.Join(outDir, secretsDir)); err != nil {
 		return nil, fmt.Errorf("copy secrets: %w", err)
 	}
@@ -90,6 +134,7 @@ func Create(dataDir, outDir string) (m *Manifest, err error) {
 		StoreBytes: storeBytes,
 		ChunkBytes: chunkBytes,
 		ChunkFiles: chunkFiles,
+		Drives:     len(layout.Drives),
 	}
 
 	if err := writeManifest(outDir, m); err != nil {
@@ -128,7 +173,19 @@ func checkpointStore(dataDir, storeSrc, storeDst string) error {
 	return nil
 }
 
-func Restore(inDir, dataDir string) (m *Manifest, err error) {
+func copyDrive(src, dst string) (int64, int64, error) {
+	files, bytes, err := copyTree(filepath.Join(src, driveDataDirs), filepath.Join(dst, driveDataDirs))
+	if err != nil {
+		return 0, 0, err
+	}
+	if _, _, err := copyTree(filepath.Join(src, driveSysDir), filepath.Join(dst, driveSysDir)); err != nil {
+		return 0, 0, err
+	}
+	return files, bytes, nil
+}
+
+func Restore(inDir string, layout Layout) (m *Manifest, err error) {
+	dataDir := layout.DataDir
 	if inDir == "" || dataDir == "" {
 		return nil, fmt.Errorf("inDir and dataDir are required")
 	}
@@ -145,8 +202,20 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 		return nil, fmt.Errorf("%w: missing store/", ErrInvalidBackup)
 	}
 
-	if err := ensureEmpty(dataDir); err != nil {
+	if m.Drives != len(layout.Drives) {
+		return nil, fmt.Errorf("%w: the backup holds %d drives, the configuration lists %d", ErrDriveCountMismatch, m.Drives, len(layout.Drives))
+	}
+
+	if err := ensureEmpty(dataDir, "store", "chunks"); err != nil {
 		return nil, err
+	}
+	if err := ensureEmpty(layout.chunksDir()); err != nil {
+		return nil, err
+	}
+	for _, drive := range layout.Drives {
+		if err := ensureEmpty(drive, driveDataDirs, driveSysDir); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
@@ -154,7 +223,7 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 	}
 
 	storeDst := filepath.Join(dataDir, "store")
-	chunksDst := filepath.Join(dataDir, "chunks")
+	chunksDst := layout.chunksDir()
 	secretsDst := filepath.Join(dataDir, secretsDir)
 
 	defer func() {
@@ -162,6 +231,10 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 			_ = os.RemoveAll(storeDst)
 			_ = os.RemoveAll(chunksDst)
 			_ = os.RemoveAll(secretsDst)
+			for _, drive := range layout.Drives {
+				_ = os.RemoveAll(filepath.Join(drive, driveDataDirs))
+				_ = os.RemoveAll(filepath.Join(drive, driveSysDir))
+			}
 		}
 	}()
 
@@ -171,6 +244,15 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 
 	if _, _, err := copyTree(chunksSrc, chunksDst); err != nil {
 		return nil, fmt.Errorf("restore chunks: %w", err)
+	}
+
+	for i, drive := range layout.Drives {
+		if err := os.MkdirAll(drive, 0o755); err != nil {
+			return nil, fmt.Errorf("create drive %s: %w", drive, err)
+		}
+		if _, _, err := copyDrive(filepath.Join(inDir, drivesDir, strconv.Itoa(i)), drive); err != nil {
+			return nil, fmt.Errorf("restore drive %s: %w", drive, err)
+		}
 	}
 
 	if err := copySecrets(filepath.Join(inDir, secretsDir), secretsDst); err != nil {
@@ -184,19 +266,20 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 	return m, nil
 }
 
-func ensureEmpty(dir string) error {
+// ensureEmpty refuses a restore over existing data: dir must not hold any of the names given,
+// or anything at all when none are given.
+func ensureEmpty(dir string, names ...string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("stat dataDir: %w", err)
+		return fmt.Errorf("stat %s: %w", dir, err)
 	}
 
 	for _, e := range entries {
-		name := e.Name()
-		if name == "store" || name == "chunks" {
-			return ErrRestoreOccupied
+		if len(names) == 0 || slices.Contains(names, e.Name()) {
+			return fmt.Errorf("%w: %s holds %s", ErrRestoreOccupied, dir, e.Name())
 		}
 	}
 	return nil
@@ -253,7 +336,7 @@ func readManifest(dir string) (*Manifest, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
 
-	if m.Version != ManifestVersion {
+	if m.Version != ManifestVersion && m.Version != singleDirectoryLayout {
 		return nil, fmt.Errorf("%w: unsupported manifest version %d", ErrInvalidBackup, m.Version)
 	}
 	return &m, nil

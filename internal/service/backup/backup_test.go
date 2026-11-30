@@ -77,7 +77,7 @@ func TestCreateAndRestoreRoundtrip(t *testing.T) {
 			src := seedSourceDataDir(t, tc.kv, tc.chunks)
 			out := filepath.Join(t.TempDir(), "backup")
 
-			m, err := Create(src, out)
+			m, err := Create(Layout{DataDir: src}, out)
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -89,7 +89,7 @@ func TestCreateAndRestoreRoundtrip(t *testing.T) {
 			}
 
 			dst := filepath.Join(t.TempDir(), "restored")
-			if _, err := Restore(out, dst); err != nil {
+			if _, err := Restore(out, Layout{DataDir: dst}); err != nil {
 				t.Fatalf("Restore: %v", err)
 			}
 
@@ -126,7 +126,7 @@ func TestCreateRefusesExistingDestination(t *testing.T) {
 	src := seedSourceDataDir(t, map[string][]byte{"k": []byte("v")}, nil)
 	out := t.TempDir()
 
-	_, err := Create(src, out)
+	_, err := Create(Layout{DataDir: src}, out)
 	if !errors.Is(err, ErrBackupExists) {
 		t.Fatalf("Create err = %v want ErrBackupExists", err)
 	}
@@ -135,7 +135,7 @@ func TestCreateRefusesExistingDestination(t *testing.T) {
 func TestRestoreRefusesNonEmptyDataDir(t *testing.T) {
 	src := seedSourceDataDir(t, map[string][]byte{"k": []byte("v")}, nil)
 	out := filepath.Join(t.TempDir(), "backup")
-	if _, err := Create(src, out); err != nil {
+	if _, err := Create(Layout{DataDir: src}, out); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestRestoreRefusesNonEmptyDataDir(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	_, err := Restore(out, dst)
+	_, err := Restore(out, Layout{DataDir: dst})
 	if !errors.Is(err, ErrRestoreOccupied) {
 		t.Fatalf("Restore err = %v want ErrRestoreOccupied", err)
 	}
@@ -152,7 +152,7 @@ func TestRestoreRefusesNonEmptyDataDir(t *testing.T) {
 
 func TestRestoreRejectsMissingManifest(t *testing.T) {
 	empty := t.TempDir()
-	_, err := Restore(empty, t.TempDir())
+	_, err := Restore(empty, Layout{DataDir: t.TempDir()})
 	if !errors.Is(err, ErrInvalidBackup) {
 		t.Fatalf("Restore err = %v want ErrInvalidBackup", err)
 	}
