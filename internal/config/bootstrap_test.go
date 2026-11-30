@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -582,5 +583,28 @@ func TestDurationStringIsShort(t *testing.T) {
 				t.Errorf("Duration(%s).String() = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestStartServerNeverGeneratesAMasterKeyForAnExistingStore(t *testing.T) {
+	resetConfigForTest(t)
+	dir := t.TempDir()
+	path := writeConfigFile(t, dir, "")
+	if err := os.MkdirAll(filepath.Join(dir, storeDirName), 0o755); err != nil {
+		t.Fatalf("create store dir: %v", err)
+	}
+
+	if err := StartServer(path); err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+
+	if MasterKey() != nil {
+		t.Errorf("a master key was generated for a store that already holds data")
+	}
+	if _, err := os.Stat(filepath.Join(dir, secretsDirName, masterKeyFileName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("master key file written for an existing store (stat err=%v)", err)
+	}
+	if AdminToken() == "" {
+		t.Errorf("admin token not generated")
 	}
 }

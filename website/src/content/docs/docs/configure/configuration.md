@@ -84,6 +84,7 @@ The admin token protects the admin API, and the master key protects the built-in
 - A value from the file or the environment always wins. A server that has a token configured generates none.
 - No token is generated when `allow_unauthenticated_admin = true`.
 - In cluster mode no master key is generated: every node needs the same one, see [Cluster setup](/docs/cluster/setup/).
+- A master key is generated only for a new data directory. A store that already holds data never gets a new one, so a key that went missing from the environment is reported instead of replaced: provide the original key again.
 
 A master key stored next to the data protects S3 key secrets against a leaked database, not against someone who can read the whole data directory. For real protection, move it out: copy the content of `secrets/master-key` into `HANGAR_MASTER_KEY` or a `HANGAR_MASTER_KEY_FILE` outside the data directory, then delete the file. Supply the same value on every start: objects and S3 keys sealed under one master key cannot be read with another.
 
