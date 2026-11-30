@@ -335,7 +335,8 @@ func writePieceTemp(dir string, header, body []byte) (*os.File, error) {
 		return nil, fmt.Errorf("create temp shard in %s: %w", dir, err)
 	}
 
-	if _, err := tmp.Write(header); err == nil {
+	_, err = tmp.Write(header)
+	if err == nil {
 		_, err = tmp.Write(body)
 	}
 	if err != nil {
