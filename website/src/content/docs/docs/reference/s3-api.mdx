@@ -7,18 +7,17 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 At the end of this page you have the S3 endpoint running, an access key, and a client configured against it. For the operation-by-operation status, see [S3 compatibility](/docs/reference/s3-compatibility/).
 
-## Enable the endpoint
+## The endpoint
 
-The S3 API is off by default and listens on its own port. Enable it in `config.toml`:
+The S3 API is on by default and listens on its own port. Change it in `config.toml`, or with `HANGAR_S3_BIND_ADDR` and `HANGAR_S3_REGION`:
 
 ```toml
 [s3]
-enabled   = true
 bind_addr = ":9000"
 region    = "us-east-1"
 ```
 
-`bind_addr` defaults to `:9000` and `region` to `us-east-1`. Clients must sign requests for the region you set here. When `[tls]` is configured, the S3 port serves HTTPS and adds `Strict-Transport-Security` to responses. See [TLS](/docs/deploy/tls/).
+`bind_addr` defaults to `:9000` and `region` to `us-east-1`. `enabled = false` turns the S3 API off. Clients must sign requests for the region you set here. When `[tls]` is configured, the S3 port serves HTTPS and adds `Strict-Transport-Security` to responses. See [TLS](/docs/deploy/tls/).
 
 ## Create an access key
 

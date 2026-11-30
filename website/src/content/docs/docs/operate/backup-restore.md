@@ -15,7 +15,7 @@ hangar backup create -c config.toml -o /backups/2026-11-29
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-c`, `--config` | `config.toml` | Configuration file. The backup reads `data_directory` from it. |
+| `-c`, `--config` | `config.toml` | Optional configuration file. The backup reads `data_directory` from it, or from `HANGAR_DATA_DIRECTORY`. |
 | `-o`, `--output` | required | Destination directory. It must not exist yet. |
 
 The command copies the metadata store and every stored object into the destination, then writes `manifest.json` last. A directory without a manifest is an incomplete backup. When it finishes, it prints the manifest:
@@ -42,20 +42,20 @@ hangar backup restore -c config.toml -i /backups/2026-11-29
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-c`, `--config` | `config.toml` | Configuration file. The restore writes into its `data_directory`. |
+| `-c`, `--config` | `config.toml` | Optional configuration file. The restore writes into its `data_directory`. |
 | `-i`, `--input` | required | Backup directory to restore. |
 
 The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
 
 ## What a backup does not contain
 
-A backup holds the metadata store and the stored objects. Keep these next to it, in a separate safe place:
+A backup holds the metadata store, the stored objects and, when the server generated them, the secrets in `<data_directory>/secrets` (admin token and master key, kept with mode `0600`). Protect the backup like the data directory. Keep these next to it, in a separate safe place:
 
-- **The configuration file.** Restore needs `data_directory` from it, and the server needs the rest.
-- **The master key** (`[security] master_key_b64` or `HANGAR_MASTER_KEY`). The SSE-S3 keyring and the S3 secret keys are stored encrypted under it. Restored without the same master key, SSE-S3 objects cannot be decrypted and S3 keys stop working.
+- **The configuration file**, if you use one. Restore needs `data_directory` from it or from `HANGAR_DATA_DIRECTORY`, and the server needs the rest.
+- **The master key**, when it comes from `[security] master_key`, `HANGAR_MASTER_KEY` or `HANGAR_MASTER_KEY_FILE` rather than the generated file. The SSE-S3 keyring and the S3 secret keys are stored encrypted under it. Restored without the same master key, SSE-S3 objects cannot be decrypted and S3 keys stop working.
 - **The audit log.** It lives at `<data_directory>/audit.log` by default and is not copied. See [Audit log](/docs/operate/audit/).
 
-`backup create` and `backup restore` read `data_directory` from the configuration file only. Set it explicitly in the file; no environment variable overrides it.
+`backup create` and `backup restore` read `data_directory` the way the server does: the default `data`, the configuration file, then `HANGAR_DATA_DIRECTORY`. Neither writes a configuration file.
 
 ## Back up a Docker deployment
 

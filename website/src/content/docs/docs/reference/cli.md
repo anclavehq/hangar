@@ -10,7 +10,7 @@ This page lists every `hangar` command and flag. Run `hangar <command> --help` f
 Most commands are clients of the [admin API](/docs/reference/http-api/) of a running server:
 
 - `--server`, `-s`: server URL. Default `http://localhost:8080`, or the `HANGAR_SERVER` environment variable.
-- The admin token is read from the `HANGAR_ADMIN_TOKEN` environment variable and sent as a bearer token.
+- The admin token is read from `HANGAR_ADMIN_TOKEN`, then from the file named by `HANGAR_ADMIN_TOKEN_FILE`, then, for a loopback server URL only, from the generated `secrets/admin-token` under `HANGAR_DATA_DIRECTORY` (default `data`), and sent as a bearer token. On the server host, in the server's working directory, the CLI needs no setup.
 
 ```sh
 export HANGAR_SERVER=http://localhost:8080
@@ -18,7 +18,7 @@ export HANGAR_ADMIN_TOKEN="<admin token>"
 hangar bucket list
 ```
 
-Four commands work on the local data directory instead and read the configuration file: `server`, `healthcheck`, `backup` and `scrub`. They take `--config`, `-c` (default `config.toml`). `backup` and `scrub run` need the server to be stopped.
+Five commands work locally instead and read the configuration the way the server does, from the optional file and the `HANGAR_*` environment: `server`, `healthcheck`, `config`, `backup` and `scrub`. They take `--config`, `-c` (default `config.toml`). Only `server` writes to the data directory on its own; `backup` and `scrub run` need the server to be stopped and never create a database.
 
 Commands print their result as JSON.
 
@@ -34,9 +34,25 @@ hangar server --config /etc/hangar/config.toml
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--config`, `-c` | `config.toml` | Path to the configuration file |
+| `--config`, `-c` | `config.toml` | Path to the optional configuration file |
 
-See [Configuration](/docs/configure/configuration/).
+With no file, the server starts with the defaults. On first start it generates the admin token and the master key into `<data_directory>/secrets/` when none is provided. See [Configuration](/docs/configure/configuration/).
+
+## config
+
+Write, validate and inspect the configuration. None of these commands starts the server or touches the data directory.
+
+| Subcommand | Flags | Description |
+|---|---|---|
+| `config init` | `--path` (default `config.toml`) | Write a short commented file with the keys most people change. Refuses to overwrite an existing file. Mode `0600`. |
+| `config check` | `--config`, `-c` | Validate the file and the environment. Prints warnings and errors, exits `0` when valid and `1` otherwise. |
+| `config show` | `--config`, `-c` | Print the effective configuration as TOML, secrets redacted, with the source of each value (`default`, `file`, `env HANGAR_...`, secrets file) as a comment. Exits `1` when the configuration is invalid. |
+
+```sh
+hangar config init --path /etc/hangar/config.toml
+hangar config check -c /etc/hangar/config.toml
+hangar config show -c /etc/hangar/config.toml
+```
 
 ## healthcheck
 
@@ -261,7 +277,7 @@ Inspect and manage a cluster. See [Cluster mode](/docs/cluster/overview/). Every
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--listen` | `:7000` | Cluster RPC listen address |
+| `--bind-addr` | `:7000` | Cluster RPC address, written as `bind_addr`. `--listen` is an alias |
 | `--seed` | | Seed `host:port`, repeatable. Omit on the first node |
 | `--node-id` | hostname | Node ID |
 | `--zone` | | Zone label |

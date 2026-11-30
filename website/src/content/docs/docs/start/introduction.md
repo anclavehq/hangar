@@ -21,8 +21,8 @@ Hangar is a self-hosted object storage server that ships as a single binary and 
 
 | API | Default address | Authentication | Use it for |
 |---|---|---|---|
-| S3 | `:9000`, off until `[s3] enabled = true` | SigV4 with an S3 key | Every read and write of objects: applications, SDKs, backup tools |
-| Admin | `127.0.0.1:8080` | The admin token | The `hangar` CLI and scripts that manage buckets, keys and the cluster |
+| S3 | `:9000`, all interfaces | SigV4 with an S3 key | Every read and write of objects: applications, SDKs, backup tools |
+| Admin | `127.0.0.1:8080` | The admin token, generated on first start | The `hangar` CLI and scripts that manage buckets, keys and the cluster |
 
 Objects are only served by the S3 API. The admin API manages the server and stays on loopback unless you bind it elsewhere. [Admin token and S3 keys](/docs/configure/access/) explains each kind of credential.
 

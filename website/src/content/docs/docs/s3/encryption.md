@@ -23,7 +23,7 @@ The server manages the key. Clients only ask for encryption; reads need nothing 
 
 ### Set the master key
 
-With the local KMS backend, which is the default, the keys are protected by a master key. Generate a 32-byte key and encode it in base64:
+With the local KMS backend, which is the default, the keys are protected by a master key. On first start the server generates one into `<data_directory>/secrets/master-key`, so SSE-S3 works with no setup. To provide your own, generate a 32-byte key and encode it in base64:
 
 ```sh
 openssl rand -base64 32
@@ -33,10 +33,10 @@ Put it in `config.toml`:
 
 ```toml
 [security]
-master_key_b64 = "<base64 of 32 bytes>"
+master_key = "<base64 of 32 bytes>"
 ```
 
-Or set the `HANGAR_MASTER_KEY` environment variable, which wins over the file. The server refuses to start if the value is not valid base64 or does not decode to exactly 32 bytes. With the local backend and no key set, SSE-S3 and SSE-KMS are disabled and the server logs `SSE-S3 disabled` at startup. With the Vault or KES backend, SSE-S3 and SSE-KMS work without a master key.
+Or set `HANGAR_MASTER_KEY`, or `HANGAR_MASTER_KEY_FILE` with the path of a file holding it; both win over the file. Keeping the key outside the data directory is what protects it, see [Secrets](/docs/configure/configuration/#secrets). The server refuses to start if the value is not valid base64 or does not decode to exactly 32 bytes. In cluster mode no key is generated: with the local backend and no key set, SSE-S3 and SSE-KMS are disabled and the server logs a warning at startup. With the Vault or KES backend, SSE-S3 and SSE-KMS work without a master key.
 
 Keep the master key unchanged for the life of the data directory and store a copy outside the server. To change the key used for new objects, rotate it through Hangar instead: see [Encryption key rotation](/docs/operate/key-rotation/).
 

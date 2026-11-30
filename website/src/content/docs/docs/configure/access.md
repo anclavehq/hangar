@@ -7,7 +7,7 @@ This page shows you the two kinds of credentials Hangar uses, what each one can 
 
 | Credential | Used on | Scope | Created with |
 |---|---|---|---|
-| Admin token | The admin API on port `8080` | The whole server | `config.toml` or `HANGAR_ADMIN_TOKEN` |
+| Admin token | The admin API on port `8080` | The whole server | Generated on first start, or `HANGAR_ADMIN_TOKEN`, `HANGAR_ADMIN_TOKEN_FILE` or `config.toml` |
 | S3 key | The S3 API | All buckets, or a list of buckets | `hangar s3keys create` |
 
 Applications only ever get S3 keys. The admin token is for operators and the `hangar` CLI.
@@ -16,7 +16,7 @@ Applications only ever get S3 keys. The admin token is for operators and the `ha
 
 The admin token protects every `/admin/*` endpoint: buckets, bucket settings, S3 keys, SSE and KMS keys, replication, the audit log and cluster management. The `hangar` CLI uses it for all of these commands.
 
-Generate a token and pass it to the server through the environment, or set `[api] admin_token` in `config.toml`. The environment variable wins when both are set. The token must be at least 32 characters; a shorter one stops the server at startup.
+When no token is configured, the server generates one on first start, saves it to `<data_directory>/secrets/admin-token` (mode `0600`) and prints it once to standard output. To choose it yourself, pass it through `HANGAR_ADMIN_TOKEN`, through a file named by `HANGAR_ADMIN_TOKEN_FILE`, or set `[api] admin_token` in `config.toml`. The environment wins over the file, and a configured token is never replaced by a generated one. The token must be at least 32 characters; a shorter one stops the server at startup.
 
 ```sh
 export HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)"
@@ -29,17 +29,19 @@ curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/
 ```
 
 - A missing or wrong token gets `401`. After 10 wrong tokens within a minute, the client IP gets `429` for the rest of that minute.
-- With no token configured, every `/admin/*` request gets `503`. Setting `[api] allow_unauthenticated_admin = true` opens the admin API without a token instead. The server only accepts it when `[api] bind_addr` is a loopback address, such as the default `127.0.0.1:8080`.
+- `[api] allow_unauthenticated_admin = true` skips the generated token and opens the admin API without one. The server only accepts it when `[api] bind_addr` is a loopback address, such as the default `127.0.0.1:8080`.
 - The server reads the token at startup. To change it, update the variable or the file and restart.
 
 ### Configure the CLI
 
-The CLI commands that call the admin API (`bucket`, `s3keys`, `sse`, `kms`, `audit`, `status`, `cluster`) read two environment variables:
+The CLI commands that call the admin API (`bucket`, `s3keys`, `sse`, `kms`, `audit`, `status`, `cluster`) read these environment variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `HANGAR_SERVER` | `http://localhost:8080` | Admin API URL. Same as `--server` or `-s` on each command. |
 | `HANGAR_ADMIN_TOKEN` | none | Sent as the bearer token. |
+| `HANGAR_ADMIN_TOKEN_FILE` | none | File holding the token, read when `HANGAR_ADMIN_TOKEN` is unset. |
+| `HANGAR_DATA_DIRECTORY` | `data` | Without either variable above, and when the server URL is a loopback address, the CLI reads `secrets/admin-token` under this directory if it exists. |
 
 ```sh
 export HANGAR_SERVER="https://hangar.internal:8080"
@@ -47,7 +49,7 @@ export HANGAR_ADMIN_TOKEN="<admin token>"
 hangar bucket list
 ```
 
-Inside the Docker container both are already right when you start the container with `-e HANGAR_ADMIN_TOKEN`, so `docker exec hangar hangar <command>` works as is.
+Inside the Docker container the CLI finds the token on its own, whether it was generated into `/data/secrets/admin-token` or passed with `HANGAR_ADMIN_TOKEN` or `HANGAR_ADMIN_TOKEN_FILE`, so `docker exec hangar hangar <command>` works as is.
 
 Flags go before positional arguments: `hangar s3keys update -p read <access_key_id>`, not `hangar s3keys update <access_key_id> -p read`.
 

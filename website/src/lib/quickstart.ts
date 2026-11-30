@@ -1,6 +1,6 @@
 export const quickstartCommands: readonly string[] = [
-	"mkdir hangar-data && printf '[s3]\\nenabled = true\\n' > hangar-data/config.toml && sudo chown -R 10001:10001 hangar-data",
-	'docker run -d --name hangar -p 9000:9000 -e HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)" -v "$PWD/hangar-data:/data" ghcr.io/sowahq/hangar:latest',
+	"docker run -d --name hangar -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/sowahq/hangar:latest",
 	"docker exec hangar hangar s3keys create -p read -p write",
+	"aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://photos",
 	"aws --endpoint-url http://127.0.0.1:9000 s3 cp ./photo.jpg s3://photos/",
 ];

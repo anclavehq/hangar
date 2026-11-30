@@ -10,10 +10,10 @@ This page takes you from single servers to a running cluster: generate the share
 ## Before you start
 
 - **Same release everywhere.** Every node runs the same Hangar version.
-- **Reachable cluster addresses.** Each node advertises its `listen` address to the others, so set it to an address peers can reach, such as `10.0.0.1:7000`, not `:7000` or `0.0.0.0:7000`. Open that port between nodes only.
+- **Reachable cluster addresses.** Each node advertises its `bind_addr` address to the others, so set it to an address peers can reach, such as `10.0.0.1:7000`, not `:7000` or `0.0.0.0:7000`. Open that port between nodes only.
 - **Synced clocks.** Nodes refuse peers whose clock is more than 30 seconds off. Run NTP.
-- **Same master key.** Set the same `[security] master_key_b64` or `HANGAR_MASTER_KEY` on every node. The built-in KMS keys, the SSE-S3 keyring and S3 keys are copied between nodes encrypted under it.
-- **Admin token.** Set `[api] admin_token` or `HANGAR_ADMIN_TOKEN` on each node so the cluster CLI commands work. See [Configuration](/docs/configure/configuration/).
+- **Same master key.** Set the same `[security] master_key`, `HANGAR_MASTER_KEY` or `HANGAR_MASTER_KEY_FILE` on every node. The built-in KMS keys, the SSE-S3 keyring and S3 keys are copied between nodes encrypted under it. A node in cluster mode never generates its own master key.
+- **Admin token.** Each node generates its own admin token on first start unless you set `[api] admin_token`, `HANGAR_ADMIN_TOKEN` or `HANGAR_ADMIN_TOKEN_FILE`. Set the same one everywhere to drive every node with one token. See [Configuration](/docs/configure/configuration/).
 - **Data protection mode.** Choose replication or erasure coding. You can move from replication to erasure coding later, but `k` and `m` cannot change once erasure-coded data exists. See [How data is protected](/docs/cluster/overview/#how-data-is-protected).
 
 ## Generate the cluster block
@@ -21,13 +21,13 @@ This page takes you from single servers to a running cluster: generate the share
 `hangar cluster init` generates a random 32-byte secret and prints a `[cluster]` block to paste into the configuration:
 
 ```sh
-hangar cluster init --listen 10.0.0.1:7000 --node-id n1 --zone rack-a
+hangar cluster init --bind-addr 10.0.0.1:7000 --node-id n1 --zone rack-a
 ```
 
 ```toml
 [cluster]
 enabled = true
-listen = "10.0.0.1:7000"
+bind_addr = "10.0.0.1:7000"
 shared_secret_b64 = "q3Jb...base64...="
 node_id = "n1"
 zone = "rack-a"
@@ -35,14 +35,14 @@ zone = "rack-a"
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--listen` | `:7000` | Cluster address of this node. |
+| `--bind-addr` | `:7000` | Cluster address of this node. `--listen` still works. |
 | `--seed` | none | Address of an existing node, repeatable. Omit on the first node. |
 | `--node-id` | hostname | Node id. Left out of the block when unset. |
 | `--zone` | none | Zone label. |
 | `--capacity` | none | Relative weight for data placement. |
 | `-o`, `--out` | stdout | Write the block to this file, with mode `0600`. |
 
-Run it once. Copy the same `shared_secret_b64` to every node and change only `listen`, `node_id`, `zone`, `capacity` and `seeds` per node.
+Run it once. Copy the same `shared_secret_b64` to every node and change only `bind_addr`, `node_id`, `zone`, `capacity` and `seeds` per node.
 
 ## Start the first node
 
@@ -52,7 +52,7 @@ Merge the block into the first node's `config.toml`, with no `seeds`:
 [cluster]
 enabled           = true
 node_id           = "n1"
-listen            = "10.0.0.1:7000"
+bind_addr         = "10.0.0.1:7000"
 shared_secret_b64 = "<base64 secret>"
 zone              = "rack-a"
 ```
@@ -67,7 +67,7 @@ Give each new node the same secret and at least one existing node in `seeds`:
 [cluster]
 enabled           = true
 node_id           = "n2"
-listen            = "10.0.0.2:7000"
+bind_addr         = "10.0.0.2:7000"
 shared_secret_b64 = "<base64 secret>"
 seeds             = ["10.0.0.1:7000"]
 zone              = "rack-b"
@@ -109,21 +109,21 @@ tls_ca          = "/etc/hangar/ca.crt"
 tls_server_name = "hangar-cluster"
 ```
 
-`tls_cert`, `tls_key` and `tls_ca` are all required once one of them is set; the server refuses to start otherwise. Each certificate must be valid for both server and client use, and must match `tls_server_name` when you set it, or the host part of each node's `listen` address when you do not (an IP address needs an IP entry in the certificate). A node with TLS and a node without cannot talk, so switch all nodes at once.
+`tls_cert`, `tls_key` and `tls_ca` are all required once one of them is set; the server refuses to start otherwise. Each certificate must be valid for both server and client use, and must match `tls_server_name` when you set it, or the host part of each node's `bind_addr` address when you do not (an IP address needs an IP entry in the certificate). A node with TLS and a node without cannot talk, so switch all nodes at once.
 
-## Configuration reference
+## Cluster keys
 
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Turn cluster mode on. |
 | `node_id` | hostname | Unique id of this node. |
-| `listen` | required | Cluster address, also advertised to peers. |
+| `bind_addr` | required | Cluster address, also advertised to peers. Replaces `listen`, which still loads with a warning. |
 | `shared_secret_b64` | required | Base64 of a 32-byte secret, the same on every node. Accepts two comma-separated entries during a [rotation](/docs/cluster/operations/#rotate-the-shared-secret). |
 | `seeds` | none | Existing nodes to contact on the first start. |
 | `zone` | none | Zone label. Copies and shards spread across zones first. |
 | `capacity` | none | Relative weight for data placement. Nodes without it count as equal. |
 | `tags` | none | Labels shown in the layout. They do not affect placement. |
-| `heartbeat_ms` | `500` | Heartbeat interval. A node is `down` after three missed heartbeats. |
+| `heartbeat` | `"500ms"` | Heartbeat interval, at least `10ms`. A node is `down` after three missed heartbeats. Replaces `heartbeat_ms`, which still loads with a warning. |
 | `ec_data_shards` | `0` | Erasure coding `k`. `0` with `ec_parity_shards = 0` means replication. |
 | `ec_parity_shards` | `0` | Erasure coding `m`. |
 | `tls_cert` | none | Node certificate for cluster TLS. |

@@ -9,7 +9,7 @@ Bit rot, a half-written file after a crash or a stray `rm` in the data directory
 
 ## Run once
 
-Stop the server first: the scrub opens the metadata store, which accepts one process at a time.
+Stop the server first: the scrub opens the metadata store, which accepts one process at a time. When `data_directory` holds no database, the command fails and creates nothing.
 
 ```sh
 hangar scrub run -c config.toml
@@ -19,7 +19,7 @@ hangar scrub run -c config.toml --rate 52428800
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-c`, `--config` | `config.toml` | Configuration file. |
+| `-c`, `--config` | `config.toml` | Optional configuration file, read like the server reads it. Never written. |
 | `--dry-run` | off | Report corrupt chunks without moving them to quarantine. |
 | `--rate` | `0` | Maximum bytes per second to read. `0` means unlimited. The example above caps it at 50 MiB/s. |
 
@@ -62,13 +62,13 @@ The server can run the scrub itself:
 
 ```toml
 [scrub]
-interval_hours     = 168
+interval           = "168h"
 rate_bytes_per_sec = 0
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `interval_hours` | `0` | Hours between runs. `0` turns the scheduled scrub off. |
+| `interval` | `"0s"` | Time between runs, at least `"1m"`. `"0s"` turns the scheduled scrub off. |
 | `rate_bytes_per_sec` | `0` | Read throttle. `0` means unlimited. |
 
 The first run happens one interval after the server starts, not at startup. Scheduled runs always quarantine. A shutdown interrupts a run in progress.

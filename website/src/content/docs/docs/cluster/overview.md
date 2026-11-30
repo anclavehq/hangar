@@ -14,7 +14,7 @@ Cluster mode is Beta.
 
 A cluster is a set of Hangar servers running the same binary with a `[cluster]` section in their configuration. There is no external coordination service to run. Every node serves the S3 and admin APIs, so clients can talk to any node, usually through a load balancer. A node that does not hold the data a request needs fetches it from the peers that do.
 
-Nodes talk to each other on a dedicated cluster port, set by `listen`. Every node checks every other node with a heartbeat every `heartbeat_ms` (500 ms by default). A node that misses three heartbeats is marked `down` and stops receiving new data until it answers again.
+Nodes talk to each other on a dedicated cluster port, set by `bind_addr` in `[cluster]`. Every node checks every other node with a heartbeat every `heartbeat` (500 ms by default). A node that misses three heartbeats is marked `down` and stops receiving new data until it answers again.
 
 The **layout** is the list of nodes in the cluster: id, address, zone, capacity and tags of each one. It carries a version number and is signed with the cluster secret. Every node keeps a copy. Adding, draining or removing a node creates a new layout version, which spreads to all nodes, and they adjust without a restart.
 

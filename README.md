@@ -13,28 +13,29 @@ Single-node or cluster mode. Cluster mode (HRW chunk placement RF=2 or Reed-Solo
 
 ```sh
 make build
-./bin/hangar server -c config.toml
+./bin/hangar server
 ```
 
-A default `config.toml` is generated on first start. The admin API binds to `127.0.0.1:8080` and needs an admin token of at least 32 characters (`HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)"`); the S3 API is disabled by default — enable it in `[s3]`.
+No config file is needed. The S3 API listens on `:9000`, the admin API on `127.0.0.1:8080`, and data goes to `./data`. On first start Hangar generates an admin token and a master key into `./data/secrets/` and prints the token once. Every key can also be set from the environment (`HANGAR_S3_BIND_ADDR`, `HANGAR_ADMIN_TOKEN_FILE`, ...); `hangar config check` validates a setup without starting the server.
 
 ### Docker
 
 Pre-built multi-arch image on GHCR:
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -e HANGAR_ADMIN_TOKEN -v $(pwd)/data:/data ghcr.io/sowahq/hangar:latest
+docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/sowahq/hangar:latest
+docker exec <container> hangar s3keys create -p read -p write
 ```
 
-Inside the container the admin API must listen on every interface for the port mapping to reach it: set `bind_addr = "0.0.0.0:8080"` under `[api]` in `data/config.toml`, and keep the published port on the host's loopback.
+The image keeps data and generated secrets in `/data` and binds the admin API to `0.0.0.0:8080` inside the container, so publish that port on the host's loopback only.
 
-The image is built `FROM scratch` (static binary, CA certificates, no shell) and runs as `uid 10001`, so the mounted directory must belong to that uid. Its `HEALTHCHECK` runs `hangar healthcheck`, which probes `GET /healthz` on the `[api] bind_addr` from the config.
+The image is built `FROM scratch` (static binary, CA certificates, no shell) and runs as `uid 10001`, so a bind-mounted directory must belong to that uid. Its `HEALTHCHECK` runs `hangar healthcheck`, which probes `GET /healthz` on the configured `[api] bind_addr`.
 
 Or build locally:
 
 ```sh
 make docker
-docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -e HANGAR_ADMIN_TOKEN -v $(pwd)/data:/data hangar:dev
+docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data hangar:dev
 ```
 
 ### Pre-built binaries

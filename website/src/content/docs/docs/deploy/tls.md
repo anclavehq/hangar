@@ -15,7 +15,7 @@ cert_file = "/data/tls/fullchain.pem"
 key_file  = "/data/tls/privkey.pem"
 ```
 
-With both set, Hangar serves the admin API (`[api] bind_addr`) and the S3 API (`[s3] bind_addr`) over TLS on their usual ports. There is no separate HTTPS port and no plain HTTP fallback on those ports.
+The same keys can come from `HANGAR_TLS_CERT_FILE` and `HANGAR_TLS_KEY_FILE`. With both set, Hangar serves the admin API (`[api] bind_addr`) and the S3 API (`[s3] bind_addr`) over TLS on their usual ports. There is no separate HTTPS port and no plain HTTP fallback on those ports.
 
 - Both files are PEM. Put the full chain in `cert_file`.
 - Setting only one of the two keys, or pointing at a file that does not exist, makes the server refuse to start.
@@ -45,7 +45,7 @@ Keep these rules for the S3 API:
 - **Do not change the request path or query string**, including its encoding. They are part of the signature.
 - For [virtual-host addressing](/docs/s3/virtual-host/), route the wildcard name `*.s3.example.com` to Hangar and use a wildcard certificate.
 
-Bind Hangar to loopback or a private network so clients cannot bypass the proxy, for example `bind_addr = "127.0.0.1:9000"`.
+The S3 API listens on every interface by default. Bind it to loopback or a private network so clients cannot bypass the proxy, for example `[s3] bind_addr = "127.0.0.1:9000"` or `HANGAR_S3_BIND_ADDR=127.0.0.1:9000`.
 
 ### Caddy
 

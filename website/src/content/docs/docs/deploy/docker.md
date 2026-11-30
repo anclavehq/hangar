@@ -3,7 +3,7 @@ title: Deploy with Docker
 description: Run a single-node Hangar with Docker Compose, a production config, buckets and S3 keys.
 ---
 
-This page takes you from an empty host to a Hangar server you can keep running: a Compose file, the right volume permissions, a production `config.toml`, a first bucket and S3 credentials.
+This page takes you from an empty host to a Hangar server you can keep running: a Compose file, the right volume permissions, secrets kept outside the data, a first bucket and S3 credentials.
 
 ## The image
 
@@ -12,15 +12,16 @@ The image is `ghcr.io/sowahq/hangar`, built for `linux/amd64` and `linux/arm64`.
 The image is built from `scratch`. It contains the static `hangar` binary, CA certificates, `/tmp` and `/data`, and nothing else:
 
 - The process runs as user and group `10001`.
-- The working directory and volume is `/data`. The server starts with `hangar server -c /data/config.toml`.
-- It exposes port `8080`. Publish `9000` yourself when you enable the S3 API.
+- The working directory and volume is `/data`. The server starts with `hangar server -c /data/config.toml`; the file is optional.
+- The image sets `HANGAR_DATA_DIRECTORY=/data` and `HANGAR_API_BIND_ADDR=0.0.0.0:8080`: data, the database and generated secrets live directly in `/data`, and the admin API listens on every interface of the container's own network. Publish it on the host's loopback only (`-p 127.0.0.1:8080:8080`). Environment variables win over the file, so change these two with `-e`, not in `config.toml`.
+- It exposes port `8080` (admin API) and `9000` (S3 API).
 - There is no shell, so `docker exec hangar sh` fails. Run the CLI directly with `docker exec hangar hangar <command>`.
 - Hangar handles `SIGTERM` itself as PID 1, so `docker stop` shuts it down cleanly without an init process.
-- A built-in `HEALTHCHECK` runs `hangar healthcheck -c /data/config.toml`. It reads `[api] bind_addr` and `[tls]` from the config and probes `GET /healthz` on loopback, so the health status stays right when you change the API port or turn on TLS.
+- A built-in `HEALTHCHECK` runs `hangar healthcheck -c /data/config.toml`. It reads `[api] bind_addr` and `[tls]` from the same file and environment as the server and probes `GET /healthz` on loopback, so the health status stays right when you change the API port or turn on TLS.
 
 ## 1. Prepare the data directory
 
-The container user must be able to read and write the bind-mounted directory. Otherwise startup fails with `permission denied` on `/data/config.toml`.
+The container user must be able to read and write the bind-mounted directory. Otherwise startup fails with `permission denied` in `/data`. A named Docker volume needs no preparation.
 
 ```sh
 mkdir -p /srv/hangar/data
@@ -34,22 +35,21 @@ sudo setfacl -R  -m u:10001:rwX /srv/hangar
 sudo setfacl -R -dm u:10001:rwX /srv/hangar
 ```
 
-## 2. Generate the secrets
+## 2. Decide where the secrets live
 
-Hangar reads two secrets from the environment:
+Hangar needs an admin token, which protects the admin API, and a master key, which seals the built-in KMS keys and the stored S3 key secrets. With neither set, the first start generates both into `/data/secrets/` and prints the token once in `docker logs hangar`. That is enough to try Hangar.
 
-- `HANGAR_ADMIN_TOKEN` protects the admin API. Without it, the admin API answers `503` and the CLI cannot manage buckets or keys.
-- `HANGAR_MASTER_KEY` enables SSE-S3 encryption. It must be the base64 encoding of 32 bytes.
-
-Put both in a `.env` file next to the Compose file:
+For a server you keep, generate them yourself and keep the master key outside the data volume, so a copy of the volume alone does not expose the S3 key secrets:
 
 ```sh
-echo "HANGAR_ADMIN_TOKEN=$(openssl rand -hex 32)" > .env
-echo "HANGAR_MASTER_KEY=$(openssl rand -base64 32)" >> .env
-chmod 600 .env
+mkdir -p /srv/hangar/secrets
+openssl rand -hex 32    > /srv/hangar/secrets/admin-token
+openssl rand -base64 32 > /srv/hangar/secrets/master-key
+sudo chown -R 10001:10001 /srv/hangar/secrets
+sudo chmod 600 /srv/hangar/secrets/*
 ```
 
-Keep a copy of the master key outside the server. With the built-in KMS backend, objects encrypted with SSE-S3 or SSE-KMS cannot be read without it, and neither can S3 key secrets stored while it was set.
+Keep a copy of the master key outside the server. With the built-in KMS backend, objects encrypted with SSE-S3 or SSE-KMS cannot be read without it, and neither can S3 key secrets stored under it. To keep a server that already generated its own key, copy `/srv/hangar/data/secrets/master-key` instead of creating a new one.
 
 ## 3. Write the Compose file
 
@@ -65,55 +65,62 @@ services:
     volumes:
       - /srv/hangar/data:/data
     environment:
-      - HANGAR_ADMIN_TOKEN=${HANGAR_ADMIN_TOKEN}
-      - HANGAR_MASTER_KEY=${HANGAR_MASTER_KEY}
+      HANGAR_ADMIN_TOKEN_FILE: /run/secrets/admin-token
+      HANGAR_MASTER_KEY_FILE: /run/secrets/master-key
+    secrets:
+      - admin-token
+      - master-key
+
+secrets:
+  admin-token:
+    file: /srv/hangar/secrets/admin-token
+  master-key:
+    file: /srv/hangar/secrets/master-key
 ```
 
-Port `8080` serves the admin API, which controls the whole server. It needs the admin token, and the mapping above publishes it on the host's `127.0.0.1` only: keep it there or on a private network. Port `9000` serves the S3 API. Every request there needs a valid SigV4 signature, except reads of public buckets, so it can face the network. Put TLS in front of it, see [TLS and reverse proxy](/docs/deploy/tls/).
+Port `8080` serves the admin API, which controls the whole server. The mapping above publishes it on the host's `127.0.0.1` only: keep it there or on a private network. Port `9000` serves the S3 API. Every request there needs a valid SigV4 signature, except reads of public buckets, so it can face the network. Put TLS in front of it, see [TLS and reverse proxy](/docs/deploy/tls/).
 
-## 4. Write the configuration
+## 4. Tune the configuration
 
-On first start Hangar writes a `config.toml` with every default, and the S3 API stays off. Write your own file to `/srv/hangar/data/config.toml` before the first start instead:
+The defaults need no file. To change a setting, set its environment variable in the Compose file, or write `/srv/hangar/data/config.toml` (`docker exec hangar hangar config init` writes a commented one):
 
 ```toml
-data_directory = "data"
-
-[api]
-# The default 127.0.0.1:8080 is unreachable through the port mapping.
-bind_addr = "0.0.0.0:8080"
-
 [storage]
 # Refuse uploads before the filesystem is 95% full.
 min_free_pct = 5
 
 [scrub]
 # Weekly integrity check, limited to 50 MiB/s of disk reads.
-interval_hours     = 168
+interval           = "168h"
 rate_bytes_per_sec = 52428800
-
-[s3]
-enabled   = true
-bind_addr = ":9000"
-region    = "us-east-1"
-
-[lifecycle]
-# Apply per-bucket lifecycle rules once a day.
-enabled        = true
-interval_hours = 24
 ```
 
-`data_directory` is relative to the working directory, so data lands in `/data/data` inside the container. Keys you leave out keep their defaults. See [Configuration](/docs/configure/configuration/) for every key.
+The same settings as environment variables:
 
-Start the server and follow the logs:
+```yaml
+    environment:
+      HANGAR_STORAGE_MIN_FREE_PCT: "5"
+      HANGAR_SCRUB_INTERVAL: 168h
+      HANGAR_SCRUB_RATE_BYTES_PER_SEC: "52428800"
+```
+
+Check the result before you restart, then start the server and follow the logs:
 
 ```sh
+docker compose run --rm hangar config check
 docker compose up -d
 docker compose logs -f hangar
 ```
 
+See [Configuration](/docs/configure/configuration/) for every key.
+
+### Upgrading from an older image
+
+Older images kept data in `/data/data`. The server now refuses to start on such a volume with an error that names the directory, rather than open an empty one. Either set `HANGAR_DATA_DIRECTORY=/data/data`, or stop the container and move the contents of `/data/data` up one level. A `config.toml` written by an older first start still loads; run `hangar config check` to see the deprecated keys it uses.
+
 ## 5. Create a bucket
 
-The CLI inside the container talks to the admin API on `http://localhost:8080` and picks up `HANGAR_ADMIN_TOKEN` from the container environment:
+The CLI inside the container talks to the admin API on `http://localhost:8080`. It reads the token from `HANGAR_ADMIN_TOKEN`, then `HANGAR_ADMIN_TOKEN_FILE`, then the generated `/data/secrets/admin-token`, so it works with either setup from step 2:
 
 ```sh
 docker exec hangar hangar bucket create photos
@@ -143,7 +150,7 @@ Uploads are refused once the quota is reached.
 
 Flags go before the bucket name. The CLI stops reading flags at the first positional argument, so `bucket create assets --public` creates a private bucket.
 
-To run the CLI from another machine, reach the admin port through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`), or publish it on a private address, then set `HANGAR_SERVER` and `HANGAR_ADMIN_TOKEN` in your shell instead of passing `--server` each time.
+To run the CLI from another machine, reach the admin port through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`), or publish it on a private address, then set `HANGAR_SERVER` and `HANGAR_ADMIN_TOKEN` (or `HANGAR_ADMIN_TOKEN_FILE`) in your shell instead of passing `--server` each time.
 
 ## 6. Create S3 credentials
 
@@ -193,10 +200,10 @@ Other SDKs work the same way: set the endpoint, turn on path-style addressing if
 
 ## 8. Before you rely on it
 
-- **Backups.** `hangar backup create` needs the server stopped. Follow [Backup and restore](/docs/operate/backup-restore/) rather than copying the directory while the server runs.
+- **Backups.** `hangar backup create` needs the server stopped. It copies `/data/secrets` when the secrets were generated there. Follow [Backup and restore](/docs/operate/backup-restore/) rather than copying the directory while the server runs.
 - **TLS.** Serve the S3 port over HTTPS, natively or through a reverse proxy. See [TLS and reverse proxy](/docs/deploy/tls/).
 - **Upgrades.** Pin a release tag instead of `latest`, and read the [changelog](/docs/project/changelog/) before you move to a new one.
-- **Monitoring.** Turn on [metrics](/docs/operate/metrics/) if you run Prometheus. They listen on `127.0.0.1:9100` by default, which is unreachable from outside the container: set `[metrics] bind_addr = ":9100"` and publish the port on a private address.
+- **Monitoring.** Turn on [metrics](/docs/operate/metrics/) if you run Prometheus. They listen on `127.0.0.1:9100` by default, which is unreachable from outside the container: set `HANGAR_METRICS_BIND_ADDR=:9100` and publish the port on a private address.
 
 ## Limits
 

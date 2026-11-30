@@ -35,7 +35,7 @@ The default address only accepts local connections. To scrape from another host,
 
 ### Garbage collection
 
-Updated after each garbage collection run, every `[garbage_collection] interval_hours` (default `24`).
+Updated after each garbage collection run, every `[gc] interval` (default `"24h"`).
 
 | Name | Type | Meaning |
 |---|---|---|
