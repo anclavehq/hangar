@@ -61,6 +61,68 @@ func (e *Encoder) Encode(payload []byte) ([][]byte, error) {
 	return shards, nil
 }
 
+// ShardSize is the body size of every shard of a payloadLen-byte payload framed without a
+// length prefix; the shard header carries the length instead.
+func (e *Encoder) ShardSize(payloadLen int) int {
+	return max(1, (payloadLen+e.k-1)/e.k)
+}
+
+// EncodeInto splits payload into k zero-padded data shards and computes the m parity shards,
+// all as slices of buf, which must hold ShardSize(len(payload))*Total() bytes.
+func (e *Encoder) EncodeInto(buf, payload []byte) ([][]byte, error) {
+	size := e.ShardSize(len(payload))
+	if len(buf) < size*(e.k+e.m) {
+		return nil, fmt.Errorf("ec: buffer of %d bytes cannot hold %d shards of %d", len(buf), e.k+e.m, size)
+	}
+
+	data := buf[:size*e.k]
+	n := copy(data, payload)
+	clear(data[n:])
+
+	shards := make([][]byte, e.k+e.m)
+	for i := range shards {
+		shards[i] = buf[i*size : (i+1)*size : (i+1)*size]
+	}
+
+	if err := e.enc.Encode(shards); err != nil {
+		return nil, fmt.Errorf("ec: encode: %w", err)
+	}
+	return shards, nil
+}
+
+// ReconstructData rebuilds the missing (nil) data shards from any k present shards.
+func (e *Encoder) ReconstructData(shards [][]byte) error {
+	if err := e.checkPresent(shards); err != nil {
+		return err
+	}
+	if err := e.enc.ReconstructData(shards); err != nil {
+		return fmt.Errorf("ec: reconstruct data: %w", err)
+	}
+	return nil
+}
+
+func (e *Encoder) checkPresent(shards [][]byte) error {
+	if len(shards) != e.k+e.m {
+		return fmt.Errorf("ec: expected %d shards got %d", e.k+e.m, len(shards))
+	}
+
+	present, size := 0, -1
+	for _, s := range shards {
+		if s == nil {
+			continue
+		}
+		present++
+		if size >= 0 && len(s) != size {
+			return fmt.Errorf("ec: shard size mismatch %d vs %d", len(s), size)
+		}
+		size = len(s)
+	}
+	if present < e.k {
+		return fmt.Errorf("ec: not enough shards (%d/%d)", present, e.k)
+	}
+	return nil
+}
+
 func (e *Encoder) Reconstruct(shards [][]byte) error {
 	if len(shards) != e.k+e.m {
 		return fmt.Errorf("ec: expected %d shards got %d", e.k+e.m, len(shards))
