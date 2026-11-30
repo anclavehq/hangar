@@ -44,6 +44,7 @@ func (LocalChunkStore) OpenRaw(hash string) (io.ReadCloser, error) {
 		}
 		return nil, err
 	}
+	readWhole(f)
 	return f, nil
 }
 

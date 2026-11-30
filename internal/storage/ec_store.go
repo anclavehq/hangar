@@ -226,6 +226,7 @@ func (s *LocalECChunkStore) readPiece(drive int, id string, kind pieceKind, inde
 		return piece{}, pieceUnreachable
 	}
 	defer f.Close()
+	readWhole(f)
 
 	info, err := f.Stat()
 	if err != nil {
@@ -478,6 +479,7 @@ func (s *LocalECChunkStore) openLegacy(id string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open chunk %s: %w", id, err)
 	}
+	readWhole(f)
 	return f, nil
 }
 
