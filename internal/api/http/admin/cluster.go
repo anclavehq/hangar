@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"strconv"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/cluster"
@@ -75,7 +77,10 @@ func ClusterLayoutApply(c *fiber.Ctx) error {
 	if err := c.BodyParser(&l); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
 	}
-	if err := cl.ApplyLayout(&l); err != nil {
+	err := cl.ApplyLayout(&l)
+	recordAdmin(c, "cluster.layout.apply", "cluster_layout", strconv.FormatUint(l.Version, 10), err)
+
+	if err != nil {
 		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"version": l.Version, "ok": true})
@@ -93,7 +98,10 @@ func ClusterNodeRemove(c *fiber.Ctx) error {
 	if id == cl.Self() {
 		return response.Error(c, fiber.StatusBadRequest, "cannot remove self")
 	}
-	if err := cl.RemoveNodeFromLayout(id); err != nil {
+	err := cl.RemoveNodeFromLayout(id)
+	recordAdmin(c, "cluster.node.remove", "cluster_node", string(id), err)
+
+	if err != nil {
 		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"removed": string(id), "layout_version": cl.LayoutVersion()})
@@ -105,6 +113,8 @@ func ClusterAntiEntropyRun(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
 	}
 	stats, err := rt.RunAntiEntropy(c.UserContext())
+	recordAdmin(c, "cluster.anti_entropy.run", "cluster", "", err)
+
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
@@ -128,6 +138,8 @@ func ClusterDeepScrubRun(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "deep-scrub requires erasure coding")
 	}
 	stats, err := rt.RunDeepScrub(c.UserContext())
+	recordAdmin(c, "cluster.deep_scrub.run", "cluster", "", err)
+
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
@@ -166,7 +178,10 @@ func ClusterNodeDrain(c *fiber.Ctx) error {
 	if id == "" {
 		return response.Error(c, fiber.StatusBadRequest, "id required")
 	}
-	if err := cl.DrainNodeInLayout(id); err != nil {
+	err := cl.DrainNodeInLayout(id)
+	recordAdmin(c, "cluster.node.drain", "cluster_node", string(id), err)
+
+	if err != nil {
 		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"draining": string(id), "layout_version": cl.LayoutVersion()})
