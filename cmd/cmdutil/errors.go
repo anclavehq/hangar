@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
+	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/client"
 )
 
@@ -109,7 +109,6 @@ func connectionHint(e *client.ConnectionError) string {
 
 func (rt *Runtime) classifyAPIError(err error, apiErr *client.APIError) Failure {
 	failure := Failure{Message: err.Error(), Exit: ExitError, Code: "error"}
-	message := strings.ToLower(apiErr.Message)
 
 	switch apiErr.Status {
 	case http.StatusBadRequest:
@@ -117,20 +116,17 @@ func (rt *Runtime) classifyAPIError(err error, apiErr *client.APIError) Failure 
 	case http.StatusUnauthorized:
 		failure.Code, failure.Exit, failure.Hint = "unauthorized", ExitAuth, rt.tokenHint()
 	case http.StatusForbidden:
-		failure.Code, failure.Exit = "forbidden", ExitAuth
-		if strings.Contains(message, "public access block") {
-			failure.Hint = "the bucket's public access block refuses this: see 'hangar bucket public-access-block get <bucket>'"
-		}
+		failure.Code, failure.Exit, failure.Hint = "forbidden", ExitAuth, forbiddenHint(apiErr.Code)
 	case http.StatusNotFound:
-		failure.Code, failure.Exit, failure.Hint = "not_found", ExitNotFound, notFoundHint(message)
+		failure.Code, failure.Exit, failure.Hint = "not_found", ExitNotFound, notFoundHint(apiErr.Code)
 	case http.StatusConflict:
-		failure.Code, failure.Exit, failure.Hint = "conflict", ExitConflict, conflictHint(message)
+		failure.Code, failure.Exit, failure.Hint = "conflict", ExitConflict, conflictHint(apiErr.Code)
 	case http.StatusTooManyRequests:
 		failure.Code, failure.Exit, failure.Hint = "rate_limited", ExitUnavailable, retryHint(apiErr.RetryAfter)
 	case http.StatusNotImplemented:
 		failure.Code = "not_implemented"
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		failure.Code, failure.Exit, failure.Hint = "unavailable", ExitUnavailable, unavailableHint(message)
+		failure.Code, failure.Exit, failure.Hint = "unavailable", ExitUnavailable, unavailableHint(apiErr.Code)
 	}
 	return failure
 }
@@ -143,32 +139,42 @@ func (rt *Runtime) tokenHint() string {
 	return fmt.Sprintf("the server rejected the admin token from %s: check it matches the server's api.admin_token", rt.tokenSource)
 }
 
-func notFoundHint(message string) string {
-	switch {
-	case strings.HasPrefix(message, "bucket not found"), strings.HasPrefix(message, "kms rewrap bucket not found"):
+func forbiddenHint(code response.Code) string {
+	if code == response.CodePublicAccessBlocked {
+		return "the bucket's public access block refuses this: see 'hangar bucket public-access-block get <bucket>'"
+	}
+	return ""
+}
+
+func notFoundHint(code response.Code) string {
+	switch code {
+	case response.CodeBucketNotFound:
 		return "run 'hangar bucket list' to see the buckets"
-	case strings.HasPrefix(message, "s3 key not found"):
+	case response.CodeAccessKeyNotFound:
 		return "run 'hangar access-key list' to see the access keys"
-	case strings.HasPrefix(message, "kms key not found"):
+	case response.CodeKMSKeyNotFound:
 		return "run 'hangar kms key list' to see the KMS keys"
-	case strings.HasPrefix(message, "remote target not found"):
+	case response.CodeRemoteTargetNotFound:
 		return "run 'hangar replication target list <bucket>' to see the targets"
-	case strings.Contains(message, "not found"), strings.Contains(message, "has no"), strings.Contains(message, "not configured"):
+	case response.CodeNoSuchBucketPolicy, response.CodeNoSuchPublicAccessBlock, response.CodeNoSuchCORSConfiguration,
+		response.CodeNoSuchEncryption, response.CodeNoSuchLifecycle, response.CodeNoSuchLogging,
+		response.CodeNoSuchObjectLock, response.CodeNoSuchReplication, response.CodeNoSuchTagSet,
+		response.CodeNoSuchWebsiteConfiguration:
 		return "nothing is set yet for this setting"
 	default:
 		return ""
 	}
 }
 
-func conflictHint(message string) string {
-	switch {
-	case strings.HasPrefix(message, "bucket not empty"):
+func conflictHint(code response.Code) string {
+	switch code {
+	case response.CodeBucketNotEmpty:
 		return "add --force to delete the bucket with its objects"
-	case strings.HasPrefix(message, "kms key is disabled"):
+	case response.CodeKMSKeyDisabled:
 		return "enable it with 'hangar kms key enable <key-id>'"
-	case strings.Contains(message, "lifecycle run"):
+	case response.CodeLifecycleRunInProgress:
 		return "follow it with 'hangar lifecycle run status'"
-	case strings.Contains(message, "rewrap"):
+	case response.CodeRewrapInProgress:
 		return "follow it with 'hangar kms rewrap status'"
 	default:
 		return ""
@@ -182,11 +188,11 @@ func retryHint(retryAfter string) string {
 	return fmt.Sprintf("retry after %s seconds", retryAfter)
 }
 
-func unavailableHint(message string) string {
-	switch {
-	case strings.Contains(message, "kms"):
+func unavailableHint(code response.Code) string {
+	switch code {
+	case response.CodeKMSUnavailable:
 		return "the KMS backend does not answer: check the [kms] settings of the server and 'hangar status'"
-	case strings.Contains(message, "admin api disabled"):
+	case response.CodeAdminAPIDisabled:
 		return "the server has no admin token configured: set api.admin_token or HANGAR_ADMIN_TOKEN on the server"
 	default:
 		return ""

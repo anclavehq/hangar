@@ -3,11 +3,11 @@ package bucket
 import (
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sowahq/hangar/cmd/cmdutil"
+	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/client"
 	"github.com/sowahq/hangar/internal/service/bucket"
 )
@@ -94,7 +94,7 @@ func currentAccessBlock(c *client.Client, name string) (bucket.PublicAccessBlock
 	current, err := c.GetPublicAccessBlock(name)
 
 	var apiErr *client.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Message == bucket.ErrNoPublicAccessBlock.Error() {
+	if errors.As(err, &apiErr) && apiErr.Code == response.CodeNoSuchPublicAccessBlock {
 		return bucket.PublicAccessBlock{}, nil
 	}
 	if err != nil {
