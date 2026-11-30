@@ -32,10 +32,10 @@ It answers `{"status":"ok"}`.
 The `hangar` binary in the image is also the CLI. Inside the container it finds the generated token in `/data/secrets/admin-token` on its own:
 
 ```sh
-docker exec hangar hangar s3keys create -p read -p write -p delete
+docker exec hangar hangar access-key create -p read,write,delete
 ```
 
-The output contains `access_key_id` and `secret_key`. The secret is shown only once, so copy it now.
+The output shows the access key ID and the secret key. The secret is shown only once, so copy it now.
 
 To call the admin API from the host instead, take the token from the output of the first start:
 
@@ -68,7 +68,7 @@ hangar server
 Data, the database and the generated secrets go to `./data`. In another terminal, in the same directory:
 
 ```sh
-hangar s3keys create -p read -p write -p delete
+hangar access-key create -p read,write,delete
 ```
 
 ## Next

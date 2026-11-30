@@ -19,16 +19,16 @@ Website behaviour applies only to anonymous requests. Signed requests to the sam
 At creation:
 
 ```sh
-hangar bucket create --public mysite
+hangar bucket create mysite --public
 ```
 
 Or for an existing bucket:
 
 ```sh
-hangar bucket public mysite
+hangar bucket public set mysite --enabled=true
 ```
 
-`hangar bucket public --off mysite` makes it private again. These commands use the admin API and need `HANGAR_ADMIN_TOKEN`.
+`hangar bucket public set mysite --enabled=false` makes it private again. These commands use the admin API and need `HANGAR_ADMIN_TOKEN`.
 
 ## Set the website configuration
 

@@ -67,7 +67,7 @@ cat > rules.json <<'EOF'
 ]}
 EOF
 
-hangar bucket lifecycle set --file rules.json photos
+hangar bucket lifecycle set photos -f rules.json
 hangar bucket lifecycle get photos
 hangar bucket lifecycle delete photos
 ```
@@ -136,13 +136,13 @@ interval = "24h"
 To run a pass now, whether the scheduler is on or not:
 
 ```bash
-hangar bucket lifecycle run
+hangar lifecycle run start
 
 curl -X POST "http://127.0.0.1:8080/admin/lifecycle/run" \
   -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN"
 ```
 
-The pass runs in the background: the request answers `202` at once, and `409` while a pass started this way is still running. Follow it with `hangar bucket lifecycle run status` or `GET /admin/lifecycle/run`:
+The pass runs in the background: the request answers `202` at once, and `409` while a pass started this way is still running. Follow it with `hangar lifecycle run status -o json` or `GET /admin/lifecycle/run`:
 
 ```json
 {

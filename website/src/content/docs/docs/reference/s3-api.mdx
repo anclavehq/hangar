@@ -24,7 +24,7 @@ region    = "us-east-1"
 Create a key with the CLI:
 
 ```sh
-hangar s3keys create -p read -p write -p delete
+hangar access-key create -p read,write,delete
 ```
 
 Or with the admin API:
@@ -46,7 +46,7 @@ curl -X POST http://localhost:8080/admin/s3keys \
 }
 ```
 
-The `secret_key` appears only in this response. Permissions are `read`, `write`, `delete` and `admin`; `admin` grants the other three and is required to bypass GOVERNANCE retention. To limit a key to some buckets, pass `-b photos -b logs` on the CLI or `"buckets": ["photos", "logs"]` in the API. Change a key later with `hangar s3keys update` or `PATCH /admin/s3keys/:id`.
+The `secret_key` appears only in this response. Permissions are `read`, `write`, `delete` and `admin`; `admin` grants the other three and is required to bypass GOVERNANCE retention. To limit a key to some buckets, pass `-b photos -b logs` on the CLI or `"buckets": ["photos", "logs"]` in the API. Change a key later with `hangar access-key update` or `PATCH /admin/s3keys/:id`.
 
 ## Configure a client
 

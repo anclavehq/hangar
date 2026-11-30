@@ -32,7 +32,7 @@ Clients then use `https://`:
 aws --endpoint-url https://s3.example.com:9000 s3 ls
 ```
 
-The CLI needs the HTTPS URL too, for example `HANGAR_SERVER=https://localhost:8080`.
+The CLI needs the HTTPS URL too, for example `HANGAR_SERVER=https://localhost:8080`. Unlike the health check, it verifies the certificate against the name in the URL: for a self-signed or internal certificate, pass the CA bundle with `--ca-file`.
 
 ## Behind a reverse proxy
 

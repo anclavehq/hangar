@@ -35,7 +35,7 @@ Your S3 clients must then reach Hangar through a host that is not under `.exampl
 ## 2. Create the buckets
 
 ```sh
-hangar bucket create --public myapp
+hangar bucket create myapp --public
 hangar bucket create uploads
 ```
 
@@ -67,7 +67,7 @@ cat > cors.json <<'EOF'
   }]
 }
 EOF
-hangar bucket cors set --file cors.json uploads
+hangar bucket cors set uploads -f cors.json
 ```
 
 See [CORS](/docs/s3/cors/) for the rule fields.
@@ -97,7 +97,7 @@ To delete log objects after 30 days:
 cat > expire-logs.json <<'EOF'
 { "rules": [{ "enabled": true, "prefix": "access/", "expiration_days": 30 }] }
 EOF
-hangar bucket lifecycle set --file expire-logs.json myapp-logs
+hangar bucket lifecycle set myapp-logs -f expire-logs.json
 ```
 
 See [Lifecycle](/docs/s3/lifecycle/).

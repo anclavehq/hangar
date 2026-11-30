@@ -120,7 +120,7 @@ Older images kept data in `/data/data`. The server now refuses to start on such 
 
 ## 5. Create a bucket
 
-The CLI inside the container talks to the admin API on `http://localhost:8080`. It reads the token from `HANGAR_ADMIN_TOKEN`, then `HANGAR_ADMIN_TOKEN_FILE`, then the generated `/data/secrets/admin-token`, so it works with either setup from step 2:
+The CLI inside the container talks to the admin API on `http://127.0.0.1:8080`. It reads the token from `HANGAR_ADMIN_TOKEN`, then `HANGAR_ADMIN_TOKEN_FILE`, then the generated `/data/secrets/admin-token`, so it works with either setup from step 2:
 
 ```sh
 docker exec hangar hangar bucket create photos
@@ -130,38 +130,37 @@ docker exec hangar hangar bucket list
 Add `--public` to let anyone read the bucket without credentials, for example for [static website hosting](/docs/s3/website/):
 
 ```sh
-docker exec hangar hangar bucket create --public assets
+docker exec hangar hangar bucket create assets --public
 ```
 
 Switch an existing bucket between public and private:
 
 ```sh
-docker exec hangar hangar bucket public assets
-docker exec hangar hangar bucket public --off assets
+docker exec hangar hangar bucket public set assets --enabled=true
+docker exec hangar hangar bucket public set assets --enabled=false
 ```
 
-Limit a bucket's total size or object count with a quota. `0` means unlimited:
+Limit a bucket's total size or object count with a quota. `0` means unlimited, and a limit you leave out keeps its value:
 
 ```sh
-docker exec hangar hangar bucket quota --max-bytes 10737418240 --max-objects 100000 photos
+docker exec hangar hangar bucket quota set photos --max-bytes 10737418240 --max-objects 100000
+docker exec hangar hangar bucket quota get photos
 ```
 
 Uploads are refused once the quota is reached.
-
-Flags go before the bucket name. The CLI stops reading flags at the first positional argument, so `bucket create assets --public` creates a private bucket.
 
 To run the CLI from another machine, reach the admin port through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`), or publish it on a private address, then set `HANGAR_SERVER` and `HANGAR_ADMIN_TOKEN` (or `HANGAR_ADMIN_TOKEN_FILE`) in your shell instead of passing `--server` each time.
 
 ## 6. Create S3 credentials
 
 ```sh
-docker exec hangar hangar s3keys create -p read -p write -p delete
+docker exec hangar hangar access-key create -p read,write,delete
 ```
 
-The output contains `access_key_id` and `secret_key`. The secret is shown only once. To limit a key to some buckets, repeat `-b`:
+The output shows the access key ID and the secret key. The secret is shown only once. To limit a key to some buckets, repeat `-b`:
 
 ```sh
-docker exec hangar hangar s3keys create -p read -p write -b photos -b assets
+docker exec hangar hangar access-key create -p read,write -b photos -b assets
 ```
 
 [Admin token and S3 keys](/docs/configure/access/) explains each permission and how to change or revoke a key.

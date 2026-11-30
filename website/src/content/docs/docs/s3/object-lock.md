@@ -59,7 +59,7 @@ Errors:
 The `hangar` CLI does the same through the admin API:
 
 ```bash
-hangar bucket object-lock enable --default-mode GOVERNANCE --default-days 30 records
+hangar bucket object-lock set records --default-mode GOVERNANCE --default-days 30
 hangar bucket object-lock get records
 ```
 

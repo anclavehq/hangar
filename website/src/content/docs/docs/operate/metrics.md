@@ -117,7 +117,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 - `histogram_quantile(0.99, sum(rate(hangar_request_duration_seconds_bucket[5m])) by (le, api))` above your latency objective.
 - `time() - hangar_gc_last_tick_seconds > 2 * 24 * 3600` with the default GC interval: garbage collection has stopped. Skip this one in cluster mode.
 - `hangar_notify_oldest_pending_seconds > 300`: a webhook target is failing or too slow. `GET /admin/notify/status` shows its last error.
-- `hangar_replication_oldest_pending_seconds > 300`: a replication target is unreachable or too slow. `hangar bucket replication status` shows its last error.
+- `hangar_replication_oldest_pending_seconds > 300`: a replication target is unreachable or too slow. `hangar replication status` shows its last error.
 - `increase(hangar_replication_failed_total[15m]) > 0` with no `increase(hangar_replication_completed_total[15m])`: every send to a target fails.
 - In cluster mode, `hangar_cluster_alive_peers < hangar_cluster_total_peers`: a node is down. Also check that `sum(hangar_cluster_gc_leader)` across nodes is `1`.
 

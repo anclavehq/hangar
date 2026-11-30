@@ -73,12 +73,12 @@ The server checks the `[kms]` section at startup and refuses to start on an unkn
 
 ## Manage keys
 
-The commands below use the admin API. The CLI reads the admin token from `HANGAR_ADMIN_TOKEN` and the server address from `--server` (or `HANGAR_SERVER`, default `http://localhost:8080`). Flags go before the key id.
+The commands below use the admin API. The CLI reads the admin token from `HANGAR_ADMIN_TOKEN` and the server address from `--server` (or `HANGAR_SERVER`, default `http://127.0.0.1:8080`).
 
 ### Create a key
 
 ```sh
-hangar kms create --description "Invoices bucket" invoices
+hangar kms key create invoices --description "Invoices bucket" -o json
 ```
 
 ```json
@@ -106,16 +106,16 @@ Clients can then name the key in `x-amz-server-side-encryption-aws-kms-key-id` a
 ### List and show keys
 
 ```sh
-hangar kms list
-hangar kms show invoices
+hangar kms key list
+hangar kms key get invoices
 ```
 
-`list` prints every key; `show` prints one key with its `latest_version`. `created_at` is in Unix milliseconds. HTTP equivalents: `GET /admin/kms/keys`, which returns `{"keys": [...]}`, and `GET /admin/kms/keys/<id>`.
+`list` prints every key; `get` prints one key with its latest version. With `-o json`, `created_at` is in Unix milliseconds. HTTP equivalents: `GET /admin/kms/keys`, which returns `{"keys": [...]}`, and `GET /admin/kms/keys/<id>`.
 
 ### Rotate a key
 
 ```sh
-hangar kms rotate invoices
+hangar kms key rotate invoices
 ```
 
 Rotation adds a new version to the key. New objects are sealed under it; objects sealed under older versions stay readable, because older versions are kept for decryption. HTTP equivalent: `POST /admin/kms/keys/<id>/rotate`. KES has no rotation API, so the command answers `501` with the KES backend.
@@ -125,20 +125,20 @@ To rotate the default key used by SSE-S3, see [Encryption key rotation](/docs/op
 ### Re-seal stored objects
 
 ```sh
-hangar kms rewrap
-hangar kms rewrap --bucket invoices
+hangar kms rewrap start
+hangar kms rewrap start --bucket invoices
 hangar kms rewrap status
 ```
 
-`rewrap` re-seals the data key of every SSE-S3 and SSE-KMS object, including noncurrent versions, under the latest version of its key. Object data is not re-encrypted, so the job is fast and needs no extra space. It runs in the background and survives a restart: an interrupted run continues where it stopped, at the next start or the next `hangar kms rewrap` with the same `--bucket`.
+`rewrap start` re-seals the data key of every SSE-S3 and SSE-KMS object, including noncurrent versions, under the latest version of its key. Object data is not re-encrypted, so the job is fast and needs no extra space. It runs in the background and survives a restart: an interrupted run continues where it stopped, at the next start or the next `hangar kms rewrap start` with the same `--bucket`.
 
-`rewrap status` prints the job state (`idle`, `running`, `done` or `failed`), the objects scanned, re-sealed and failed, and the last error. When the KMS becomes unreachable, the job stops in `failed` before the object it could not re-seal, and the next `hangar kms rewrap` with the same `--bucket` continues from there. An object that cannot be re-sealed for another reason is counted in `failed` and the job moves on; a run that ends with failed objects ends in `failed`, and the next `hangar kms rewrap` starts a new pass over every object. HTTP equivalents: `POST /admin/kms/rewrap` with an optional `{"bucket": "<name>"}`, which answers `202`, and `GET /admin/kms/rewrap`. A second start while a job runs answers `409`. With KES, which has no key versions, it answers `501`.
+`rewrap status` prints the job state (`idle`, `running`, `done` or `failed`), the objects scanned, re-sealed and failed, and the last error. When the KMS becomes unreachable, the job stops in `failed` before the object it could not re-seal, and the next `hangar kms rewrap start` with the same `--bucket` continues from there. An object that cannot be re-sealed for another reason is counted in `failed` and the job moves on; a run that ends with failed objects ends in `failed`, and the next `hangar kms rewrap start` starts a new pass over every object. HTTP equivalents: `POST /admin/kms/rewrap` with an optional `{"bucket": "<name>"}`, which answers `202`, and `GET /admin/kms/rewrap`. A second start while a job runs answers `409`. With KES, which has no key versions, it answers `501`.
 
 ### Disable and enable a key
 
 ```sh
-hangar kms disable invoices
-hangar kms enable invoices
+hangar kms key disable invoices
+hangar kms key enable invoices
 ```
 
 While a key is disabled, every write that asks for it and every read of an object encrypted with it fails with `400 KMS.DisabledException`. `HeadObject` still answers. Enabling the key restores access; nothing is lost.

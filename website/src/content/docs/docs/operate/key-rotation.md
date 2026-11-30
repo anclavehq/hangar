@@ -11,12 +11,21 @@ SSE-S3 objects are encrypted with per-object data keys sealed by the KMS default
 
 Objects written by Hangar versions before KMS backends were added use the SSE-S3 keyring instead. The keyring still decrypts them and is never written to again; its first entry, `default`, is the [master key](/docs/s3/encryption/#set-the-master-key).
 
-The commands below use the admin API. The CLI reads the admin token from `HANGAR_ADMIN_TOKEN` and the server address from `--server` (or `HANGAR_SERVER`, default `http://localhost:8080`).
+The commands below use the admin API. The CLI reads the admin token from `HANGAR_ADMIN_TOKEN` and the server address from `--server` (or `HANGAR_SERVER`, default `http://127.0.0.1:8080`).
 
 ## Show the keys
 
 ```sh
-hangar sse list
+hangar kms key get hangar-default
+```
+
+It shows the KMS key SSE-S3 seals new objects with: its id, whether it is enabled, its latest version, when it was created and its description. If you set `[kms] default_key`, pass that key id instead.
+
+The legacy keyring entries that decrypt older objects are listed by the admin API only:
+
+```sh
+curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
+     http://localhost:8080/admin/sse/keys
 ```
 
 ```json
@@ -34,33 +43,26 @@ hangar sse list
 }
 ```
 
-`default_key` is the KMS key SSE-S3 seals new objects with. `keys` lists the legacy keyring entries that decrypt older objects. `created_at` is in Unix milliseconds. The HTTP equivalent is:
-
-```sh
-curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
-     http://localhost:8080/admin/sse/keys
-```
+`default_key` is the KMS key SSE-S3 seals new objects with. `keys` lists the legacy keyring entries. `created_at` is in Unix milliseconds.
 
 ## Rotate
 
 ```sh
-hangar sse rotate
+hangar kms key rotate hangar-default
 ```
 
-```json
-{ "active_key_id": "hangar-default", "latest_version": 3 }
-```
+The output shows the key with its new latest version.
 
-Hangar adds a version to the default key. Every SSE-S3 write after that, including multipart uploads started after the rotation, is sealed under the new version. Uploads started before it finish under the version they started with. `hangar sse rotate` is the same as `hangar kms rotate hangar-default`.
+Hangar adds a version to the default key. Every SSE-S3 write after that, including multipart uploads started after the rotation, is sealed under the new version. Uploads started before it finish under the version they started with.
 
-HTTP equivalent: `POST /admin/sse/keys/rotate`. With the KES backend, which has no rotation, it answers `501`.
+HTTP equivalent: `POST /admin/kms/keys/hangar-default/rotate`, or `POST /admin/sse/keys/rotate` for the default key. With the KES backend, which has no rotation, it answers `501`.
 
 ## Re-seal existing objects
 
 Rotation does not touch stored objects. To seal every stored data key under the latest version without re-encrypting any data, run the rewrap job:
 
 ```sh
-hangar kms rewrap
+hangar kms rewrap start
 hangar kms rewrap status
 ```
 
@@ -79,7 +81,7 @@ SSE-C objects do not use the KMS. To change their key, read each object with the
 
 ## Audit
 
-With the [audit log](/docs/operate/audit/) enabled, each rotation is recorded as `sse.rotate`.
+With the [audit log](/docs/operate/audit/) enabled, each rotation is recorded as `kms.rotate`, or `sse.rotate` when it goes through `POST /admin/sse/keys/rotate`.
 
 ## Limits
 

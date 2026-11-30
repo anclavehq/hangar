@@ -24,7 +24,7 @@ Pre-built multi-arch image on GHCR:
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/sowahq/hangar:latest
-docker exec <container> hangar s3keys create -p read -p write
+docker exec <container> hangar access-key create -p read,write
 ```
 
 The image keeps data and generated secrets in `/data` and binds the admin API to `0.0.0.0:8080` inside the container, so publish that port on the host's loopback only.

@@ -86,7 +86,7 @@ curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
   'http://localhost:8080/admin/audit?limit=200'
 ```
 
-Both return the most recent events of the active file as `{"events": [...], "count": N}`. `limit` defaults to `100` and is capped at `1000`. With the audit log off, the endpoint answers `503`. The tail reads backwards from the end of the file, so its cost depends on the number of events asked for, not on the file size.
+Both return the most recent events of the active file, oldest first. The CLI prints them as a table, or as a JSON array with `-o json`; the API answers `{"events": [...], "count": N}`. `limit` defaults to `100` and is capped at `1000`. With the audit log off, the endpoint answers `503`. The tail reads backwards from the end of the file, so its cost depends on the number of events asked for, not on the file size.
 
 The file itself is plain JSON Lines, so `jq` works on it:
 

@@ -10,15 +10,15 @@ This page shows you how to take a consistent backup of a stopped server, restore
 Stop the server first. The backup opens the metadata store itself, and the store accepts one process at a time: with the server running, `backup create` fails.
 
 ```sh
-hangar backup create -c config.toml -o /backups/2026-11-29
+hangar backup create /backups/2026-11-29 -c config.toml
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-c`, `--config` | `config.toml` | Optional configuration file. The backup reads `data_directory` from it, or from `HANGAR_DATA_DIRECTORY`. |
-| `-o`, `--output` | required | Destination directory. It must not exist yet. |
+| `<dir>` | required | Destination directory. It must not exist yet. |
 
-The command copies the metadata store and every stored object into the destination, then writes `manifest.json` last. A directory without a manifest is an incomplete backup. When it finishes, it prints the manifest:
+The command copies the metadata store and every stored object into the destination, then writes `manifest.json` last. A directory without a manifest is an incomplete backup. When it finishes, it prints the manifest, here with `-o json`:
 
 ```json
 {
@@ -30,22 +30,22 @@ The command copies the metadata store and every stored object into the destinati
 }
 ```
 
-Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem. Plan free space for the full size of the data directory. Files and directories are synced to disk before the command returns. If the command fails, it removes the partial destination, so you can retry with the same `-o` path.
+Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem. Plan free space for the full size of the data directory. Files and directories are synced to disk before the command returns. If the command fails, it removes the partial destination, so you can retry with the same destination.
 
 ## Restore a backup
 
 The server must be stopped, and the target `data_directory` must not hold existing Hangar data.
 
 ```sh
-hangar backup restore -c config.toml -i /backups/2026-11-29
+hangar backup restore /backups/2026-11-29 -c config.toml
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-c`, `--config` | `config.toml` | Optional configuration file. The restore writes into its `data_directory`. |
-| `-i`, `--input` | required | Backup directory to restore. |
+| `<dir>` | required | Backup directory to restore. |
 
-The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
+The command asks for confirmation; pass `--yes` when it runs without a terminal, as in a script. The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
 
 ## What a backup does not contain
 
@@ -67,11 +67,11 @@ docker run --rm \
   -v /srv/hangar/data:/data \
   -v /srv/hangar/backups:/backups \
   ghcr.io/sowahq/hangar:latest \
-  backup create -c /data/config.toml -o /backups/2026-11-29
+  backup create /backups/2026-11-29 -c /data/config.toml
 docker compose start hangar
 ```
 
-Use the same image tag as your server. Restore works the same way with `backup restore -c /data/config.toml -i /backups/2026-11-29`.
+Use the same image tag as your server. Restore works the same way with `backup restore /backups/2026-11-29 -c /data/config.toml --yes`: the one-off container has no terminal, so the command needs `--yes`.
 
 ## Backups without downtime
 

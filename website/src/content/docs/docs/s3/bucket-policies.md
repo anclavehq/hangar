@@ -29,7 +29,7 @@ aws --endpoint-url https://s3.example.com s3api put-bucket-policy \
 or with the CLI, which goes through the admin API:
 
 ```bash
-hangar bucket policy set --file policy.json site
+hangar bucket policy set site -f policy.json
 hangar bucket policy get site
 hangar bucket policy delete site
 ```
@@ -92,7 +92,7 @@ aws --endpoint-url https://s3.example.com s3api put-public-access-block --bucket
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 ```
 
-or `hangar bucket public-access-block set --block-public-policy --restrict-public-buckets site`. Omitted flags are `false`.
+or `hangar bucket public-access-block set site --block-public-policy --restrict-public-buckets`. A setting you do not pass keeps its current value; pass `--block-public-policy=false` to turn one off.
 
 A policy is public when an `Allow` statement applies to everyone (`"*"` or `NotPrincipal`) and none of its conditions limits callers to known sources, as on AWS. An `IpAddress` condition on `aws:SourceIp` limits callers only when every block is at least `/8` for IPv4 and `/32` for IPv6, so `0.0.0.0/0`, `::/0` or `10.0.0.0/7` still make the policy public. `NotIpAddress`, `IfExists` conditions on other keys and values containing `*` or `?` never limit callers.
 

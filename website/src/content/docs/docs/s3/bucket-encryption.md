@@ -16,7 +16,7 @@ hangar bucket encryption set photos
 hangar bucket encryption set --algorithm aws:kms --kms-key-id app-data --bucket-key-enabled photos
 ```
 
-`--algorithm` takes `AES256` (the default) or `aws:kms`. `--kms-key-id` names the [KMS key](/docs/operate/kms-keys/) used with `aws:kms`; without it, uploads use the KMS default key (`hangar-default` unless `[kms] default_key` says otherwise). `--bucket-key-enabled` stores the S3 Bucket Keys flag. The CLI talks to the admin API, so it needs `HANGAR_ADMIN_TOKEN` and, if the server is not on `http://localhost:8080`, `--server`.
+`--algorithm` takes `AES256` (the default) or `aws:kms`. `--kms-key-id` names the [KMS key](/docs/operate/kms-keys/) used with `aws:kms`; without it, uploads use the KMS default key (`hangar-default` unless `[kms] default_key` says otherwise). `--bucket-key-enabled` stores the S3 Bucket Keys flag. The CLI talks to the admin API, so it needs `HANGAR_ADMIN_TOKEN` and, if the server is not on `http://127.0.0.1:8080`, `--server`.
 
 With an S3 client:
 

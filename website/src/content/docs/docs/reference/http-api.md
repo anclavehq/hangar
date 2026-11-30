@@ -72,7 +72,7 @@ export HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)"
 |----------|------------------------------------|------|---------|
 | `GET`    | `/admin/buckets`                   | | List buckets |
 | `PUT`    | `/admin/buckets/:bucket`           | Optional `{"public": true}` | Create a bucket, `201`; `409` if it exists |
-| `GET`    | `/admin/buckets/:bucket`           | | Bucket info, `404` if missing |
+| `GET`    | `/admin/buckets/:bucket`           | | Bucket info, `404` if missing. On a single node it also has `"usage": {"bytes": N, "objects": N}`; cluster mode leaves it out |
 | `DELETE` | `/admin/buckets/:bucket`           | | Delete a bucket. It must be empty, otherwise `409`. `?force=true` also deletes its objects, versions and pending uploads; it answers `409` on a bucket with Object Lock |
 | `PUT`    | `/admin/buckets/:bucket/public`    | `{"public": true}` | Make the bucket public or private |
 | `PUT`    | `/admin/buckets/:bucket/quota`     | `{"max_bytes": 0, "max_objects": 0}` | Set quotas. `0` means no limit |

@@ -17,24 +17,23 @@ Replication is one-way and asynchronous: a write is acknowledged on the source f
 ```sh
 # on the target server
 hangar bucket create photos-copy
-hangar bucket versioning --status enabled photos-copy
-hangar s3keys create -p read -p write -p delete -p replication -b photos-copy
+hangar bucket versioning enable photos-copy
+hangar access-key create -p read,write,delete,replication -b photos-copy
 ```
 
 ## Declare a remote target
 
-A remote target belongs to a source bucket. Pass the secret key in `HANGAR_REMOTE_SECRET_KEY`, or type it on standard input when asked, so it stays out of your shell history:
+A remote target belongs to a source bucket. Pass the secret key in `HANGAR_REMOTE_SECRET_KEY`, or on the first line of standard input (the CLI asks for it on a terminal), so it stays out of your shell history:
 
 ```sh
 export HANGAR_REMOTE_SECRET_KEY='...'
-hangar bucket remote add \
+hangar replication target add photos \
   --endpoint https://s3.backup.example.com \
   --target-bucket photos-copy \
-  --access-key HKEXAMPLE \
-  photos
+  --access-key HKEXAMPLE
 ```
 
-Hangar checks that it can reach the target bucket with these credentials and that its versioning is enabled, then prints the target with its ARN:
+Hangar checks that it can reach the target bucket with these credentials and that its versioning is enabled, then prints the target with its ARN, here with `-o json`:
 
 ```json
 {
@@ -51,8 +50,8 @@ Hangar checks that it can reach the target bucket with these credentials and tha
 - `--region` is the region used to sign requests, `us-east-1` by default.
 - The endpoint is a scheme and a host, with an optional port: no path. Requests use path-style addressing.
 - The secret key is never returned or logged. To change it, add a new target and point the rules at it.
-- When the target refuses `HEAD` on its bucket, the target is still added and the answer carries a `warnings` list that says so; the server logs it too.
-- `hangar bucket remote list photos` lists the targets. `hangar bucket remote remove photos <id>` removes one that no rule uses.
+- When the target refuses `HEAD` on its bucket, the target is still added and the answer carries a `warnings` list that says so; the CLI prints each warning on stderr and the server logs it too.
+- `hangar replication target list photos` lists the targets. `hangar replication target delete photos <id>` removes one that no rule uses.
 
 ## Set the rules
 
@@ -81,7 +80,7 @@ aws --endpoint-url http://localhost:9000 s3api put-bucket-replication \
   --replication-configuration file://replication.json
 ```
 
-`GET /photos?replication` returns the rules and `DELETE /photos?replication` removes them and stops replication. Setting or deleting the rules needs an S3 key with the `admin` permission whose scope covers the bucket, as for bucket policies: a bucket policy cannot grant it, and any other key gets `403 AccessDenied`. Reading the rules needs `read`; the answer holds target ARNs, never credentials. The same rules can be set as JSON with `hangar bucket replication set --file rules.json photos`:
+`GET /photos?replication` returns the rules and `DELETE /photos?replication` removes them and stops replication. Setting or deleting the rules needs an S3 key with the `admin` permission whose scope covers the bucket, as for bucket policies: a bucket policy cannot grant it, and any other key gets `403 AccessDenied`. Reading the rules needs `read`; the answer holds target ARNs, never credentials. The same rules can be set as JSON with `hangar replication rule set photos -f rules.json`, and read back with `hangar replication rule get photos`:
 
 ```json
 {
@@ -111,7 +110,7 @@ Rule elements:
 | `DeleteReplication` | `version_deletes` | Replicate the permanent deletion of a version (`DELETE ?versionId=`). Off by default |
 | `ExistingObjectReplication` | `existing_objects` | Send the versions already in the bucket when the rule is set |
 | `SourceSelectionCriteria` `SseKmsEncryptedObjects` | `kms_encrypted` | Send SSE-KMS versions as SSE-KMS with the same key id instead of SSE-S3 |
-| `Destination` `Bucket` | `target` | Target ARN from `hangar bucket remote add` |
+| `Destination` `Bucket` | `target` | Target ARN from `hangar replication target add` |
 
 A configuration holds 1 to 1000 rules, and each rule can send to a different target of the bucket. A rule whose target is not declared gets `400 InvalidArgument`; an unversioned source or target gets `400 InvalidRequest`.
 
@@ -177,8 +176,8 @@ Every `[replication] heal_interval` (15 minutes by default), Hangar scans each b
 A resync walks every version of the source bucket and sends the ones the target is missing or holds with a different size or ETag:
 
 ```sh
-hangar bucket replication resync photos
-hangar bucket replication resync --target arn:hangar:replication::3f9c2a7d1b4e8f60:photos-copy photos
+hangar replication resync photos
+hangar replication resync photos --target arn:hangar:replication::3f9c2a7d1b4e8f60:photos-copy
 ```
 
 Run it after restoring or wiping a target, or to retry `FAILED` versions without waiting for the heal pass. Setting a rule with `ExistingObjectReplication` on a new target starts the same pass. Its progress is saved, so a restart continues where it stopped.
@@ -187,7 +186,7 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 
 ## Watch replication
 
-`hangar bucket replication status [bucket]` or `GET /admin/replication/status?bucket=photos` returns one entry per target:
+`hangar replication status [bucket]` prints one row per target with its backlog, counters and last error. With `-o json` it prints the full entries as an array; `GET /admin/replication/status?bucket=photos` returns them under `targets`:
 
 ```json
 {

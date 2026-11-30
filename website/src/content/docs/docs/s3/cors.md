@@ -46,7 +46,7 @@ cat > cors.json <<'EOF'
 {"rules":[{"allowed_origins":["https://app.example.com"],"allowed_methods":["GET","PUT"],"allowed_headers":["*"],"expose_headers":["ETag"],"max_age_seconds":3600}]}
 EOF
 
-hangar bucket cors set --file cors.json photos
+hangar bucket cors set photos -f cors.json
 hangar bucket cors get photos
 hangar bucket cors delete photos
 ```

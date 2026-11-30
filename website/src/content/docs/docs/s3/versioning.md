@@ -30,7 +30,7 @@ This sends the standard `PUT /:bucket?versioning` request:
 You can also use the `hangar` CLI or the admin API:
 
 ```bash
-hangar bucket versioning --status enabled photos
+hangar bucket versioning enable photos
 
 curl -X PUT "http://127.0.0.1:8080/admin/buckets/photos/versioning" \
   -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \

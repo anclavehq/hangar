@@ -7,12 +7,12 @@ sidebar:
 
 This page covers the day-to-day tasks on a running cluster: checking health, changing membership, triggering repairs, rotating the secret, and upgrading.
 
-The `hangar cluster` commands call the admin API of one node. They read the admin token from `HANGAR_ADMIN_TOKEN`, `HANGAR_ADMIN_TOKEN_FILE` or, for a loopback `--server`, the node's generated `data/secrets/admin-token`, and the node from `--server` (`-s`), or `HANGAR_SERVER`, default `http://localhost:8080`. On a node without cluster mode, the cluster endpoints answer `503`. The admin API listens on `127.0.0.1:8080` by default; to send commands to another node, as in the examples with `--server http://10.0.0.1:8080`, bind its `[api] bind_addr` to a private address. These commands are recorded in the [audit log](/docs/operate/audit/).
+The `hangar cluster` commands call the admin API of one node. They read the admin token from `HANGAR_ADMIN_TOKEN`, `HANGAR_ADMIN_TOKEN_FILE` or, for a loopback `--server`, the node's generated `data/secrets/admin-token`, and the node from `--server` (`-s`), or `HANGAR_SERVER`, default `http://127.0.0.1:8080`. On a node without cluster mode, the cluster endpoints answer `503`. The admin API listens on `127.0.0.1:8080` by default; to send commands to another node, as in the examples with `--server http://10.0.0.1:8080`, bind its `[api] bind_addr` to a private address. They print a table by default; the examples below add `-o json` to show the fields. These commands are recorded in the [audit log](/docs/operate/audit/).
 
 ## Check cluster health
 
 ```sh
-hangar cluster status
+hangar cluster status -o json
 ```
 
 ```json
@@ -48,7 +48,7 @@ The same view is available as [metrics](/docs/operate/metrics/#cluster) on every
 ## Inspect and edit the layout
 
 ```sh
-hangar cluster layout show > layout.json
+hangar cluster layout get -o json > layout.json
 ```
 
 The layout holds a `version` and one entry per node with `id`, `addr`, `zone`, `capacity`, `tags`, and `status` for a draining node. Use it to change the zone, capacity or tags of a node that has already joined: edit the file, raise `version` above the current one, and apply it:
@@ -60,7 +60,7 @@ curl -X PUT -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
   http://localhost:8080/admin/cluster/layout
 ```
 
-The node signs the new layout and passes it to the others. A layout whose `version` is not above the current one is refused with `400`. `hangar cluster layout apply <file>` does the same from the CLI.
+The node signs the new layout and passes it to the others. A layout whose `version` is not above the current one is refused with `400`. `hangar cluster layout apply -f layout.json` does the same from the CLI.
 
 ## Add a node
 
@@ -89,7 +89,7 @@ To take a node out cleanly, drain it, wait for traffic to settle, remove it, run
 Anti-entropy runs every hour on every node and after every layout change. Start a pass by hand after a node comes back or after a removal:
 
 ```sh
-hangar cluster anti-entropy run
+hangar cluster anti-entropy run -o json
 ```
 
 ```json
@@ -109,7 +109,7 @@ A pass covers the node that runs it. Run it on each node for a cluster-wide repa
 ## Check erasure-coded data
 
 ```sh
-hangar cluster deep-scrub run
+hangar cluster deep-scrub run -o json
 ```
 
 Deep-scrub reads every shard of each chunk the node references or stores, checks that they decode to the original data, finds a corrupt shard, and rewrites it. It needs erasure coding; without it the endpoint answers `400`. It reads `k + m` shards per chunk, so run it off-peak, on each node.
@@ -133,7 +133,7 @@ Do not change the layout while a rotation is in progress: a layout received from
 Between passes, check that every node reports the expected fingerprints:
 
 ```sh
-hangar cluster secret status
+hangar cluster secret status -o json
 ```
 
 ```json

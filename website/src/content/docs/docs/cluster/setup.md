@@ -40,7 +40,7 @@ zone = "rack-a"
 | `--node-id` | hostname | Node id. Left out of the block when unset. |
 | `--zone` | none | Zone label. |
 | `--capacity` | none | Relative weight for data placement. |
-| `-o`, `--out` | stdout | Write the block to this file, with mode `0600`. |
+| `--out` | stdout | Write the block to this file, with mode `0600`. |
 
 Run it once. Copy the same `shared_secret_b64` to every node and change only `bind_addr`, `node_id`, `zone`, `capacity` and `seeds` per node.
 

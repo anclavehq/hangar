@@ -23,7 +23,7 @@ hangar scrub run -c config.toml --rate 52428800
 | `--dry-run` | off | Report corrupt chunks without moving them to quarantine. |
 | `--rate` | `0` | Maximum bytes per second to read. `0` means unlimited. The example above caps it at 50 MiB/s. |
 
-The command prints a report:
+The command prints a report, here with `-o json`:
 
 ```json
 {
