@@ -296,6 +296,9 @@ func handleObjectPut(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("acl") {
 		return handlePutObjectACL(c)
 	}
+	if key := objectKey(c); len(key) > maxObjectKeyBytes {
+		return writeKeyTooLong(c, c.Params("bucket"), key)
+	}
 	return handlePutObject(c)
 }
 
@@ -304,6 +307,9 @@ func handleObjectPost(c *fiber.Ctx) error {
 	key := objectKey(c)
 
 	if c.Request().URI().QueryArgs().Has("uploads") {
+		if len(key) > maxObjectKeyBytes {
+			return writeKeyTooLong(c, name, key)
+		}
 		return handleInitiateMultipart(c, name, key)
 	}
 
@@ -312,6 +318,12 @@ func handleObjectPost(c *fiber.Ctx) error {
 	}
 
 	return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "unsupported object POST", c.Path())
+}
+
+const maxObjectKeyBytes = 1024
+
+func writeKeyTooLong(c *fiber.Ctx, bucketName, key string) error {
+	return writeError(c, fiber.StatusBadRequest, "KeyTooLongError", "Your key is too long", "/"+bucketName+"/"+key)
 }
 
 func handleObjectDelete(c *fiber.Ctx) error {

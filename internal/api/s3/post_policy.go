@@ -116,6 +116,9 @@ func handlePostPolicy(c *fiber.Ctx) error {
 	}
 
 	objectKey := strings.ReplaceAll(keyTpl, filenamePlaceholder, fileHdr.Filename)
+	if len(objectKey) > maxObjectKeyBytes {
+		return writeKeyTooLong(c, bucketName, objectKey)
+	}
 
 	if err := validatePolicyConditions(doc.Conditions, bucketName, objectKey, fileHdr.Size, formLower); err != nil {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+objectKey)
