@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 )
 
 type CreateS3KeyRequest struct {
@@ -63,6 +64,20 @@ func (c *Client) ListS3Keys() (*ListS3KeysResponse, error) {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 	return &result, nil
+}
+
+// GetS3Key finds one access key in the listing: the admin API has no single-key read.
+func (c *Client) GetS3Key(id string) (*S3KeyResponse, error) {
+	list, err := c.ListS3Keys()
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range list.Keys {
+		if key.AccessKeyID == id {
+			return &key, nil
+		}
+	}
+	return nil, &APIError{Status: http.StatusNotFound, Message: "s3 key not found: " + id}
 }
 
 func (c *Client) UpdateS3Key(id string, req *UpdateS3KeyRequest) (*S3KeyResponse, error) {

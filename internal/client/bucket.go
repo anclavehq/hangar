@@ -47,8 +47,19 @@ func (c *Client) ListBuckets() (*bucket.ListBucketsResponse, error) {
 	return &result, nil
 }
 
+type BucketUsage struct {
+	Bytes   int64 `json:"bytes"`
+	Objects int64 `json:"objects"`
+}
+
+// BucketDetails is a bucket with its usage; Usage is nil in cluster mode.
+type BucketDetails struct {
+	bucket.BucketInfo
+	Usage *BucketUsage `json:"usage,omitempty"`
+}
+
 // GetBucket gets bucket information via API
-func (c *Client) GetBucket(name string) (*bucket.BucketInfo, error) {
+func (c *Client) GetBucket(name string) (*BucketDetails, error) {
 	resp, err := c.doRequest("GET", fmt.Sprintf("/admin/buckets/%s", name), nil)
 	if err != nil {
 		return nil, err
@@ -59,7 +70,7 @@ func (c *Client) GetBucket(name string) (*bucket.BucketInfo, error) {
 		return nil, err
 	}
 
-	var result bucket.BucketInfo
+	var result BucketDetails
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}

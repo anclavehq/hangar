@@ -81,7 +81,7 @@ func TestKMSKeyRequests(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			id, err := tt.call(NewClient(server.URL))
+			id, err := tt.call(newTestClient(t, server.URL))
 			if err != nil {
 				t.Fatalf("call: %v", err)
 			}

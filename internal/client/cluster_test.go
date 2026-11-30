@@ -23,7 +23,7 @@ func TestApplyClusterLayoutSendsAdminTokenAndBody(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	t.Setenv("HANGAR_ADMIN_TOKEN", token)
-	if _, err := NewClient(server.URL).ApplyClusterLayout([]byte(layout)); err != nil {
+	if _, err := newTestClient(t, server.URL).ApplyClusterLayout([]byte(layout)); err != nil {
 		t.Fatalf("ApplyClusterLayout: %v", err)
 	}
 

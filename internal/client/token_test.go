@@ -54,13 +54,18 @@ func TestClientReadsAdminTokenFromEnv(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			resp, err := NewClient(server.URL).doRequest(http.MethodGet, "/", nil)
+			c, err := New(Options{Server: server.URL})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("doRequest: err=%v want substring %q", err, tt.wantErr)
+					t.Fatalf("New: err=%v want substring %q", err, tt.wantErr)
 				}
 				return
 			}
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			resp, err := c.doRequest(http.MethodGet, "/", nil)
 			if err != nil {
 				t.Fatalf("doRequest: %v", err)
 			}
@@ -99,7 +104,7 @@ func TestGeneratedTokenOnlyGoesToLoopbackServers(t *testing.T) {
 			t.Setenv("HANGAR_ADMIN_TOKEN_FILE", "")
 			t.Setenv("HANGAR_DATA_DIRECTORY", dataDir)
 
-			got, err := resolveAdminToken(tt.server)
+			got, _, err := resolveAdminToken("", tt.server)
 			if err != nil {
 				t.Fatalf("resolveAdminToken: %v", err)
 			}
