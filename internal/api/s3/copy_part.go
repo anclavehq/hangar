@@ -99,7 +99,7 @@ func handleUploadPartCopy(c *fiber.Ctx, dstBucket, dstKey, uploadID string, part
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+dstBucket+"/"+dstKey)
 		case errors.Is(err, object.ErrServerBusy):
 			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+dstBucket+"/"+dstKey)
-		case errors.Is(err, object.ErrDrivesUnavailable):
+		case drivesUnavailable(err):
 			return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough drives are online to store the object.", "/"+dstBucket+"/"+dstKey)
 		}
 		if ok, r := sseErrorResponse(c, err, "/"+dstBucket+"/"+dstKey); ok {

@@ -1331,7 +1331,7 @@ Inspect the drives that hold the chunks and heal a drive set.
 
 ### storage status
 
-Show the storage layout, the state and free space of every drive, and the heal progress.
+Show the storage layout, the state and free space of every drive, the metadata copies and the heal progress.
 
 ```sh
 hangar storage status

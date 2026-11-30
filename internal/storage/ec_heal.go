@@ -415,6 +415,8 @@ type StorageReport struct {
 	Drives         []DriveStatus `json:"drives"`
 	DegradedChunks int64         `json:"degraded_chunks"`
 	Heal           *HealStatus   `json:"heal,omitempty"`
+
+	Metadata *database.MirrorStatus `json:"metadata,omitempty"`
 }
 
 func CurrentStorage() StorageReport {
@@ -432,6 +434,7 @@ func CurrentStorage() StorageReport {
 	report.ParityShards = store.set.Parity
 	report.WriteQuorum = store.set.Data + 1
 	report.DegradedChunks = DegradedChunks()
+	report.Metadata = database.LocalStore().MirrorStatus()
 	if heal, err := CurrentHeal(); err == nil {
 		report.Heal = &heal
 	}

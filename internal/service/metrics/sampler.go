@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/diskspace"
 	"github.com/sowahq/hangar/internal/storage"
 )
@@ -17,6 +18,7 @@ func StartDiskSampler(ctx context.Context, done chan<- struct{}) {
 		s := diskspace.Snapshot()
 		ObserveDisk(s.DiskFree, s.DiskTotal, s.NodeUsed, s.NodeMaxBytes)
 		sampleDrives()
+		sampleMetadataCopies()
 	}
 
 	sample()
@@ -45,4 +47,17 @@ func sampleDrives() {
 		samples[i] = DriveSample{Index: st.Index, Online: st.State == "online", FreeBytes: st.FreeBytes, TotalBytes: st.TotalBytes}
 	}
 	ObserveDrives(samples, storage.DegradedChunks())
+}
+
+func sampleMetadataCopies() {
+	status := database.LocalStore().MirrorStatus()
+	if status == nil {
+		return
+	}
+
+	samples := make([]MetadataCopySample, len(status.Members))
+	for i, c := range status.Members {
+		samples[i] = MetadataCopySample{Drive: c.Drive, Online: c.State == database.CopyOnline, Lag: c.Lag}
+	}
+	ObserveMetadataCopies(samples)
 }

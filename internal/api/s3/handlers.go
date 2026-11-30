@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
@@ -64,6 +65,12 @@ func writeError(c *fiber.Ctx, status int, code, message, resource string) error 
 		Resource:  resource,
 		RequestID: reqID,
 	})
+}
+
+// drivesUnavailable covers both halves of a write: the drives for the chunks and the metadata
+// copies that record the object.
+func drivesUnavailable(err error) bool {
+	return errors.Is(err, object.ErrDrivesUnavailable) || errors.Is(err, database.ErrNoMetadataCopy)
 }
 
 func formatS3Time(unixMilli int64) string {
@@ -439,7 +446,7 @@ func handleUploadPart(c *fiber.Ctx) error {
 			return writeError(c, fiber.StatusInsufficientStorage, "InsufficientStorage", "Insufficient storage on node", "/"+bucketName+"/"+key)
 		case errors.Is(err, object.ErrServerBusy):
 			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+bucketName+"/"+key)
-		case errors.Is(err, object.ErrDrivesUnavailable):
+		case drivesUnavailable(err):
 			return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough drives are online to store the object.", "/"+bucketName+"/"+key)
 		}
 		if ok, r := uploadBodyErrorResponse(c, err, "/"+bucketName+"/"+key); ok {
@@ -1506,7 +1513,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		if errors.Is(err, object.ErrServerBusy) {
 			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+name+"/"+key)
 		}
-		if errors.Is(err, object.ErrDrivesUnavailable) {
+		if drivesUnavailable(err) {
 			return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough drives are online to store the object.", "/"+name+"/"+key)
 		}
 		if errors.Is(err, object.ErrLengthRequired) {
@@ -1599,7 +1606,7 @@ func handleCopyObject(c *fiber.Ctx, dstBucket, dstKey, source string) error {
 		if errors.Is(err, object.ErrServerBusy) {
 			return writeError(c, fiber.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", "/"+dstBucket+"/"+dstKey)
 		}
-		if errors.Is(err, object.ErrDrivesUnavailable) {
+		if drivesUnavailable(err) {
 			return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough drives are online to store the object.", "/"+dstBucket+"/"+dstKey)
 		}
 		if ok, r := sseErrorResponse(c, err, "/"+dstBucket+"/"+dstKey); ok {

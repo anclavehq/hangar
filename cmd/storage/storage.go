@@ -25,7 +25,7 @@ func Command(rt *cmdutil.Runtime) *cobra.Command {
 func statusCommand(rt *cmdutil.Runtime) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show the storage layout, the state and free space of every drive, and the heal progress",
+		Short: "Show the storage layout, the state and free space of every drive, the metadata copies and the heal progress",
 		Args:  cmdutil.ExactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := rt.Client()

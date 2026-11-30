@@ -19,11 +19,11 @@ var (
 	requestDuration *prometheus.HistogramVec
 	inflightGauge   *prometheus.GaugeVec
 
-	gcLastTick      prometheus.Gauge
-	gcDeleted       prometheus.Counter
-	gcFreedBytes    prometheus.Counter
-	gcOrphan        prometheus.Gauge
-	gcTotalChunks   prometheus.Gauge
+	gcLastTick    prometheus.Gauge
+	gcDeleted     prometheus.Counter
+	gcFreedBytes  prometheus.Counter
+	gcOrphan      prometheus.Gauge
+	gcTotalChunks prometheus.Gauge
 
 	scrubLastTick     prometheus.Gauge
 	scrubCorrupted    prometheus.Counter
@@ -44,6 +44,9 @@ var (
 	driveTotalBytes  *prometheus.GaugeVec
 	ecDegradedChunks prometheus.Gauge
 
+	metadataCopyOnline *prometheus.GaugeVec
+	metadataCopyLag    *prometheus.GaugeVec
+
 	notifyBacklog       *prometheus.GaugeVec
 	notifyOldestPending *prometheus.GaugeVec
 
@@ -58,12 +61,12 @@ var (
 	replicationMu   sync.Mutex
 	replicationSeen map[replicationSeries]replicationTotals
 
-	clusterViewVersion   prometheus.Gauge
-	clusterLayoutVersion prometheus.Gauge
-	clusterAlivePeers    prometheus.Gauge
-	clusterTotalPeers    prometheus.Gauge
-	clusterGCLeader      prometheus.Gauge
-	clusterECDataShards  prometheus.Gauge
+	clusterViewVersion    prometheus.Gauge
+	clusterLayoutVersion  prometheus.Gauge
+	clusterAlivePeers     prometheus.Gauge
+	clusterTotalPeers     prometheus.Gauge
+	clusterGCLeader       prometheus.Gauge
+	clusterECDataShards   prometheus.Gauge
 	clusterECParityShards prometheus.Gauge
 
 	initOnce sync.Once
@@ -183,6 +186,14 @@ func Init() {
 			Namespace: "hangar", Subsystem: "ec",
 			Name: "degraded_chunks", Help: "Chunks stored with missing pieces, waiting for the healer.",
 		})
+		metadataCopyOnline = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Name: "metadata_copy_online",
+			Help: "1 when the metadata copy on the drive takes every write, 0 while it is missing, stale or being rebuilt.",
+		}, []string{"drive"})
+		metadataCopyLag = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Name: "metadata_copy_lag",
+			Help: "Metadata batches the copy on the drive is behind the mirror; 0 for a copy that takes every write.",
+		}, []string{"drive"})
 
 		multipartInflight = prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "hangar",
@@ -269,6 +280,7 @@ func Init() {
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
 			driveOnline, driveFreeBytes, driveTotalBytes, ecDegradedChunks,
+			metadataCopyOnline, metadataCopyLag,
 			notifyBacklog, notifyOldestPending,
 			replicationBacklog, replicationOldestPending, replicationPendingDeletes, replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
@@ -392,6 +404,26 @@ func ObserveDrives(drives []DriveSample, degraded int64) {
 		}
 	}
 	ecDegradedChunks.Set(float64(degraded))
+}
+
+type MetadataCopySample struct {
+	Drive  int
+	Online bool
+	Lag    uint64
+}
+
+func ObserveMetadataCopies(copies []MetadataCopySample) {
+	Init()
+	for _, c := range copies {
+		label := strconv.Itoa(c.Drive)
+
+		online := 0.0
+		if c.Online {
+			online = 1
+		}
+		metadataCopyOnline.WithLabelValues(label).Set(online)
+		metadataCopyLag.WithLabelValues(label).Set(float64(c.Lag))
+	}
 }
 
 func MultipartInflightInc() {

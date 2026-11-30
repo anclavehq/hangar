@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/cluster"
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/lifecycle"
@@ -81,6 +82,7 @@ const (
 	CodeTargetUnreachable   Code = "TargetUnreachable"
 	CodeServiceUnavailable  Code = "ServiceUnavailable"
 	CodeServiceNotRunning   Code = "ServiceNotRunning"
+	CodeMetadataUnavailable Code = "MetadataUnavailable"
 	CodeKMSUnavailable      Code = "KMSUnavailable"
 	CodeMasterKeyMissing    Code = "MasterKeyMissing"
 	CodeAdminAPIDisabled    Code = "AdminAPIDisabled"
@@ -111,6 +113,7 @@ var serviceErrors = []errorMapping{
 	{replication.ErrMasterKeyMissing, fiber.StatusServiceUnavailable, CodeMasterKeyMissing},
 	{replication.ErrSecretKMS, fiber.StatusServiceUnavailable, CodeKMSUnavailable},
 	{replication.ErrServiceStopped, fiber.StatusServiceUnavailable, CodeServiceNotRunning},
+	{database.ErrNoMetadataCopy, fiber.StatusServiceUnavailable, CodeMetadataUnavailable},
 
 	{bucket.ErrBucketNotFound, fiber.StatusNotFound, CodeBucketNotFound},
 	{bucket.ErrCORSNotFound, fiber.StatusNotFound, CodeNoSuchCORSConfiguration},

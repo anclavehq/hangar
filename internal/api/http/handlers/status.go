@@ -87,6 +87,9 @@ func checkHealth() healthReport {
 	if driveSet, ok := storage.ActiveChunkBackend().(*storage.LocalECChunkStore); ok {
 		report.checkDrives(driveSet)
 	}
+	if mirror := db.MirrorStatus(); mirror != nil {
+		report.checkMetadata(mirror)
+	}
 
 	report.checks = append(report.checks, healthCheck{Name: "gc", OK: true})
 
@@ -112,6 +115,19 @@ func (r *healthReport) checkDrives(store *storage.LocalECChunkStore) {
 	if set.WritableCount() < set.Data+1 {
 		r.status = statusDegraded
 		check.Detail = fmt.Sprintf("%d of %d drives writable, %d needed to store data", set.WritableCount(), set.Total(), set.Data+1)
+	}
+	r.checks = append(r.checks, check)
+}
+
+// checkMetadata flags a metadata copy out of the mirror; the node is degraded only once no copy
+// takes writes.
+func (r *healthReport) checkMetadata(mirror *database.MirrorStatus) {
+	check := healthCheck{Name: "metadata", OK: mirror.Live == mirror.Copies}
+	if !check.OK {
+		check.Detail = fmt.Sprintf("%d of %d metadata copies online", mirror.Live, mirror.Copies)
+	}
+	if mirror.Live == 0 {
+		r.status = statusDegraded
 	}
 	r.checks = append(r.checks, check)
 }
