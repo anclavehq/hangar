@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/database"
 )
@@ -106,10 +107,10 @@ interval_hours = 24
 `
 
 	tests := []struct {
-		name      string
-		extra     string
-		wantErr   string
-		check     func(t *testing.T)
+		name    string
+		extra   string
+		wantErr string
+		check   func(t *testing.T)
 	}{
 		{
 			name:  "absent section uses defaults disabled",
@@ -127,8 +128,8 @@ interval_hours = 24
 				if got := MetaShards(); got != 256 {
 					t.Errorf("MetaShards: got=%d want=256", got)
 				}
-				if got := HeartbeatMS(); got != 500 {
-					t.Errorf("HeartbeatMS: got=%d want=500", got)
+				if got := ClusterHeartbeat(); got != 500*time.Millisecond {
+					t.Errorf("ClusterHeartbeat: got=%s want=500ms", got)
 				}
 				if MetadataSyncQuorum() {
 					t.Errorf("MetadataSyncQuorum: want false")
@@ -160,8 +161,8 @@ metadata_sync_quorum = true
 				if got := ClusterNodeID(); got != "n1" {
 					t.Errorf("ClusterNodeID: got=%q", got)
 				}
-				if got := ClusterListen(); got != ":7000" {
-					t.Errorf("ClusterListen: got=%q", got)
+				if got := ClusterBindAddr(); got != ":7000" {
+					t.Errorf("ClusterBindAddr: got=%q", got)
 				}
 				seeds := ClusterSeeds()
 				if len(seeds) != 2 || seeds[0] != "10.0.0.2:7000" || seeds[1] != "10.0.0.3:7000" {
@@ -180,8 +181,8 @@ metadata_sync_quorum = true
 				if got := MetaShards(); got != 512 {
 					t.Errorf("MetaShards: got=%d want=512", got)
 				}
-				if got := HeartbeatMS(); got != 250 {
-					t.Errorf("HeartbeatMS: got=%d want=250", got)
+				if got := ClusterHeartbeat(); got != 250*time.Millisecond {
+					t.Errorf("ClusterHeartbeat: got=%s want=250ms", got)
 				}
 				if !MetadataSyncQuorum() {
 					t.Errorf("MetadataSyncQuorum: want true")
@@ -210,7 +211,7 @@ enabled = true
 node_id = "n1"
 shared_secret_b64 = %q
 `, validSecret),
-			wantErr: "listen required",
+			wantErr: "bind_addr required",
 		},
 		{
 			name: `enabled missing shared_secret errors`,

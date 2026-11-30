@@ -3,15 +3,18 @@ package http
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/testutil"
 )
 
 func TestRateLimitBurst(t *testing.T) {
-	config.SetRateLimitForTest(true, 3, 60)
-	t.Cleanup(func() { config.SetRateLimitForTest(false, 100, 60) })
+	testutil.SetupServer(t)
+	config.SetRateLimitForTest(true, 3, time.Minute)
+	t.Cleanup(func() { config.SetRateLimitForTest(false, 100, time.Minute) })
 
-	s := newTestServer(t)
+	s := serveTestRouter(t)
 
 	var got429 bool
 	for i := 0; i < 10; i++ {

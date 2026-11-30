@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/database"
 )
@@ -17,9 +18,11 @@ func resetConfigForTest(t *testing.T) {
 	mu.Lock()
 	c = DefaultServerConfig()
 	masterKey = nil
+	adminToken = ""
 	mu.Unlock()
 
 	t.Setenv("HANGAR_MASTER_KEY", "")
+	t.Setenv("HANGAR_ADMIN_TOKEN", "")
 	t.Cleanup(func() { _ = database.Close() })
 }
 
@@ -45,7 +48,7 @@ func TestLoadServerConfigKeepsFileOnDecodeError(t *testing.T) {
 	}
 }
 
-func TestLoadServerConfigWritesDefaultsWhenMissing(t *testing.T) {
+func TestLoadServerConfigMissingFileWritesNoConfig(t *testing.T) {
 	resetConfigForTest(t)
 
 	tmp := t.TempDir()
@@ -56,8 +59,8 @@ func TestLoadServerConfigWritesDefaultsWhenMissing(t *testing.T) {
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
 
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("default config not written: %v", err)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("missing config file was written (stat err=%v)", err)
 	}
 }
 
@@ -81,8 +84,8 @@ func TestLoadServerConfigMinimalKeepsDefaults(t *testing.T) {
 	if c.Storage.ChunkSize != 4194304 {
 		t.Errorf("ChunkSize: got=%d want=4194304", c.Storage.ChunkSize)
 	}
-	if c.GarbageCollection.Interval != 24 {
-		t.Errorf("GC interval: got=%d want=24", c.GarbageCollection.Interval)
+	if c.GC.Interval != Duration(24*time.Hour) {
+		t.Errorf("GC interval: got=%s want=24h", c.GC.Interval)
 	}
 }
 

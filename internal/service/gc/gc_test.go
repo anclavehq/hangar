@@ -386,10 +386,10 @@ func TestStartScheduledGCSweepsTempsAndSurvivesBadInterval(t *testing.T) {
 	tests := []struct {
 		name     string
 		cluster  bool
-		interval int
+		interval config.Duration
 	}{
 		{name: "standalone with zero interval", interval: 0},
-		{name: "cluster mode with negative interval", cluster: true, interval: -3},
+		{name: "cluster mode with negative interval", cluster: true, interval: config.Duration(-3 * time.Hour)},
 	}
 
 	for _, tc := range tests {
@@ -401,9 +401,9 @@ func TestStartScheduledGCSweepsTempsAndSurvivesBadInterval(t *testing.T) {
 			}
 
 			cfg := config.ServerConfig()
-			prev := cfg.GarbageCollection.Interval
-			cfg.GarbageCollection.Interval = tc.interval
-			t.Cleanup(func() { cfg.GarbageCollection.Interval = prev })
+			prev := cfg.GC.Interval
+			cfg.GC.Interval = tc.interval
+			t.Cleanup(func() { cfg.GC.Interval = prev })
 
 			stale := writeTmpFile(t, ".chunk-crash.tmp", 2*time.Hour)
 

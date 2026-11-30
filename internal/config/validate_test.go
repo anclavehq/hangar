@@ -26,30 +26,32 @@ func writeConfigFile(t *testing.T, dir, extra string) string {
 
 func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 	secret := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	cluster := fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"127.0.0.1:7946\"\nshared_secret_b64 = %q\n", secret)
+	cluster := fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nbind_addr = \"127.0.0.1:7946\"\nshared_secret_b64 = %q\n", secret)
 
 	tests := []struct {
 		name    string
 		extra   string
 		wantErr string
 	}{
-		{name: "gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "garbage_collection.interval_hours"},
+		{name: "gc interval zero", extra: "\n[gc]\ninterval = \"0s\"\n", wantErr: "gc.interval"},
+		{name: "deprecated gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "gc.interval"},
+		{name: "gc interval bare number", extra: "\n[gc]\ninterval = 24\n", wantErr: "not a duration"},
 		{name: "chunk size above 64 MiB", extra: "\n[storage]\nchunk_size = 67108865\n", wantErr: "storage.chunk_size"},
 		{name: "chunk size below 1 KiB", extra: "\n[storage]\nchunk_size = 1023\n", wantErr: "storage.chunk_size"},
 		{name: "min free pct above 100", extra: "\n[storage]\nmin_free_pct = 101\n", wantErr: "storage.min_free_pct"},
 		{name: "negative min free bytes", extra: "\n[storage]\nmin_free_bytes = -1\n", wantErr: "storage.min_free_bytes"},
 		{name: "negative scrub rate", extra: "\n[scrub]\nrate_bytes_per_sec = -1\n", wantErr: "scrub.rate_bytes_per_sec"},
 		{name: "negative audit retention", extra: "\n[audit]\nretention_days = -1\n", wantErr: "audit.retention_days"},
-		{name: "negative lifecycle interval", extra: "\n[lifecycle]\ninterval_hours = -1\n", wantErr: "lifecycle.interval_hours"},
-		{name: "negative heartbeat", extra: cluster + "heartbeat_ms = -1\n", wantErr: "cluster.heartbeat_ms"},
+		{name: "negative lifecycle interval", extra: "\n[lifecycle]\ninterval = \"-1h\"\n", wantErr: "lifecycle.interval"},
+		{name: "negative heartbeat", extra: cluster + "heartbeat = \"-1ms\"\n", wantErr: "cluster.heartbeat"},
 		{name: "negative ec data shards", extra: cluster + "ec_data_shards = -1\nec_parity_shards = -1\n", wantErr: "cluster.ec_data_shards"},
-		{name: "rate limit max zero", extra: "\n[rate_limit]\nenabled = true\nmax = 0\nwindow_sec = 60\n", wantErr: "rate_limit: max"},
-		{name: "rate limit window zero", extra: "\n[rate_limit]\nenabled = true\nmax = 10\nwindow_sec = 0\n", wantErr: "rate_limit: window_sec"},
+		{name: "rate limit max zero", extra: "\n[rate_limit]\nenabled = true\nmax = 0\nwindow = \"1m\"\n", wantErr: "rate_limit: max"},
+		{name: "rate limit window zero", extra: "\n[rate_limit]\nenabled = true\nmax = 10\nwindow = \"0s\"\n", wantErr: "rate_limit: window"},
 		{name: "s3 bind without port", extra: "\n[s3]\nenabled = true\nbind_addr = \"localhost\"\n", wantErr: "s3.bind_addr"},
 		{name: "metrics bind bad port", extra: "\n[metrics]\nenabled = true\nbind_addr = \"127.0.0.1:99999\"\n", wantErr: "metrics.bind_addr"},
 		{name: "ec data without parity", extra: cluster + "ec_data_shards = 4\n", wantErr: "must both be 0 or both be positive"},
 		{name: "ec too many shards", extra: cluster + "ec_data_shards = 200\nec_parity_shards = 100\n", wantErr: "must be <= 256"},
-		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.listen"},
+		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.bind_addr"},
 		{name: "notify concurrency too high", extra: "\n[notify]\nconcurrency = 1000\n", wantErr: "notify.concurrency"},
 		{name: "replication concurrency too high", extra: "\n[replication]\nconcurrency = 1000\n", wantErr: "replication.concurrency"},
 		{name: "replication negative queue limit", extra: "\n[replication]\nqueue_limit = -1\n", wantErr: "replication.queue_limit"},
@@ -84,7 +86,7 @@ func TestLoadServerConfigAcceptsBoundaryValues(t *testing.T) {
 		{name: "chunk size at 64 MiB", extra: "\n[storage]\nchunk_size = 67108864\n"},
 		{name: "chunk size at 1 KiB", extra: "\n[storage]\nchunk_size = 1024\n"},
 		{name: "min free pct at 100", extra: "\n[storage]\nmin_free_pct = 100\n"},
-		{name: "rate limit disabled with zeros", extra: "\n[rate_limit]\nenabled = false\nmax = 0\nwindow_sec = 0\n"},
+		{name: "rate limit disabled with zeros", extra: "\n[rate_limit]\nenabled = false\nmax = 0\nwindow = \"0s\"\n"},
 		{name: "s3 bind any host", extra: "\n[s3]\nenabled = true\nbind_addr = \":9000\"\n"},
 	}
 

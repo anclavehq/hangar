@@ -324,13 +324,12 @@ func throttle(ctx context.Context, bytes, rate int64) error {
 func StartScheduledScrub(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	hours := config.ScrubIntervalHours()
-	if hours <= 0 {
-		log.Info().Msg("Scheduled scrub disabled (interval_hours=0)")
+	interval := config.ScrubInterval()
+	if interval <= 0 {
+		log.Info().Msg("Scheduled scrub disabled (scrub.interval = \"0\")")
 		return
 	}
 
-	interval := time.Duration(hours) * time.Hour
 	log.Info().Dur("interval", interval).Msg("Starting scheduled scrub")
 
 	ticker := time.NewTicker(interval)

@@ -64,7 +64,7 @@ func Router() *fiber.App {
 	if config.RateLimitEnabled() {
 		router.Use(limiter.New(limiter.Config{
 			Max:        config.RateLimitMax(),
-			Expiration: time.Duration(config.RateLimitWindowSec()) * time.Second,
+			Expiration: config.RateLimitWindow(),
 			LimitReached: func(c *fiber.Ctx) error {
 				return response.Error(c, fiber.StatusTooManyRequests, "Rate limit exceeded")
 			},

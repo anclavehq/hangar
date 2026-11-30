@@ -39,7 +39,7 @@ func Commands() []*cli.Command {
 }
 
 func runScrub(c *cli.Context) error {
-	if err := config.LoadServerConfig(c.String("config")); err != nil {
+	if err := config.OpenExisting(c.String("config")); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 	defer func() {

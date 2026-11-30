@@ -203,8 +203,7 @@ func TestChunkFileSyncFollowsSyncWrites(t *testing.T) {
 
 			cfg := config.ServerConfig()
 			prev := cfg.Storage.SyncWrites
-			syncWrites := tc.syncWrites
-			cfg.Storage.SyncWrites = &syncWrites
+			cfg.Storage.SyncWrites = tc.syncWrites
 			t.Cleanup(func() { cfg.Storage.SyncWrites = prev })
 
 			rec := recordChunkSyncs(t)

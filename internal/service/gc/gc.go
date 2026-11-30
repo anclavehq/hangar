@@ -216,9 +216,9 @@ func StartScheduledGC(ctx context.Context, done chan<- struct{}) {
 
 	sweepNodeLocalTemps(ctx)
 
-	interval := time.Duration(config.GCInterval()) * time.Hour
+	interval := config.GCInterval()
 	if interval <= 0 {
-		log.Warn().Int("interval_hours", config.GCInterval()).Msg("Scheduled garbage collection disabled: interval must be positive")
+		log.Warn().Dur("interval", interval).Msg("Scheduled garbage collection disabled: interval must be positive")
 		return
 	}
 

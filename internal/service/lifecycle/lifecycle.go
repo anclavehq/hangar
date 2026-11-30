@@ -463,11 +463,11 @@ func StartScheduled(ctx context.Context, done chan<- struct{}) {
 		return
 	}
 
-	hours := config.LifecycleIntervalHours()
-	if hours <= 0 {
-		hours = 24
+	interval := config.LifecycleInterval()
+	if interval <= 0 {
+		log.Warn().Dur("interval", interval).Msg("Lifecycle scheduler disabled: interval must be positive")
+		return
 	}
-	interval := time.Duration(hours) * time.Hour
 	log.Info().Dur("interval", interval).Msg("Starting lifecycle scheduler")
 
 	ticker := time.NewTicker(interval)

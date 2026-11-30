@@ -13,8 +13,7 @@ func BenchmarkChunkObjectNewChunksNoSync(b *testing.B) {
 	setupChunkerBench(b, false)
 
 	cfg := config.ServerConfig()
-	syncWrites := false
-	cfg.Storage.SyncWrites = &syncWrites
+	cfg.Storage.SyncWrites = false
 
 	const chunks = 16
 	body := make([]byte, chunks*config.ChunkSize())

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net"
 	"net/url"
@@ -16,8 +15,12 @@ import (
 )
 
 const (
-	defaultMetaShards  = 256
-	defaultHeartbeatMS = 500
+	defaultMetaShards = 256
+	defaultHeartbeat  = 500 * time.Millisecond
+
+	minScheduleInterval = time.Minute
+	minRateLimitWindow  = time.Second
+	minHeartbeat        = 10 * time.Millisecond
 
 	minChunkSize = 1024
 	maxChunkSize = 64 << 20
@@ -61,8 +64,12 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	if cfg.Cluster.MetaShards == 0 {
 		cfg.Cluster.MetaShards = defaultMetaShards
 	}
-	if cfg.Cluster.HeartbeatMS == 0 {
-		cfg.Cluster.HeartbeatMS = defaultHeartbeatMS
+	if cfg.Cluster.Heartbeat == 0 {
+		cfg.Cluster.Heartbeat = Duration(defaultHeartbeat)
+	}
+
+	if err := validateIntervals(cfg); err != nil {
+		return loadedSecrets{}, err
 	}
 
 	if err := validateListeners(cfg); err != nil {
@@ -107,9 +114,6 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	secrets.masterKey = key
 
 	secrets.adminToken = cfg.API.AdminToken
-	if env := os.Getenv(adminTokenEnvVariable); env != "" {
-		secrets.adminToken = env
-	}
 
 	if err := validateAdminAccess(cfg, secrets.adminToken); err != nil {
 		return loadedSecrets{}, err
@@ -145,6 +149,33 @@ func isLoopbackBind(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+type intervalCheck struct {
+	field    string
+	value    Duration
+	min      time.Duration
+	disabled bool
+}
+
+func validateIntervals(cfg *serverConfig) error {
+	checks := []intervalCheck{
+		{field: "gc.interval", value: cfg.GC.Interval, min: minScheduleInterval},
+		{field: "scrub.interval", value: cfg.Scrub.Interval, min: minScheduleInterval, disabled: cfg.Scrub.Interval == 0},
+		{field: "lifecycle.interval", value: cfg.Lifecycle.Interval, min: minScheduleInterval, disabled: !cfg.Lifecycle.Enabled},
+		{field: "cluster.heartbeat", value: cfg.Cluster.Heartbeat, min: minHeartbeat},
+	}
+
+	for _, check := range checks {
+		if check.disabled {
+			continue
+		}
+		if time.Duration(check.value) < check.min {
+			return fmt.Errorf("%s must be at least %s (got %s)", check.field, check.min, check.value)
+		}
+	}
+
+	return nil
+}
+
 type boundCheck struct {
 	field string
 	value int64
@@ -165,18 +196,14 @@ func validateBounds(cfg *serverConfig) error {
 		{field: "storage.min_free_bytes", value: cfg.Storage.MinFreeBytes, max: math.MaxInt64},
 		{field: "storage.min_free_pct", value: int64(cfg.Storage.MinFreePct), max: 100},
 		{field: "storage.node_max_bytes", value: cfg.Storage.NodeMaxBytes, max: math.MaxInt64},
-		{field: "garbage_collection.interval_hours", value: int64(cfg.GarbageCollection.Interval), min: 1, max: math.MaxInt64},
-		{field: "scrub.interval_hours", value: int64(cfg.Scrub.IntervalHours), max: math.MaxInt64},
 		{field: "scrub.rate_bytes_per_sec", value: cfg.Scrub.RateBytesPerSec, max: math.MaxInt64},
 		{field: "audit.max_size_mb", value: int64(cfg.Audit.MaxSizeMB), max: math.MaxInt64},
 		{field: "audit.max_backups", value: int64(cfg.Audit.MaxBackups), max: math.MaxInt64},
 		{field: "audit.retention_days", value: int64(cfg.Audit.RetentionDays), max: math.MaxInt64},
-		{field: "lifecycle.interval_hours", value: int64(cfg.Lifecycle.IntervalHours), max: math.MaxInt64},
 		{field: "cluster.capacity", value: cfg.Cluster.Capacity, max: math.MaxInt64},
 		{field: "cluster.ec_data_shards", value: int64(cfg.Cluster.ECDataShards), max: math.MaxInt64},
 		{field: "cluster.ec_parity_shards", value: int64(cfg.Cluster.ECParityShards), max: math.MaxInt64},
 		{field: "cluster.meta_shards", value: int64(cfg.Cluster.MetaShards), max: math.MaxInt64},
-		{field: "cluster.heartbeat_ms", value: int64(cfg.Cluster.HeartbeatMS), max: math.MaxInt64},
 	}
 
 	for _, check := range checks {
@@ -225,8 +252,8 @@ func validateRateLimit(cfg *serverConfig) error {
 	if cfg.RateLimit.Max < 1 {
 		return fmt.Errorf("rate_limit: max must be >= 1 when enabled (got %d)", cfg.RateLimit.Max)
 	}
-	if cfg.RateLimit.WindowSec < 1 {
-		return fmt.Errorf("rate_limit: window_sec must be >= 1 when enabled (got %d)", cfg.RateLimit.WindowSec)
+	if time.Duration(cfg.RateLimit.Window) < minRateLimitWindow {
+		return fmt.Errorf("rate_limit: window must be at least %s when enabled (got %s)", minRateLimitWindow, cfg.RateLimit.Window)
 	}
 	return nil
 }
@@ -263,9 +290,9 @@ func validateReplication(cfg *serverConfig) error {
 	}
 
 	if cfg.Replication.HealInterval == 0 {
-		cfg.Replication.HealInterval = defaultReplicationHealInterval
+		cfg.Replication.HealInterval = Duration(defaultReplicationHealInterval)
 	}
-	if cfg.Replication.HealInterval < minReplicationHealInterval || cfg.Replication.HealInterval > maxReplicationHealInterval {
+	if heal := time.Duration(cfg.Replication.HealInterval); heal < minReplicationHealInterval || heal > maxReplicationHealInterval {
 		return fmt.Errorf("replication.heal_interval must be between %s and %s (got %s)", minReplicationHealInterval, maxReplicationHealInterval, cfg.Replication.HealInterval)
 	}
 	return nil
@@ -327,10 +354,10 @@ func validateCluster(cfg *serverConfig) ([]byte, []byte, error) {
 		}
 		cfg.Cluster.NodeID = host
 	}
-	if cfg.Cluster.Listen == "" {
-		return nil, nil, errors.New("cluster: listen required when cluster.enabled=true")
+	if cfg.Cluster.BindAddr == "" {
+		return nil, nil, errors.New("cluster: bind_addr required when cluster.enabled=true")
 	}
-	if err := validateBindAddr("cluster.listen", cfg.Cluster.Listen); err != nil {
+	if err := validateBindAddr("cluster.bind_addr", cfg.Cluster.BindAddr); err != nil {
 		return nil, nil, err
 	}
 
@@ -381,11 +408,7 @@ func decodeClusterSecrets(raw string) ([]byte, []byte, error) {
 }
 
 func decodeMasterKey(cfg *serverConfig) ([]byte, error) {
-	raw := cfg.Security.MasterKeyB64
-	if env := os.Getenv(masterKeyEnvVariable); env != "" {
-		raw = env
-	}
-
+	raw := cfg.Security.MasterKey
 	if raw == "" {
 		return nil, nil
 	}
@@ -399,25 +422,4 @@ func decodeMasterKey(cfg *serverConfig) ([]byte, error) {
 	}
 
 	return decoded, nil
-}
-
-func logSecurityPosture(cfg *serverConfig, secrets loadedSecrets) {
-	switch {
-	case cfg.KMS.Backend != KMSBackendLocal:
-		log.Printf("SSE-S3 and SSE-KMS use the %s KMS at %s (default key %s)", cfg.KMS.Backend, kmsEndpoint(&cfg.KMS), cfg.KMS.DefaultKey)
-	case secrets.masterKey == nil:
-		log.Printf("SSE-S3 disabled: no master key configured ([security] master_key_b64 or HANGAR_MASTER_KEY)")
-	default:
-		log.Printf("SSE-S3 enabled: master key loaded")
-	}
-
-	if secrets.adminToken != "" {
-		return
-	}
-
-	if cfg.API.AllowUnauthenticatedAdmin {
-		log.Printf("admin API is UNAUTHENTICATED — allow_unauthenticated_admin is set; anyone reaching %s controls this node", cfg.API.BindAddr)
-		return
-	}
-	log.Printf("admin API is DISABLED — set [api] admin_token or HANGAR_ADMIN_TOKEN (or allow_unauthenticated_admin to opt in)")
 }

@@ -4,14 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/BurntSushi/toml"
+	"github.com/sowahq/hangar/internal/config"
 	backupsvc "github.com/sowahq/hangar/internal/service/backup"
 	"github.com/urfave/cli/v2"
 )
-
-type minimalConfig struct {
-	DataDirectory string `toml:"data_directory"`
-}
 
 func Commands() []*cli.Command {
 	return []*cli.Command{
@@ -57,16 +53,16 @@ func Commands() []*cli.Command {
 }
 
 func loadDataDir(path string) (string, error) {
-	var cfg minimalConfig
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
-		return "", fmt.Errorf("load config %s: %w", path, err)
+	loaded, err := config.Load(path)
+	if err != nil {
+		return "", err
 	}
 
-	if cfg.DataDirectory == "" {
+	if loaded.DataDirectory() == "" {
 		return "", fmt.Errorf("data_directory is empty in %s", path)
 	}
 
-	return cfg.DataDirectory, nil
+	return loaded.DataDirectory(), nil
 }
 
 func createBackup(c *cli.Context) error {

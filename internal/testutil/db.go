@@ -3,11 +3,15 @@ package testutil
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 )
+
+// AllowUnauthenticatedAdmin is set by a package's TestMain to reach the admin API without a token.
+var AllowUnauthenticatedAdmin bool
 
 func SetupDB(t testing.TB) {
 	t.Helper()
@@ -29,6 +33,7 @@ func SetupServer(t *testing.T) string {
 
 [api]
 bind_addr = "127.0.0.1:0"
+allow_unauthenticated_admin = ` + strconv.FormatBool(AllowUnauthenticatedAdmin) + `
 
 [storage]
 chunk_size = 1024

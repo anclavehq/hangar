@@ -6,10 +6,12 @@ import (
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
+	"github.com/sowahq/hangar/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
 	config.SetAllowUnauthenticatedAdminForTest(true)
+	testutil.AllowUnauthenticatedAdmin = true
 	os.Exit(m.Run())
 }
 

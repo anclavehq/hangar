@@ -22,6 +22,11 @@ type testServer struct {
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
 	testutil.SetupServer(t)
+	return serveTestRouter(t)
+}
+
+func serveTestRouter(t *testing.T) *testServer {
+	t.Helper()
 	app := Router()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

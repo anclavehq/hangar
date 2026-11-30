@@ -156,15 +156,13 @@ func Execute() {
 				Flags: []cli.Flag{
 					&cli.StringFlag{
 						Name:    "config",
-						Usage:   "Path to the configuration file",
+						Usage:   "Path to the optional configuration file",
 						Aliases: []string{"c"},
 						Value:   "config.toml",
 					},
 				},
 				Action: func(c *cli.Context) error {
 					configPath := c.String("config")
-
-					log.Info().Msgf("Starting Hangar server with config file: %s", configPath)
 
 					applyMemoryLimit()
 
@@ -176,7 +174,7 @@ func Execute() {
 						}
 					}()
 
-					if err := config.LoadServerConfig(configPath); err != nil {
+					if err := config.StartServer(configPath); err != nil {
 						log.Error().Err(err).Msg("Failed to load configuration.")
 						return err
 					}
@@ -303,14 +301,14 @@ func Execute() {
 						var err error
 						clusterRuntime, err = cluster.Start(ctx, cluster.Config{
 							NodeID:         cluster.NodeID(config.ClusterNodeID()),
-							Listen:         config.ClusterListen(),
+							Listen:         config.ClusterBindAddr(),
 							Seeds:          config.ClusterSeeds(),
 							Zone:           config.ClusterZone(),
 							Capacity:       config.ClusterCapacity(),
 							Tags:           config.ClusterTags(),
 							Secret:         config.ClusterSharedSecret(),
 							PreviousSecret: config.ClusterPreviousSharedSecret(),
-							HeartbeatMS:    config.HeartbeatMS(),
+							HeartbeatMS:    int(config.ClusterHeartbeat().Milliseconds()),
 							ECData:         config.ECDataShards(),
 							ECParity:       config.ECParityShards(),
 							TLSServer:      tlsServer,

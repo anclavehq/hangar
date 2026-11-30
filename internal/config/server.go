@@ -1,17 +1,9 @@
 package config
 
 import (
-	"errors"
-	"fmt"
-	"io/fs"
-	"os"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/BurntSushi/toml"
-
-	"github.com/sowahq/hangar/internal/database"
 )
 
 type serverConfig struct {
@@ -21,7 +13,7 @@ type serverConfig struct {
 
 	API struct {
 		BindAddr                  string `toml:"bind_addr"`
-		AdminToken                string `toml:"admin_token"`
+		AdminToken                string `toml:"admin_token" secret:"true"`
 		AllowUnauthenticatedAdmin bool   `toml:"allow_unauthenticated_admin"`
 	} `toml:"api"`
 
@@ -38,22 +30,22 @@ type serverConfig struct {
 		MinFreePct   int   `toml:"min_free_pct"`
 		NodeMaxBytes int64 `toml:"node_max_bytes"`
 
-		SyncWrites *bool `toml:"sync_writes"`
+		SyncWrites bool `toml:"sync_writes"`
 	} `toml:"storage"`
 
-	GarbageCollection struct {
-		Interval int `toml:"interval_hours"` // Hours between GC runs
-	} `toml:"garbage_collection"`
+	GC struct {
+		Interval Duration `toml:"interval"`
+	} `toml:"gc"`
 
 	Scrub struct {
-		IntervalHours   int   `toml:"interval_hours"`
-		RateBytesPerSec int64 `toml:"rate_bytes_per_sec"`
+		Interval        Duration `toml:"interval"`
+		RateBytesPerSec int64    `toml:"rate_bytes_per_sec"`
 	} `toml:"scrub"`
 
 	RateLimit struct {
-		Enabled   bool `toml:"enabled"`
-		Max       int  `toml:"max"`
-		WindowSec int  `toml:"window_sec"`
+		Enabled bool     `toml:"enabled"`
+		Max     int      `toml:"max"`
+		Window  Duration `toml:"window"`
 	} `toml:"rate_limit"`
 
 	S3 struct {
@@ -64,7 +56,7 @@ type serverConfig struct {
 	} `toml:"s3"`
 
 	Security struct {
-		MasterKeyB64 string `toml:"master_key_b64"`
+		MasterKey string `toml:"master_key" secret:"true"`
 	} `toml:"security"`
 
 	KMS KMSConfig `toml:"kms"`
@@ -83,15 +75,15 @@ type serverConfig struct {
 	} `toml:"audit"`
 
 	Lifecycle struct {
-		Enabled       bool `toml:"enabled"`
-		IntervalHours int  `toml:"interval_hours"`
+		Enabled  bool     `toml:"enabled"`
+		Interval Duration `toml:"interval"`
 	} `toml:"lifecycle"`
 
 	Cluster struct {
 		Enabled            bool     `toml:"enabled"`
 		NodeID             string   `toml:"node_id"`
-		Listen             string   `toml:"listen"`
-		SharedSecretB64    string   `toml:"shared_secret_b64"`
+		BindAddr           string   `toml:"bind_addr"`
+		SharedSecretB64    string   `toml:"shared_secret_b64" secret:"true"`
 		Seeds              []string `toml:"seeds"`
 		Zone               string   `toml:"zone"`
 		Capacity           int64    `toml:"capacity"`
@@ -99,7 +91,7 @@ type serverConfig struct {
 		ECDataShards       int      `toml:"ec_data_shards"`
 		ECParityShards     int      `toml:"ec_parity_shards"`
 		MetaShards         int      `toml:"meta_shards"`
-		HeartbeatMS        int      `toml:"heartbeat_ms"`
+		Heartbeat          Duration `toml:"heartbeat"`
 		MetadataSyncQuorum bool     `toml:"metadata_sync_quorum"`
 		TLSCert            string   `toml:"tls_cert"`
 		TLSKey             string   `toml:"tls_key"`
@@ -113,16 +105,16 @@ type serverConfig struct {
 	} `toml:"notify"`
 
 	Replication struct {
-		Concurrency  int           `toml:"concurrency"`
-		QueueLimit   int64         `toml:"queue_limit"`
-		HealInterval time.Duration `toml:"heal_interval"`
+		Concurrency  int      `toml:"concurrency"`
+		QueueLimit   int64    `toml:"queue_limit"`
+		HealInterval Duration `toml:"heal_interval"`
 	} `toml:"replication"`
 }
 
 type NotifyWebhook struct {
 	ID         string `toml:"id"`
 	Endpoint   string `toml:"endpoint"`
-	AuthToken  string `toml:"auth_token"`
+	AuthToken  string `toml:"auth_token" secret:"true"`
 	QueueLimit int64  `toml:"queue_limit"`
 }
 
@@ -144,72 +136,45 @@ func DefaultServerConfig() *serverConfig {
 	config.DataDirectory = "data"
 	config.API.BindAddr = "127.0.0.1:8080"
 
-	// Storage defaults
-	config.Storage.ChunkSize = 4194304 // 4MB
+	config.Storage.ChunkSize = 4194304
 	config.Storage.EnableCompression = true
+	config.Storage.SyncWrites = true
 
-	// GC defaults
-	config.GarbageCollection.Interval = 24 // 24 hours
+	config.GC.Interval = Duration(24 * time.Hour)
 
-	config.Scrub.IntervalHours = 0
-	config.Scrub.RateBytesPerSec = 0
-
-	config.RateLimit.Enabled = false
 	config.RateLimit.Max = 100
-	config.RateLimit.WindowSec = 60
+	config.RateLimit.Window = Duration(time.Minute)
 
-	config.S3.Enabled = false
+	config.S3.Enabled = true
 	config.S3.BindAddr = ":9000"
 	config.S3.Region = "us-east-1"
 
-	config.Metrics.Enabled = false
 	config.Metrics.BindAddr = "127.0.0.1:9100"
 
-	config.Audit.Enabled = false
 	config.Audit.MaxSizeMB = 100
 	config.Audit.MaxBackups = 5
 	config.Audit.RetentionDays = 30
 
-	config.Lifecycle.Enabled = false
-	config.Lifecycle.IntervalHours = 24
+	config.Lifecycle.Enabled = true
+	config.Lifecycle.Interval = Duration(24 * time.Hour)
 
-	config.Cluster.Enabled = false
-	config.Cluster.ECDataShards = 0
-	config.Cluster.ECParityShards = 0
-	config.Cluster.MetaShards = 256
-	config.Cluster.HeartbeatMS = 500
+	config.Cluster.MetaShards = defaultMetaShards
+	config.Cluster.Heartbeat = Duration(defaultHeartbeat)
 
 	config.Notify.Concurrency = defaultNotifyConcurrency
 	config.Replication.Concurrency = defaultReplicationConcurrency
 	config.Replication.QueueLimit = defaultReplicationQueueLimit
-	config.Replication.HealInterval = defaultReplicationHealInterval
+	config.Replication.HealInterval = Duration(defaultReplicationHealInterval)
 
 	config.KMS = defaultKMSConfig()
 
 	return config
 }
 
-func (cfg *serverConfig) clone() *serverConfig {
-	copied := *cfg
-
-	if cfg.Storage.SyncWrites != nil {
-		syncWrites := *cfg.Storage.SyncWrites
-		copied.Storage.SyncWrites = &syncWrites
-	}
-	copied.Cluster.Seeds = slices.Clone(cfg.Cluster.Seeds)
-	copied.Cluster.Tags = slices.Clone(cfg.Cluster.Tags)
-	copied.Notify.Webhooks = slices.Clone(cfg.Notify.Webhooks)
-
-	return &copied
-}
-
 func SyncWrites() bool {
 	mu.RLock()
 	defer mu.RUnlock()
-	if c.Storage.SyncWrites == nil {
-		return true
-	}
-	return *c.Storage.SyncWrites
+	return c.Storage.SyncWrites
 }
 
 func NotifyWebhooks() []NotifyWebhook {
@@ -239,7 +204,7 @@ func ReplicationQueueLimit() uint64 {
 func ReplicationHealInterval() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
-	return c.Replication.HealInterval
+	return time.Duration(c.Replication.HealInterval)
 }
 
 func LifecycleEnabled() bool {
@@ -248,10 +213,10 @@ func LifecycleEnabled() bool {
 	return c.Lifecycle.Enabled
 }
 
-func LifecycleIntervalHours() int {
+func LifecycleInterval() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
-	return c.Lifecycle.IntervalHours
+	return time.Duration(c.Lifecycle.Interval)
 }
 
 func AuditEnabled() bool {
@@ -365,73 +330,18 @@ func RateLimitMax() int {
 	return c.RateLimit.Max
 }
 
-func RateLimitWindowSec() int {
+func RateLimitWindow() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
-	return c.RateLimit.WindowSec
+	return time.Duration(c.RateLimit.Window)
 }
 
-func SetRateLimitForTest(enabled bool, max, windowSec int) {
+func SetRateLimitForTest(enabled bool, max int, window time.Duration) {
 	mu.Lock()
 	defer mu.Unlock()
 	c.RateLimit.Enabled = enabled
 	c.RateLimit.Max = max
-	c.RateLimit.WindowSec = windowSec
-}
-
-func LoadServerConfig(path string) error {
-	mu.Lock()
-	defer mu.Unlock()
-
-	loaded := c.clone()
-
-	if _, err := toml.DecodeFile(path, loaded); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("load config %q: %w", path, err)
-		}
-
-		if writeErr := writeDefaultConfig(path, loaded); writeErr != nil {
-			return writeErr
-		}
-	}
-
-	secrets, err := validateServerConfig(loaded)
-	if err != nil {
-		return fmt.Errorf("invalid config %q: %w", path, err)
-	}
-
-	syncWrites := true
-	if loaded.Storage.SyncWrites != nil {
-		syncWrites = *loaded.Storage.SyncWrites
-	}
-
-	if err := database.Init(loaded.DataDirectory, syncWrites); err != nil {
-		return err
-	}
-
-	c = loaded
-	masterKey = secrets.masterKey
-	adminToken = secrets.adminToken
-	clusterSharedSecret = secrets.clusterShared
-	clusterPreviousSecret = secrets.clusterPrevious
-
-	logSecurityPosture(loaded, secrets)
-
-	return nil
-}
-
-func writeDefaultConfig(path string, defaults *serverConfig) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("create default config %q: %w", path, err)
-	}
-	defer f.Close()
-
-	if err := toml.NewEncoder(f).Encode(defaults); err != nil {
-		return fmt.Errorf("write default config %q: %w", path, err)
-	}
-
-	return nil
+	c.RateLimit.Window = Duration(window)
 }
 
 func AdminToken() string {
@@ -560,18 +470,18 @@ func SetCompressionForTest(enabled bool) {
 	c.Storage.EnableCompression = enabled
 }
 
-func GCInterval() int {
+func GCInterval() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	return c.GarbageCollection.Interval
+	return time.Duration(c.GC.Interval)
 }
 
-func ScrubIntervalHours() int {
+func ScrubInterval() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	return c.Scrub.IntervalHours
+	return time.Duration(c.Scrub.Interval)
 }
 
 func ScrubRateBytesPerSec() int64 {
@@ -581,11 +491,11 @@ func ScrubRateBytesPerSec() int64 {
 	return c.Scrub.RateBytesPerSec
 }
 
-func SetScrubForTest(intervalHours int, rateBytesPerSec int64) {
+func SetScrubForTest(interval time.Duration, rateBytesPerSec int64) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	c.Scrub.IntervalHours = intervalHours
+	c.Scrub.Interval = Duration(interval)
 	c.Scrub.RateBytesPerSec = rateBytesPerSec
 }
 
@@ -608,10 +518,10 @@ func ClusterNodeID() string {
 	return c.Cluster.NodeID
 }
 
-func ClusterListen() string {
+func ClusterBindAddr() string {
 	mu.RLock()
 	defer mu.RUnlock()
-	return c.Cluster.Listen
+	return c.Cluster.BindAddr
 }
 
 func ClusterSeeds() []string {
@@ -668,10 +578,10 @@ func MetaShards() int {
 	return c.Cluster.MetaShards
 }
 
-func HeartbeatMS() int {
+func ClusterHeartbeat() time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
-	return c.Cluster.HeartbeatMS
+	return time.Duration(c.Cluster.Heartbeat)
 }
 
 func MetadataSyncQuorum() bool {
@@ -702,22 +612,4 @@ func ClusterTLSServerName() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Cluster.TLSServerName
-}
-
-type APIListener struct {
-	BindAddr   string
-	TLSEnabled bool
-}
-
-func ReadAPIListener(path string) (APIListener, error) {
-	cfg := DefaultServerConfig()
-
-	if _, err := toml.DecodeFile(path, cfg); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return APIListener{}, fmt.Errorf("load config %q: %w", path, err)
-	}
-
-	return APIListener{
-		BindAddr:   cfg.API.BindAddr,
-		TLSEnabled: cfg.TLS.CertFile != "" && cfg.TLS.KeyFile != "",
-	}, nil
 }
