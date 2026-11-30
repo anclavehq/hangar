@@ -14,7 +14,6 @@ import (
 const (
 	SystemDirName = ".hangar"
 	FormatFile    = "format.json"
-	metaDirName   = "meta"
 
 	formatVersion = 1
 	idBytes       = 16
@@ -54,12 +53,6 @@ func (f Format) validate() error {
 		return fmt.Errorf("format index %d outside %d drives", f.Index, len(f.Drives))
 	}
 	return nil
-}
-
-// MetaDir is where a drive keeps a copy of the metadata store once metadata mirroring lands; it
-// sits next to the format so both travel with the drive.
-func MetaDir(root string) string {
-	return filepath.Join(root, SystemDirName, metaDirName)
 }
 
 func formatPath(root string) string {
