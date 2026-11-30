@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -21,11 +22,23 @@ type WriteHook interface {
 	OnDelete(key []byte)
 }
 
+type metaCopy struct {
+	db     *pebble.DB
+	gate   *closeGate
+	stalls *writeStallMonitor
+}
+
+func (c *metaCopy) close() error {
+	if !c.gate.shut() {
+		return nil
+	}
+	return c.db.Close()
+}
+
 type PebbleDB struct {
-	db        *pebble.DB
+	primary   atomic.Pointer[metaCopy]
 	writeOpts *pebble.WriteOptions
-	stalls    *writeStallMonitor
-	gate      *closeGate
+	mirror    *mirror
 
 	hook atomic.Pointer[WriteHook]
 }
@@ -77,8 +90,15 @@ func pebbleLevelOptions() []pebble.LevelOptions {
 	return levels
 }
 
-func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
-	cache := pebble.NewCache(blockCacheSize(memlimit.Effective()))
+func writeOptions(syncWrites bool) *pebble.WriteOptions {
+	if syncWrites {
+		return pebble.Sync
+	}
+	return pebble.NoSync
+}
+
+func openCopy(path string, cacheBytes int64) (*metaCopy, error) {
+	cache := pebble.NewCache(cacheBytes)
 	defer cache.Unref()
 
 	stalls := newWriteStallMonitor()
@@ -96,59 +116,154 @@ func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)
 	}
-	opts := pebble.Sync
-	if !syncWrites {
-		opts = pebble.NoSync
+	return &metaCopy{db: db, gate: newCloseGate(), stalls: stalls}, nil
+}
+
+func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
+	c, err := openCopy(path, blockCacheSize(memlimit.Effective()))
+	if err != nil {
+		return nil, err
 	}
-	return &PebbleDB{db: db, writeOpts: opts, stalls: stalls, gate: newCloseGate()}, nil
+
+	p := &PebbleDB{writeOpts: writeOptions(syncWrites)}
+	p.primary.Store(c)
+	return p, nil
 }
 
 func (p *PebbleDB) WriteStallStats() WriteStallStats {
-	return p.stalls.snapshot()
+	if p.mirror != nil {
+		return p.mirror.writeStallStats()
+	}
+	if c := p.primary.Load(); c != nil {
+		return c.stalls.snapshot()
+	}
+	return WriteStallStats{}
+}
+
+// enter pins the copy that serves reads. A mirror copy retired while the read started is skipped:
+// the next primary is published before the retired copy closes.
+func (p *PebbleDB) enter(op string) (*metaCopy, *gateSlot, error) {
+	for {
+		c := p.primary.Load()
+		if c == nil {
+			return nil, nil, fmt.Errorf("%s: %w", op, ErrNoMetadataCopy)
+		}
+
+		slot, err := c.gate.enter(op)
+		if err == nil {
+			return c, slot, nil
+		}
+		if p.mirror == nil || p.mirror.closed.Load() || p.primary.Load() == c {
+			return nil, nil, err
+		}
+	}
+}
+
+// read runs fn on the primary copy. With a mirror, a copy that fails the read is retired and the
+// read is tried once more on the next copy.
+func (p *PebbleDB) read(op string, fn func(db *pebble.DB) error) error {
+	c, slot, err := p.enter(op)
+	if err != nil {
+		return err
+	}
+
+	err = fn(c.db)
+	c.gate.leave(slot)
+	if p.mirror == nil || !p.mirror.failedRead(c, err) {
+		return err
+	}
+
+	c, slot, err = p.enter(op)
+	if err != nil {
+		return err
+	}
+	defer c.gate.leave(slot)
+	return fn(c.db)
 }
 
 func (p *PebbleDB) Get(key []byte) ([]byte, error) {
-	slot, err := p.gate.enter("get")
+	var result []byte
+	err := p.read("get", func(db *pebble.DB) error {
+		val, closer, err := db.Get(key)
+		if err != nil {
+			return err
+		}
+		defer closer.Close()
+
+		result = make([]byte, len(val))
+		copy(result, val)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer p.gate.leave(slot)
-
-	val, closer, err := p.db.Get(key)
-	if err != nil {
-		return nil, err
-	}
-	defer closer.Close()
-
-	result := make([]byte, len(val))
-	copy(result, val)
 	return result, nil
 }
 
 func (p *PebbleDB) View(key []byte, fn func(value []byte) error) error {
-	slot, err := p.gate.enter("view")
+	var fnErr error
+	err := p.read("view", func(db *pebble.DB) error {
+		val, closer, err := db.Get(key)
+		if err != nil {
+			return err
+		}
+		defer closer.Close()
+
+		fnErr = fn(val)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	defer p.gate.leave(slot)
+	return fnErr
+}
 
-	val, closer, err := p.db.Get(key)
+func (p *PebbleDB) Exist(key []byte) (bool, error) {
+	found := false
+	err := p.read("exist", func(db *pebble.DB) error {
+		_, closer, err := db.Get(key)
+		if errors.Is(err, pebble.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return closer.Close()
+	})
+	return found, err
+}
+
+func (p *PebbleDB) set(op string, key, value []byte) error {
+	if p.mirror != nil {
+		return p.mirror.commit(op, []BatchOp{{Key: key, Value: value}}, nil)
+	}
+
+	c, slot, err := p.enter(op)
 	if err != nil {
 		return err
 	}
-	defer closer.Close()
+	defer c.gate.leave(slot)
 
-	return fn(val)
+	return c.db.Set(key, value, p.writeOpts)
+}
+
+func (p *PebbleDB) delete(op string, key []byte) error {
+	if p.mirror != nil {
+		return p.mirror.commit(op, []BatchOp{{Key: key, Delete: true}}, nil)
+	}
+
+	c, slot, err := p.enter(op)
+	if err != nil {
+		return err
+	}
+	defer c.gate.leave(slot)
+
+	return c.db.Delete(key, p.writeOpts)
 }
 
 func (p *PebbleDB) Put(key, value []byte) error {
-	slot, err := p.gate.enter("put")
-	if err != nil {
-		return err
-	}
-	defer p.gate.leave(slot)
-
-	if err := p.db.Set(key, value, p.writeOpts); err != nil {
+	if err := p.set("put", key, value); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
@@ -160,13 +275,7 @@ func (p *PebbleDB) Put(key, value []byte) error {
 }
 
 func (p *PebbleDB) PutSilent(key, value []byte) error {
-	slot, err := p.gate.enter("put")
-	if err != nil {
-		return err
-	}
-	defer p.gate.leave(slot)
-
-	if err := p.db.Set(key, value, p.writeOpts); err != nil {
+	if err := p.set("put", key, value); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
@@ -174,13 +283,7 @@ func (p *PebbleDB) PutSilent(key, value []byte) error {
 }
 
 func (p *PebbleDB) Delete(key []byte) error {
-	slot, err := p.gate.enter("delete")
-	if err != nil {
-		return err
-	}
-	defer p.gate.leave(slot)
-
-	if err := p.db.Delete(key, p.writeOpts); err != nil {
+	if err := p.delete("delete", key); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
@@ -192,36 +295,11 @@ func (p *PebbleDB) Delete(key []byte) error {
 }
 
 func (p *PebbleDB) DeleteSilent(key []byte) error {
-	slot, err := p.gate.enter("delete")
-	if err != nil {
-		return err
-	}
-	defer p.gate.leave(slot)
-
-	if err := p.db.Delete(key, p.writeOpts); err != nil {
+	if err := p.delete("delete", key); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
 	return nil
-}
-
-func (p *PebbleDB) Exist(key []byte) (bool, error) {
-	slot, err := p.gate.enter("exist")
-	if err != nil {
-		return false, err
-	}
-	defer p.gate.leave(slot)
-
-	_, closer, err := p.db.Get(key)
-	if err != nil {
-		if err == pebble.ErrNotFound {
-			return false, nil
-		}
-		return false, err
-	}
-	defer closer.Close()
-
-	return true, nil
 }
 
 func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
@@ -229,21 +307,11 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 		return nil
 	}
 
-	slot, err := p.gate.enter("delete batch")
-	if err != nil {
-		return err
+	ops := make([]BatchOp, len(keys))
+	for i, k := range keys {
+		ops[i] = BatchOp{Key: k, Delete: true}
 	}
-	defer p.gate.leave(slot)
-
-	batch := p.db.NewBatch()
-	defer batch.Close()
-
-	for _, k := range keys {
-		if err := batch.Delete(k, nil); err != nil {
-			return err
-		}
-	}
-	if err := batch.Commit(p.writeOpts); err != nil {
+	if err := p.commitOps("delete batch", ops, nil); err != nil {
 		return err
 	}
 
@@ -254,13 +322,17 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 }
 
 func (p *PebbleDB) DeleteRange(start, end []byte) error {
-	slot, err := p.gate.enter("delete range")
+	if p.mirror != nil {
+		return p.mirror.commit("delete range", nil, []keyRange{{start: start, end: end}})
+	}
+
+	c, slot, err := p.enter("delete range")
 	if err != nil {
 		return err
 	}
-	defer p.gate.leave(slot)
+	defer c.gate.leave(slot)
 
-	return p.db.DeleteRange(start, end, p.writeOpts)
+	return c.db.DeleteRange(start, end, p.writeOpts)
 }
 
 type BatchOp struct {
@@ -269,20 +341,11 @@ type BatchOp struct {
 	Delete bool
 }
 
-func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
-	if len(ops) == 0 {
-		return nil
-	}
+type keyRange struct {
+	start, end []byte
+}
 
-	slot, err := p.gate.enter("apply batch")
-	if err != nil {
-		return err
-	}
-	defer p.gate.leave(slot)
-
-	batch := p.db.NewBatch()
-	defer batch.Close()
-
+func encodeOps(batch *pebble.Batch, ops []BatchOp, ranges []keyRange) error {
 	for _, op := range ops {
 		var err error
 		if op.Delete {
@@ -294,8 +357,40 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 			return err
 		}
 	}
+	for _, r := range ranges {
+		if err := batch.DeleteRange(r.start, r.end, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	if err := batch.Commit(p.writeOpts); err != nil {
+func (p *PebbleDB) commitOps(op string, ops []BatchOp, ranges []keyRange) error {
+	if p.mirror != nil {
+		return p.mirror.commit(op, ops, ranges)
+	}
+
+	c, slot, err := p.enter(op)
+	if err != nil {
+		return err
+	}
+	defer c.gate.leave(slot)
+
+	batch := c.db.NewBatch()
+	defer batch.Close()
+
+	if err := encodeOps(batch, ops, ranges); err != nil {
+		return err
+	}
+	return batch.Commit(p.writeOpts)
+}
+
+func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
+
+	if err := p.commitOps("apply batch", ops, nil); err != nil {
 		return err
 	}
 
@@ -324,11 +419,11 @@ type Snapshot struct {
 }
 
 func (p *PebbleDB) NewSnapshot() (*Snapshot, error) {
-	slot, err := p.gate.enter("new snapshot")
+	c, slot, err := p.enter("new snapshot")
 	if err != nil {
 		return nil, err
 	}
-	return &Snapshot{snap: p.db.NewSnapshot(), hold: gateHold{gate: p.gate, slot: slot}}, nil
+	return &Snapshot{snap: c.db.NewSnapshot(), hold: gateHold{gate: c.gate, slot: slot}}, nil
 }
 
 func (s *Snapshot) NewIteratorWithPrefix(prefix []byte) (*Iterator, error) {
@@ -362,34 +457,39 @@ func (it *Iterator) Close() error {
 }
 
 func (p *PebbleDB) Close() error {
-	if !p.gate.shut() {
+	if p.mirror != nil {
+		return p.mirror.close()
+	}
+
+	c := p.primary.Load()
+	if c == nil {
 		return nil
 	}
-	return p.db.Close()
+	return c.close()
 }
 
 func (p *PebbleDB) Checkpoint(dest string) error {
-	slot, err := p.gate.enter("checkpoint")
+	c, slot, err := p.enter("checkpoint")
 	if err != nil {
 		return err
 	}
-	defer p.gate.leave(slot)
+	defer c.gate.leave(slot)
 
-	return p.db.Checkpoint(dest, pebble.WithFlushedWAL())
+	return c.db.Checkpoint(dest, pebble.WithFlushedWAL())
 }
 
 func (p *PebbleDB) NewIteratorWithPrefix(prefix []byte) (*Iterator, error) {
-	slot, err := p.gate.enter("new iterator")
+	c, slot, err := p.enter("new iterator")
 	if err != nil {
 		return nil, err
 	}
 
-	it, err := p.db.NewIter(prefixBounds(prefix))
+	it, err := c.db.NewIter(prefixBounds(prefix))
 	if err != nil {
-		p.gate.leave(slot)
+		c.gate.leave(slot)
 		return nil, err
 	}
-	return &Iterator{Iterator: it, hold: gateHold{gate: p.gate, slot: slot}}, nil
+	return &Iterator{Iterator: it, hold: gateHold{gate: c.gate, slot: slot}}, nil
 }
 
 func prefixBounds(prefix []byte) *pebble.IterOptions {

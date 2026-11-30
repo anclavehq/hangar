@@ -97,10 +97,10 @@ func openFlushedBenchDB(b *testing.B) (*PebbleDB, [][]byte) {
 		}
 	}
 
-	if err := db.db.Flush(); err != nil {
+	if err := db.primary.Load().db.Flush(); err != nil {
 		b.Fatalf("flush: %v", err)
 	}
-	if err := db.db.Compact([]byte("bucket/"), []byte("bucket0"), true); err != nil {
+	if err := db.primary.Load().db.Compact([]byte("bucket/"), []byte("bucket0"), true); err != nil {
 		b.Fatalf("compact: %v", err)
 	}
 

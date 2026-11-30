@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,17 @@ func Init(dir string, syncWrites bool) error {
 	db, err := NewPebbleDBWithSync(path, syncWrites)
 	if err != nil {
 		return fmt.Errorf("open database %s: %w", path, err)
+	}
+
+	localStore.Store(db)
+	return nil
+}
+
+// InitMirror opens the metadata store mirrored across the drives of a drive set.
+func InitMirror(ctx context.Context, opts MirrorOptions) error {
+	db, err := OpenMirror(ctx, opts)
+	if err != nil {
+		return fmt.Errorf("open metadata mirror: %w", err)
 	}
 
 	localStore.Store(db)

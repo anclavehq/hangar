@@ -213,7 +213,7 @@ func TestRecordCacheSurvivesUnrelatedWrites(t *testing.T) {
 				t.Fatalf("first read: %v", err)
 			}
 
-			if err := db.db.Set(key, []byte("bypassed"), pebble.NoSync); err != nil {
+			if err := db.primary.Load().db.Set(key, []byte("bypassed"), pebble.NoSync); err != nil {
 				t.Fatalf("raw set: %v", err)
 			}
 			if err := tc.writes(db); err != nil {
@@ -312,7 +312,7 @@ func TestRecordCacheRemembersAbsentRecords(t *testing.T) {
 		found bool
 	}{
 		{name: "bypassed write stays unseen", write: func(db *PebbleDB) error {
-			return db.db.Set(key, []byte("bypassed"), pebble.NoSync)
+			return db.primary.Load().db.Set(key, []byte("bypassed"), pebble.NoSync)
 		}},
 		{name: "put is seen", write: func(db *PebbleDB) error { return db.Put(key, []byte("v1")) }, want: "v1", found: true},
 		{name: "silent put is seen", write: func(db *PebbleDB) error { return db.PutSilent(key, []byte("v1")) }, want: "v1", found: true},
