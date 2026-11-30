@@ -1,10 +1,8 @@
 package handlers
 
 import (
-	"crypto/subtle"
 	"os"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -13,18 +11,9 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/gc"
+	"github.com/sowahq/hangar/internal/version"
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
-
-func statusDetailAllowed(c *fiber.Ctx) bool {
-	token := config.AdminToken()
-	if token == "" {
-		return config.AllowUnauthenticatedAdmin()
-	}
-
-	raw := strings.TrimSpace(strings.TrimPrefix(c.Get("Authorization"), "Bearer "))
-	return subtle.ConstantTimeCompare([]byte(raw), []byte(token)) == 1
-}
 
 type healthCheck struct {
 	Name   string `json:"name"`
@@ -32,7 +21,16 @@ type healthCheck struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-func Status(c *fiber.Ctx) error {
+func Status(isAdmin func(*fiber.Ctx) bool) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !isAdmin(c) {
+			return response.JSON(c, fiber.Map{"status": "ok", "version": version.String()})
+		}
+		return detailedStatus(c)
+	}
+}
+
+func detailedStatus(c *fiber.Ctx) error {
 	checks := make([]healthCheck, 0, 4)
 	overall := "ok"
 
@@ -77,19 +75,6 @@ func Status(c *fiber.Ctx) error {
 	}
 	checks = append(checks, healthCheck{Name: "gc", OK: true})
 
-	if !statusDetailAllowed(c) {
-		for i := range checks {
-			checks[i].Detail = ""
-		}
-		return response.JSON(c, fiber.Map{
-			"status":       overall,
-			"db":           dbOK,
-			"data_dir_ok":  dataOK,
-			"gc_last_tick": gcStr,
-			"checks":       checks,
-		})
-	}
-
 	return response.JSON(c, fiber.Map{
 		"status":          overall,
 		"db":              dbOK,
@@ -98,5 +83,6 @@ func Status(c *fiber.Ctx) error {
 		"gc_last_tick":    gcStr,
 		"checks":          checks,
 		"go_version":      runtime.Version(),
+		"version":         version.String(),
 	})
 }
