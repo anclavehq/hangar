@@ -268,3 +268,32 @@ func TestMigrationLeavesAChunkThatFailsVerification(t *testing.T) {
 		t.Fatal("migration claims to be done with a chunk left behind")
 	}
 }
+
+func TestHealerRefillsADriveWipedAndReplacedBetweenProbes(t *testing.T) {
+	f := setupDriveSet(t, 4, 1)
+	h := newTestHealer(t, f)
+
+	ids := mustIngest(t, ecTestBody(3*ecTestChunkSize+100, 67))
+	UnpinChunks(ids)
+	defer PinChunks(ids)
+	want := pieceCounts(t, f, ids)
+
+	if err := os.RemoveAll(f.drives[2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.drives[2], 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := RequestFullHeal(); err != nil {
+		t.Fatalf("RequestFullHeal: %v", err)
+	}
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+
+	assertAllPieces(t, f, ids, want)
+	if state := f.store.set.Drive(2).State(); state != driveset.StateOnline {
+		t.Fatalf("refilled drive state = %s, want online", state)
+	}
+}

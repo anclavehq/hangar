@@ -401,11 +401,11 @@ func (s *Set) formatFor(index int) Format {
 func (s *Set) Probe() []int {
 	var changed []int
 	for _, d := range s.drives {
-		if d.State() != StateOffline {
-			if !d.RootPresent() {
-				d.ReportError(fmt.Errorf("drive %s: %w", d.Path, fs.ErrNotExist))
-			}
+		if d.State() != StateOffline && d.RootPresent() {
 			continue
+		}
+		if d.State() != StateOffline {
+			d.ReportError(fmt.Errorf("drive %s: %w", d.Path, fs.ErrNotExist))
 		}
 		if s.probe(d) {
 			changed = append(changed, d.Index)
