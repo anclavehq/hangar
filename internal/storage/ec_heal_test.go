@@ -454,3 +454,33 @@ func TestHealerRunsTheDailyFullPassAcrossRestarts(t *testing.T) {
 		t.Fatal("the full pass due since before the restart did not run")
 	}
 }
+
+func TestHealerKeepsADegradedChunkWhosePiecesAreAllOffline(t *testing.T) {
+	f := setupDriveSet(t, 4, 2)
+	h := newTestHealer(t, f)
+
+	id := chunkID(ChunkLayoutV3, ChunkLayoutV3.digest(ecTestBody(ecTestChunkSize, 89)))
+	order := f.store.placement(id)
+
+	parked := f.takeDriveAway(t, order[0])
+	ids := mustIngest(t, ecTestBody(ecTestChunkSize, 89))
+	if ids[0] != id {
+		t.Fatalf("chunk id = %s, want %s", ids[0], id)
+	}
+	UnpinChunks(ids)
+	defer PinChunks(ids)
+	assertDegraded(t, 1)
+
+	if err := os.Rename(parked, f.drives[order[0]]); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range order[1:] {
+		f.takeDriveAway(t, i)
+	}
+	f.store.set.Probe()
+
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	assertDegraded(t, 1)
+}

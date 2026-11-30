@@ -208,6 +208,13 @@ func (s *LocalECChunkStore) readAll(id string) (*pieceSet, error) {
 	if replicas.found() {
 		return replicas, nil
 	}
+
+	unreachable := len(shards.indexesWith(pieceUnreachable, false)) + len(replicas.indexesWith(pieceUnreachable, false))
+	shards.release()
+	replicas.release()
+	if unreachable > 0 {
+		return nil, fmt.Errorf("chunk %s: %w: none of its pieces is on a reachable drive", id, errPiecesPending)
+	}
 	return nil, ErrChunkNotFound
 }
 
@@ -232,8 +239,13 @@ func (s *LocalECChunkStore) Verify(_ context.Context, id string) (ChunkHealth, e
 	}
 
 	set, err := s.readAll(id)
-	if errors.Is(err, ErrChunkNotFound) && s.legacy.Load() {
-		return verifyChunkFile(id, s.legacyPath(id))
+	if (errors.Is(err, ErrChunkNotFound) || errors.Is(err, errPiecesPending)) && s.legacy.Load() {
+		if legacy, legacyErr := verifyChunkFile(id, s.legacyPath(id)); legacyErr == nil || errors.Is(err, ErrChunkNotFound) {
+			return legacy, legacyErr
+		}
+	}
+	if errors.Is(err, errPiecesPending) {
+		return ChunkHealth{}, fmt.Errorf("%w: %w", ErrChunkUndecided, err)
 	}
 	if err != nil {
 		return ChunkHealth{}, err
