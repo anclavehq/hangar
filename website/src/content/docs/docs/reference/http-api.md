@@ -36,11 +36,11 @@ Failed authentication is limited on its own, whatever `[rate_limit]` says: after
 | Method | Path       | Auth | Response |
 |--------|------------|------|----------|
 | `GET`  | `/healthz` | None | Always `200` with `{"status":"ok"}` while the process serves requests |
-| `GET`  | `/status`  | Optional | `200` with `{"status":"ok","version":"..."}`, or a full health report with the admin token |
+| `GET`  | `/status`  | Optional | `{"status":"ok","version":"..."}` (`503` with `"degraded"`), or a full health report with the admin token |
 
 `/healthz` is the liveness probe used by `hangar healthcheck` and the Docker image.
 
-Without the admin token, `/status` only says that the server answers and which version runs. With `Authorization: Bearer <admin token>` (or when the admin API runs without a token, see below), it returns the health report: `status` is `ok`, or `degraded` when the database or the data directory is unavailable, with `db`, `data_dir_ok`, `disk_free_bytes`, `gc_last_tick`, `go_version`, `version` and a `checks` list.
+`/status` runs the health checks for every caller. Without the admin token, it answers `200` with `{"status":"ok","version":"..."}`, or `503` with `{"status":"degraded","version":"..."}` when a check fails, without saying which one, so an unauthenticated monitor can alert on it. With `Authorization: Bearer <admin token>` (or when the admin API runs without a token, see below), it returns the health report: `status` is `ok`, or `degraded` when the database or the data directory is unavailable, with `db`, `data_dir_ok`, `disk_free_bytes`, `gc_last_tick`, `go_version`, `version` and a `checks` list, always with `200`.
 
 ```sh
 curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/status

@@ -15,73 +15,91 @@ import (
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
 
+const (
+	statusOK       = "ok"
+	statusDegraded = "degraded"
+)
+
 type healthCheck struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
 }
 
+type healthReport struct {
+	status   string
+	dbOK     bool
+	dataOK   bool
+	diskFree int64
+	checks   []healthCheck
+}
+
 func Status(isAdmin func(*fiber.Ctx) bool) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if !isAdmin(c) {
-			return response.JSON(c, fiber.Map{"status": "ok", "version": version.String()})
+		report := checkHealth()
+		if isAdmin(c) {
+			return detailedStatus(c, report)
 		}
-		return detailedStatus(c)
+
+		if report.status != statusOK {
+			c.Status(fiber.StatusServiceUnavailable)
+		}
+		return response.JSON(c, fiber.Map{"status": report.status, "version": version.String()})
 	}
 }
 
-func detailedStatus(c *fiber.Ctx) error {
-	checks := make([]healthCheck, 0, 4)
-	overall := "ok"
+func checkHealth() healthReport {
+	report := healthReport{status: statusOK, dbOK: true, dataOK: true, checks: make([]healthCheck, 0, 4)}
 
-	dbOK := true
 	db := database.LocalStore()
 	if db == nil {
-		dbOK = false
-		checks = append(checks, healthCheck{Name: "db", OK: false, Detail: "not initialized"})
+		report.dbOK = false
+		report.checks = append(report.checks, healthCheck{Name: "db", OK: false, Detail: "not initialized"})
+	} else if _, err := db.Exist([]byte("__healthcheck__")); err != nil {
+		report.dbOK = false
+		report.checks = append(report.checks, healthCheck{Name: "db", OK: false, Detail: "check failed"})
 	} else {
-		if _, err := db.Exist([]byte("__healthcheck__")); err != nil {
-			dbOK = false
-			checks = append(checks, healthCheck{Name: "db", OK: false, Detail: "check failed"})
-		} else {
-			checks = append(checks, healthCheck{Name: "db", OK: true})
-		}
+		report.checks = append(report.checks, healthCheck{Name: "db", OK: true})
 	}
-	if !dbOK {
-		overall = "degraded"
+	if !report.dbOK {
+		report.status = statusDegraded
 	}
 
 	dataPath := config.DataPath()
-	dataOK := true
 	if _, err := os.Stat(dataPath); err != nil {
-		dataOK = false
-		overall = "degraded"
-		checks = append(checks, healthCheck{Name: "data_dir", OK: false, Detail: "unavailable"})
+		report.dataOK = false
+		report.status = statusDegraded
+		report.checks = append(report.checks, healthCheck{Name: "data_dir", OK: false, Detail: "unavailable"})
 	} else {
-		checks = append(checks, healthCheck{Name: "data_dir", OK: true})
+		report.checks = append(report.checks, healthCheck{Name: "data_dir", OK: true})
 	}
 
-	diskFree := sysinfo.DiskFreeBytes(dataPath)
-	if diskFree < 0 {
-		checks = append(checks, healthCheck{Name: "disk_free", OK: false, Detail: "unsupported platform"})
+	report.diskFree = sysinfo.DiskFreeBytes(dataPath)
+	if report.diskFree < 0 {
+		report.checks = append(report.checks, healthCheck{Name: "disk_free", OK: false, Detail: "unsupported platform"})
 	} else {
-		checks = append(checks, healthCheck{Name: "disk_free", OK: true})
+		report.checks = append(report.checks, healthCheck{Name: "disk_free", OK: true})
 	}
 
+	report.checks = append(report.checks, healthCheck{Name: "gc", OK: true})
+
+	return report
+}
+
+func detailedStatus(c *fiber.Ctx, report healthReport) error {
 	lastTick := gc.LastTick()
 	gcStr := ""
 	if !lastTick.IsZero() {
 		gcStr = lastTick.UTC().Format(time.RFC3339)
 	}
-	checks = append(checks, healthCheck{Name: "gc", OK: true})
 
 	return response.JSON(c, fiber.Map{
-		"status":          overall,
-		"db":              dbOK,
-		"data_dir_ok":     dataOK,
-		"disk_free_bytes": diskFree,
+		"status":          report.status,
+		"db":              report.dbOK,
+		"data_dir_ok":     report.dataOK,
+		"disk_free_bytes": report.diskFree,
 		"gc_last_tick":    gcStr,
-		"checks":          checks,
+		"checks":          report.checks,
 		"go_version":      runtime.Version(),
 		"version":         version.String(),
 	})
