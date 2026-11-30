@@ -156,6 +156,8 @@ func notFoundHint(code response.Code) string {
 		return "run 'hangar kms key list' to see the KMS keys"
 	case response.CodeRemoteTargetNotFound:
 		return "run 'hangar replication target list <bucket>' to see the targets"
+	case response.CodeDriveNotFound:
+		return "run 'hangar storage status' to see the drive paths"
 	case response.CodeNoSuchBucketPolicy, response.CodeNoSuchPublicAccessBlock, response.CodeNoSuchCORSConfiguration,
 		response.CodeNoSuchEncryption, response.CodeNoSuchLifecycle, response.CodeNoSuchLogging,
 		response.CodeNoSuchObjectLock, response.CodeNoSuchReplication, response.CodeNoSuchTagSet,
@@ -176,6 +178,10 @@ func conflictHint(code response.Code) string {
 		return "follow it with 'hangar lifecycle run status'"
 	case response.CodeRewrapInProgress:
 		return "follow it with 'hangar kms rewrap status'"
+	case response.CodeDriveNotMissing:
+		return "run 'hangar storage status': only a missing drive can be replaced"
+	case response.CodeDriveNotMounted:
+		return "mount the new disk on that path, then retry"
 	default:
 		return ""
 	}

@@ -50,3 +50,21 @@ func (c *Client) storageHealRequest(method string) (*storage.HealStatus, error) 
 	}
 	return &out, nil
 }
+
+func (c *Client) ReplaceStorageDrive(path string) (*storage.DriveStatus, error) {
+	resp, err := c.doRequest("POST", "/admin/storage/drives/replace", map[string]string{"path": path})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if err := c.handleErrorResponse(resp); err != nil {
+		return nil, err
+	}
+
+	var out storage.DriveStatus
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode drive status: %w", err)
+	}
+	return &out, nil
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/sowahq/hangar/internal/service/replication"
 	"github.com/sowahq/hangar/internal/service/sse"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/driveset"
 )
 
 const InternalErrorMessage = "Internal server error"
@@ -41,6 +42,7 @@ const (
 	CodeNoReplicationStream  Code = "NoReplicationStream"
 	CodeLayoutNotFound       Code = "LayoutNotFound"
 	CodeNodeNotInLayout      Code = "NodeNotInLayout"
+	CodeDriveNotFound        Code = "DriveNotFound"
 
 	CodeNoSuchBucketPolicy         Code = "NoSuchBucketPolicy"
 	CodeNoSuchPublicAccessBlock    Code = "NoSuchPublicAccessBlock"
@@ -67,6 +69,9 @@ const (
 	CodeLifecycleRunInProgress  Code = "LifecycleRunInProgress"
 	CodeLayoutStale             Code = "LayoutStale"
 	CodeNoDriveSet              Code = "NoDriveSet"
+	CodeDriveNotMissing         Code = "DriveNotMissing"
+	CodeDriveNotEmpty           Code = "DriveNotEmpty"
+	CodeDriveNotMounted         Code = "DriveNotMounted"
 	CodeNoLayout                Code = "NoLayout"
 	CodeEntityTooLarge          Code = "EntityTooLarge"
 	CodeTooManyRequests         Code = "TooManyRequests"
@@ -125,6 +130,7 @@ var serviceErrors = []errorMapping{
 	{replication.ErrNoActiveStream, fiber.StatusNotFound, CodeNoReplicationStream},
 	{cluster.ErrLayoutNotFound, fiber.StatusNotFound, CodeLayoutNotFound},
 	{cluster.ErrNodeNotInLayout, fiber.StatusNotFound, CodeNodeNotInLayout},
+	{driveset.ErrUnknownDrive, fiber.StatusNotFound, CodeDriveNotFound},
 
 	{bucket.ErrBucketExists, fiber.StatusConflict, CodeBucketExists},
 	{bucket.ErrBucketNotEmpty, fiber.StatusConflict, CodeBucketNotEmpty},
@@ -144,6 +150,10 @@ var serviceErrors = []errorMapping{
 	{cluster.ErrLayoutStale, fiber.StatusConflict, CodeLayoutStale},
 	{cluster.ErrNoLayout, fiber.StatusConflict, CodeNoLayout},
 	{storage.ErrNoDriveSet, fiber.StatusConflict, CodeNoDriveSet},
+	{driveset.ErrDriveNotMissing, fiber.StatusConflict, CodeDriveNotMissing},
+	{driveset.ErrUnformatted, fiber.StatusConflict, CodeDriveNotEmpty},
+	{driveset.ErrForeignDrive, fiber.StatusConflict, CodeDriveNotEmpty},
+	{driveset.ErrNotMounted, fiber.StatusConflict, CodeDriveNotMounted},
 
 	{bucket.ErrPublicBucketBlocked, fiber.StatusForbidden, CodePublicAccessBlocked},
 	{bucket.ErrPublicPolicyBlocked, fiber.StatusForbidden, CodePublicAccessBlocked},

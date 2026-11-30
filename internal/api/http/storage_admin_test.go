@@ -2,8 +2,10 @@ package http
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/api/http/response"
@@ -139,5 +141,64 @@ func TestStatusReportsAnOfflineDrive(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReplaceStorageDrive(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantCode int
+		wantErr  response.Code
+	}{
+		{name: "empty directory of a missing drive", body: `{"path":%q}`, wantCode: http.StatusAccepted},
+		{name: "relative path", body: `{"path":"disk1"}`, wantCode: http.StatusBadRequest, wantErr: response.CodeInvalidArgument},
+		{name: "malformed body", body: `{`, wantCode: http.StatusBadRequest, wantErr: response.CodeInvalidRequestBody},
+		{name: "path outside the set", body: `{"path":"/nowhere/at/all"}`, wantCode: http.StatusNotFound, wantErr: response.CodeDriveNotFound},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, store, drives := newDriveSetServer(t, 4, 2)
+
+			if err := os.RemoveAll(drives[1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(drives[1], 0o755); err != nil {
+				t.Fatal(err)
+			}
+			store.DriveSet().Probe()
+
+			body := tc.body
+			if strings.Contains(body, "%q") {
+				body = fmt.Sprintf(body, drives[1])
+			}
+			resp := s.do(t, http.MethodPost, "/admin/storage/drives/replace", strings.NewReader(body), "application/json")
+			if resp.StatusCode != tc.wantCode {
+				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tc.wantCode, readBody(t, resp))
+			}
+
+			if tc.wantErr != "" {
+				if got := decodeAs[response.ErrorResponse](t, resp); got.Code != tc.wantErr {
+					t.Fatalf("code = %s, want %s", got.Code, tc.wantErr)
+				}
+				return
+			}
+			if drive := decodeAs[storage.DriveStatus](t, resp); drive.Index != 1 || drive.State != "healing" {
+				t.Fatalf("drive = %+v, want drive 1 healing", drive)
+			}
+		})
+	}
+}
+
+func TestReplaceStorageDriveRefusesAnOnlineDrive(t *testing.T) {
+	s, _, drives := newDriveSetServer(t, 4, 2)
+
+	resp := s.do(t, http.MethodPost, "/admin/storage/drives/replace", strings.NewReader(fmt.Sprintf(`{"path":%q}`, drives[0])), "application/json")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", resp.StatusCode)
+	}
+	if got := decodeAs[response.ErrorResponse](t, resp); got.Code != response.CodeDriveNotMissing {
+		t.Fatalf("code = %s, want %s", got.Code, response.CodeDriveNotMissing)
 	}
 }

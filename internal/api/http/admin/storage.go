@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"encoding/json"
+	"path/filepath"
+
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/sowahq/hangar/internal/api/http/response"
@@ -29,4 +32,29 @@ func GetStorageHeal(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, status)
+}
+
+type replaceDriveRequest struct {
+	Path string `json:"path"`
+}
+
+func ReplaceStorageDrive(c *fiber.Ctx) error {
+	var req replaceDriveRequest
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return response.InvalidBody(c, "Invalid JSON body")
+	}
+	if req.Path == "" || !filepath.IsAbs(req.Path) {
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "path must be the absolute path of the drive on the server")
+	}
+
+	path := filepath.Clean(req.Path)
+	drive, err := storage.ReplaceDrive(path)
+	recordAdmin(c, "storage.drive.replace", "drive", path, err)
+
+	if err != nil {
+		return response.ServiceError(c, err)
+	}
+
+	c.Status(fiber.StatusAccepted)
+	return response.JSON(c, drive)
 }

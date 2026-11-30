@@ -130,8 +130,12 @@ var helpTexts = map[string]helpText{
 	"lifecycle run status":      {example: "hangar lifecycle run status -o json"},
 	"storage status":            {example: "hangar storage status\nhangar storage status -o json"},
 	"storage heal start":        {example: "hangar storage heal start"},
-	"storage heal status":       {example: "hangar storage heal status -o json"},
-	"replication target list":   {example: "hangar replication target list photos"},
+	"storage drive replace": {
+		long:    "Format the empty directory at <path>, which must be the configured path of a missing drive, as its replacement, then rebuild its shards there in the background. Hangar never takes an empty directory into the drive set on its own: a disk that failed to mount leaves an empty mount point, and filling it would fill the system disk. The path is the drive's path on the server. Refused for a drive that is not missing, a directory that holds files or another drive set, and a directory on the same filesystem as its parent while the other drives have disks of their own.",
+		example: "hangar storage drive replace /mnt/disk2\nhangar storage drive replace /mnt/disk2 --yes",
+	},
+	"storage heal status":     {example: "hangar storage heal status -o json"},
+	"replication target list": {example: "hangar replication target list photos"},
 	"replication target add": {
 		long:    "Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY, else asked on the terminal without echo, else read from the first line of stdin; never from a flag.",
 		example: "HANGAR_REMOTE_SECRET_KEY=... hangar replication target add photos --endpoint https://s3.backup.example --target-bucket photos-copy --access-key AKIA...",

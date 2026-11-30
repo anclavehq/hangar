@@ -108,6 +108,7 @@ func Router() *fiber.App {
 	adminGroup.Get("/storage", admin.StorageStatus)
 	adminGroup.Get("/storage/heal", admin.GetStorageHeal)
 	adminGroup.Post("/storage/heal", admin.StartStorageHeal)
+	adminGroup.Post("/storage/drives/replace", admin.ReplaceStorageDrive)
 	adminGroup.Get("/cluster/status", admin.ClusterStatus)
 	adminGroup.Get("/cluster/layout", admin.ClusterLayoutGet)
 	adminGroup.Put("/cluster/layout", admin.ClusterLayoutApply)

@@ -1344,6 +1344,25 @@ hangar storage status
 hangar storage status -o json
 ```
 
+### storage drive
+
+Replace a failed drive of a drive set.
+
+#### storage drive replace
+
+Format the empty directory at <path>, which must be the configured path of a missing drive, as its replacement, then rebuild its shards there in the background. Hangar never takes an empty directory into the drive set on its own: a disk that failed to mount leaves an empty mount point, and filling it would fill the system disk. The path is the drive's path on the server. Refused for a drive that is not missing, a directory that holds files or another drive set, and a directory on the same filesystem as its parent while the other drives have disks of their own.
+
+```sh
+hangar storage drive replace <path>
+```
+
+Examples:
+
+```sh
+hangar storage drive replace /mnt/disk2
+hangar storage drive replace /mnt/disk2 --yes
+```
+
 ### storage heal
 
 Rebuild missing shards of a drive set.
