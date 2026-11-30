@@ -36,6 +36,7 @@ var helpTexts = map[string]helpText{
 		example: "hangar server\nhangar server -c /etc/hangar/config.toml",
 	},
 	"status": {
+		long:    "Show the health report of GET /status. Without a valid admin token the report holds only the status and the server version.",
 		example: "hangar status\nhangar status -o json",
 	},
 	"healthcheck": {
@@ -95,7 +96,7 @@ var helpTexts = map[string]helpText{
 	"bucket public-access-block delete": {example: "hangar bucket public-access-block delete photos --yes"},
 	"bucket object-lock get":            {example: "hangar bucket object-lock get records"},
 	"bucket object-lock set": {
-		long:    "Enable object lock on a versioned bucket. Object lock cannot be turned off afterwards, which is why there is no delete.",
+		long:    "Enable object lock on a versioned bucket. Object lock cannot be turned off afterwards, which is why there is no delete. The default retention is set only when --default-mode is given.",
 		example: "hangar bucket object-lock set records\nhangar bucket object-lock set records --default-mode GOVERNANCE --default-days 30",
 	},
 	"bucket website get":    {example: "hangar bucket website get site"},
@@ -141,7 +142,9 @@ var helpTexts = map[string]helpText{
 
 	"access-key list": {example: "hangar access-key list"},
 	"access-key create": {
-		long:    "Create an access key. The secret key is printed once, in both output formats: store it now, no command shows it again.",
+		long: "Create an access key. The secret key is printed once, in both output formats: store it now, no command shows it again. " +
+			"Permissions are read, write, delete, admin and replication; replication lets a key write versions with the version id and time of a source bucket, for the key a replication source uses on this server. " +
+			"Without --bucket the key reaches every bucket.",
 		example: "hangar access-key create --perm read,write --bucket photos\nhangar access-key create --perm admin -o json",
 	},
 	"access-key get": {example: "hangar access-key get GQ4DSNBTGI3TMOJQHA2T"},
@@ -172,6 +175,9 @@ var helpTexts = map[string]helpText{
 	},
 	"scrub run": {example: "hangar scrub run --dry-run\nhangar scrub run -c /etc/hangar/config.toml --rate 52428800"},
 
+	"cluster": {
+		long: "Set up, inspect and manage a cluster (beta). Every subcommand except init talks to the admin API and fails on a single-node server.",
+	},
 	"cluster init": {
 		long:    "Print a [cluster] block with a fresh shared secret to paste into each node's configuration. The output is TOML in both output formats.",
 		example: "hangar cluster init --node-id a --bind-addr 10.0.0.1:7000\nhangar cluster init --node-id b --seed 10.0.0.1:7000 --out cluster.toml",
