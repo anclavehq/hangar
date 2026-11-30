@@ -119,15 +119,15 @@ var (
 	metadataCopies atomic.Int32
 )
 
-// ConfigureMetadataCopies keeps the metadata reserve on the first count drives, which hold the
-// metadata copies: a copy that runs out of space leaves the mirror.
+// ConfigureMetadataCopies keeps the metadata reserve on the first count drives by format index,
+// which hold the metadata copies: a copy that runs out of space leaves the mirror.
 func ConfigureMetadataCopies(count int) {
 	metadataCopies.Store(int32(count))
 }
 
 // ConfigureDrives makes space checks follow the drives that hold the chunks instead of the data
-// directory alone: a drive set of data+parity drives, or one drive with no parity. No paths
-// restores the single-directory checks.
+// directory alone: a drive set of data+parity drives in format index order, or one drive with no
+// parity. No paths restores the single-directory checks.
 func ConfigureDrives(paths []string, data, parity int) {
 	if len(paths) == 0 {
 		drives.Store(nil)

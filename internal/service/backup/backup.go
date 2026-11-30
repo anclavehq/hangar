@@ -32,8 +32,10 @@ type Manifest struct {
 }
 
 // Layout says where a node keeps its data. The data directory holds the metadata store and the
-// secrets, except on a drive set: there the store lives as MetadataCopies on the drives and the
-// secrets on every drive. Chunks live in ChunksDir, plus one tree per drive of a drive set.
+// secrets, except on a drive set: there the store lives as copies on the drives, found among
+// MetadataCopies, and the secrets on every drive. A restore puts the store back in the data
+// directory, and the next start spreads it onto the drives that hold the copies. Chunks live in
+// ChunksDir, plus one tree per drive of a drive set.
 type Layout struct {
 	DataDir        string
 	ChunksDir      string
@@ -302,8 +304,8 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 		}
 	}
 
-	if err := restoreMetadata(storeSrc, storeDst, layout.MetadataCopies); err != nil {
-		return nil, err
+	if _, _, err := copyTree(storeSrc, storeDst); err != nil {
+		return nil, fmt.Errorf("restore metadata: %w", err)
 	}
 	if err := restoreSecrets(filepath.Join(inDir, secretsDir), secretsDst, layout); err != nil {
 		return nil, err
@@ -316,22 +318,8 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 	return m, nil
 }
 
-// restoreMetadata writes the backed-up store to every metadata copy of a drive set, or to the data
-// directory without one.
-func restoreMetadata(src, dataStore string, copies []string) error {
-	if len(copies) == 0 {
-		copies = []string{dataStore}
-	}
-	for _, dst := range copies {
-		if _, _, err := copyTree(src, dst); err != nil {
-			return fmt.Errorf("restore metadata into %s: %w", dst, err)
-		}
-	}
-	return nil
-}
-
 func restoreSecrets(src, dataSecrets string, layout Layout) error {
-	if len(layout.MetadataCopies) == 0 {
+	if len(layout.Drives) == 0 {
 		if err := copySecrets(src, dataSecrets); err != nil {
 			return fmt.Errorf("restore secrets: %w", err)
 		}

@@ -100,7 +100,7 @@ func loadLayout(path string) (backupsvc.Layout, error) {
 		layout.ChunksDir = filepath.Join(drives[0], "chunks")
 	default:
 		layout.Drives = drives
-		layout.MetadataCopies = database.CopyDirs(drives, loaded.MetadataCopies())
+		layout.MetadataCopies = database.CopyDirs(drives)
 	}
 	return layout, nil
 }

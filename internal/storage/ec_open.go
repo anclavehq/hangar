@@ -44,7 +44,11 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 
 	SetChunkStore(store)
 	SetChunkBackend(store)
-	diskspace.ConfigureDrives(drives, set.Data, set.Parity)
+	byIndex := make([]string, 0, len(set.Drives()))
+	for _, d := range set.Drives() {
+		byIndex = append(byIndex, d.Path())
+	}
+	diskspace.ConfigureDrives(byIndex, set.Data, set.Parity)
 	diskspace.ConfigureMetadataCopies(config.MetadataCopies())
 
 	if store.legacy.Load() {

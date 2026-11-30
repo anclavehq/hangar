@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/database"
@@ -21,10 +22,10 @@ func (d testDrives) DriveID(i int) string        { return fmt.Sprintf("drive-%d"
 func (d testDrives) DriveWritable(int) bool      { return true }
 func (d testDrives) ReportDriveError(int, error) {}
 
-func openMirrored(t *testing.T, roots []string, copies int) *database.PebbleDB {
+func openMirrored(t *testing.T, roots []string, copies int, legacy string) *database.PebbleDB {
 	t.Helper()
 
-	db, err := database.OpenMirror(context.Background(), database.MirrorOptions{Drives: testDrives{roots: roots}, Copies: copies})
+	db, err := database.OpenMirror(context.Background(), database.MirrorOptions{Drives: testDrives{roots: roots}, Copies: copies, LegacyStore: legacy})
 	if err != nil {
 		t.Fatalf("OpenMirror: %v", err)
 	}
@@ -33,18 +34,20 @@ func openMirrored(t *testing.T, roots []string, copies int) *database.PebbleDB {
 
 func TestBackupRestoreMirroredMetadata(t *testing.T) {
 	tests := []struct {
-		name   string
-		drives int
-		copies int
+		name     string
+		drives   int
+		copies   int
+		reversed bool
 	}{
 		{name: "two copies on three drives", drives: 3, copies: 2},
 		{name: "three copies on four drives", drives: 4, copies: 3},
+		{name: "drives configured in another order than their index", drives: 4, copies: 2, reversed: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			drives := seedDrives(t, tc.drives)
-			db := openMirrored(t, drives, tc.copies)
+			db := openMirrored(t, drives, tc.copies, "")
 			want := map[string]string{"bucket:alpha": "{}", "inline:obj": "payload", "s3key:AK": "sk"}
 			for k, v := range want {
 				if err := db.Put([]byte(k), []byte(v)); err != nil {
@@ -60,7 +63,11 @@ func TestBackupRestoreMirroredMetadata(t *testing.T) {
 
 			dataDir := t.TempDir()
 			out := filepath.Join(t.TempDir(), "backup")
-			layout := Layout{DataDir: dataDir, Drives: drives, MetadataCopies: database.CopyDirs(drives, tc.copies)}
+			configured := slices.Clone(drives)
+			if tc.reversed {
+				slices.Reverse(configured)
+			}
+			layout := Layout{DataDir: dataDir, Drives: configured, MetadataCopies: database.CopyDirs(configured)}
 			if _, err := Create(layout, out); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
@@ -73,13 +80,9 @@ func TestBackupRestoreMirroredMetadata(t *testing.T) {
 			for i := range targets {
 				targets[i] = filepath.Join(restoreRoot, fmt.Sprintf("r%d", i))
 			}
-			restored := Layout{DataDir: filepath.Join(restoreRoot, "data"), Drives: targets, MetadataCopies: database.CopyDirs(targets, tc.copies)}
+			restored := Layout{DataDir: filepath.Join(restoreRoot, "data"), Drives: targets, MetadataCopies: database.CopyDirs(targets)}
 			if _, err := Restore(out, restored); err != nil {
 				t.Fatalf("Restore: %v", err)
-			}
-
-			if _, err := os.Stat(filepath.Join(restored.DataDir, "store")); !os.IsNotExist(err) {
-				t.Fatalf("restore wrote a data directory store next to the copies: %v", err)
 			}
 			for _, target := range targets {
 				if _, err := os.Stat(filepath.Join(target, driveSysDir, secretsDir, "master-key")); err != nil {
@@ -87,7 +90,7 @@ func TestBackupRestoreMirroredMetadata(t *testing.T) {
 				}
 			}
 
-			mirror := openMirrored(t, targets, tc.copies)
+			mirror := openMirrored(t, targets, tc.copies, filepath.Join(restored.DataDir, "store"))
 			defer mirror.Close()
 			if st := mirror.MirrorStatus(); st.Live != tc.copies {
 				t.Fatalf("restored mirror has %d live copies, want %d", st.Live, tc.copies)

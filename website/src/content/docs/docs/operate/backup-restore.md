@@ -47,7 +47,7 @@ hangar backup restore /backups/2026-11-29 -c config.toml
 | `-c`, `--config` | `config.toml` | Optional configuration file. The restore writes into its `data_directory`. |
 | `<dir>` | required | Backup directory to restore. |
 
-A backup of a drive set restores onto a configuration that lists the same number of drives in `[storage] drives`, none of them holding a `chunks` or `.hangar` directory; each drive gets its chunks and format back, so the restored node recognises its drive set. The metadata store is written to every metadata copy of the restored configuration, on its first `metadata_copies` drives, instead of `<data_directory>/store`, and the secrets to every drive. A backup made before this release, with manifest version `1`, restores as before.
+A backup of a drive set restores onto a configuration that lists the same number of drives in `[storage] drives`, none of them holding a `chunks` or `.hangar` directory; each drive gets its chunks and format back, so the restored node recognises its drive set. The metadata store is written to `<data_directory>/store` and the secrets to every drive; the first start copies the store onto the drives that hold the metadata copies and keeps it as `store.migrated-<date>`. A backup made before this release, with manifest version `1`, restores as before.
 
 The command asks for confirmation; pass `--yes` when it runs without a terminal, as in a script. The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
 
