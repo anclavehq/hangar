@@ -2,6 +2,8 @@ module github.com/sowahq/hangar/tools/s3interop
 
 go 1.25.0
 
+toolchain go1.27.4
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.7
 	github.com/aws/aws-sdk-go-v2/config v1.32.17
