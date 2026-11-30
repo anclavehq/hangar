@@ -151,7 +151,7 @@ func commitObjectWrite(w objectWrite) error {
 		return fmt.Errorf("commit %s/%s: %w", w.bucket, w.object.Key, err)
 	}
 	if w.replica != nil {
-		return clearReplicaPendingDeletes(w.info, w.bucket, w.object)
+		clearReplicaPendingDeletes(w.info, w.bucket, w.object)
 	}
 	return nil
 }

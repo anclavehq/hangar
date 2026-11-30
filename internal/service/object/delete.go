@@ -169,9 +169,7 @@ func writeReplicaDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo,
 	if err != nil {
 		return nil, err
 	}
-	if err := clearReplicaPendingDeletes(info, req.Bucket, marker); err != nil {
-		return nil, err
-	}
+	clearReplicaPendingDeletes(info, req.Bucket, marker)
 	return res, nil
 }
 

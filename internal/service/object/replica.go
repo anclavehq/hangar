@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/phuslu/log"
+
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/storage"
 )
@@ -103,11 +105,19 @@ func pendingVersionDeletes(info *bucket.BucketInfo, bucketName string, version *
 	return bucket.NewVersionDeleteRecords(bucketName, version.Key, version.VersionID, targetIDs, time.Now().UnixMilli())
 }
 
-func clearReplicaPendingDeletes(info *bucket.BucketInfo, bucketName string, replica *storage.Metadatas) error {
+// clearPendingVersionDeletesOf lets tests make the cleanup after a replica write fail.
+var clearPendingVersionDeletesOf = bucket.ClearPendingVersionDeletesOf
+
+// clearReplicaPendingDeletes runs once the replica is committed, so a failure must not fail the
+// write: the heal pass checks the source again and drops a deletion whose version exists.
+func clearReplicaPendingDeletes(info *bucket.BucketInfo, bucketName string, replica *storage.Metadatas) {
 	if info == nil || !info.HasReplication {
-		return nil
+		return
 	}
-	return bucket.ClearPendingVersionDeletesOf(bucketName, replica.Key, replica.VersionID)
+
+	if err := clearPendingVersionDeletesOf(bucketName, replica.Key, replica.VersionID); err != nil {
+		log.Warn().Err(err).Str("bucket", bucketName).Str("key", replica.Key).Str("version", replica.VersionID).Msg("replica stored, its pending version deletions are left for the heal pass")
+	}
 }
 
 // awaitSweptCommits lets tests see a sweep start waiting for the deletions in flight.
