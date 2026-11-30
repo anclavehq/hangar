@@ -77,6 +77,10 @@ func outputFromArgs(args []string, current string) string {
 	return current
 }
 
+func init() {
+	cobra.EnableCommandSorting = false
+}
+
 // NewCommand builds the whole command tree bound to rt.
 func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 	root := &cobra.Command{
@@ -119,6 +123,7 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 		cluster.Command(rt),
 		accesskey.LegacyCommand(rt),
 		kms.LegacySSECommand(rt),
+		docsCommand(),
 	)
 
 	root.InitDefaultHelpCmd()
