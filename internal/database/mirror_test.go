@@ -821,6 +821,37 @@ func TestMirrorReadFailureOfTheLastCopyKeepsItTrusted(t *testing.T) {
 	}
 }
 
+func TestMirrorOnlineResyncFinishesUnderSteadyWrites(t *testing.T) {
+	drives := newFakeDrives(t, 3)
+	db := openTestMirror(t, drives, 3, "")
+	m := db.mirror
+	writeSome(t, db, "base", 20)
+
+	m.commitMu.Lock()
+	m.retire([]*mirrorCopy{m.copies[2]}, copyStale)
+	m.commitMu.Unlock()
+
+	const maxWrites = 300
+	rounds := 0
+	m.afterReplay = func() {
+		rounds++
+		if rounds <= maxWrites {
+			if err := db.Put([]byte(fmt.Sprintf("steady/%04d", rounds)), []byte("x")); err != nil {
+				t.Errorf("put during the rebuild: %v", err)
+			}
+		}
+	}
+	m.afterCheckpoint = func() { writeSome(t, db, "racing", 5) }
+
+	if err := m.resync(context.Background(), m.copies[2]); err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	if rounds >= maxWrites {
+		t.Fatalf("the rebuild replayed %d rounds: it waited for the writes to stop", rounds)
+	}
+	assertCopiesIdentical(t, db)
+}
+
 func TestMirrorRetriesAFailedStateRecord(t *testing.T) {
 	drives := newFakeDrives(t, 3)
 	db := openTestMirror(t, drives, 3, "")

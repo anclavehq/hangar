@@ -14,6 +14,7 @@ const (
 	copyCheckInterval = time.Second
 	resyncBackoff     = 15 * time.Second
 	replayLimitBytes  = 64 << 20
+	joinBelowEntries  = 64
 	maxResyncAttempts = 3
 )
 
@@ -214,7 +215,8 @@ func (m *mirror) stopCapture(capture *replayCapture) {
 	m.commitMu.Unlock()
 }
 
-// catchUp replays captured batches outside the commit lock until few remain.
+// catchUp replays captured batches outside the commit lock until a round leaves few enough for
+// join to replay under the lock: steady writes never let the capture run empty.
 func (m *mirror) catchUp(ctx context.Context, cp *metaCopy, capture *replayCapture, seq uint64) (uint64, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -235,6 +237,12 @@ func (m *mirror) catchUp(ctx context.Context, cp *metaCopy, capture *replayCaptu
 		var err error
 		if seq, err = m.replay(cp, entries, seq); err != nil {
 			return seq, err
+		}
+		if m.afterReplay != nil {
+			m.afterReplay()
+		}
+		if len(entries) < joinBelowEntries {
+			return seq, nil
 		}
 	}
 }

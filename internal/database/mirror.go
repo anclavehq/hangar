@@ -120,6 +120,7 @@ type mirror struct {
 	replayLimit     int
 	beforeApply     func(drive int) error
 	afterCheckpoint func()
+	afterReplay     func()
 }
 
 // CopyDirs lists where the metadata copies of a drive set live: on the first copies drives by
