@@ -35,21 +35,21 @@ func (s *LocalECChunkStore) reachableDrives() []int {
 	return out
 }
 
-func parsePieceName(name string) (string, bool) {
-	for _, suffix := range []string{shardSuffix, replicaSuffix} {
-		i := strings.LastIndex(name, suffix)
+func parsePieceName(name string) (string, pieceKind, bool) {
+	for _, kind := range []pieceKind{pieceShard, pieceReplica} {
+		i := strings.LastIndex(name, kind.suffix())
 		if i <= 0 {
 			continue
 		}
-		digits := name[i+len(suffix):]
+		digits := name[i+len(kind.suffix()):]
 		if digits == "" || strings.Trim(digits, "0123456789") != "" {
 			continue
 		}
 		if id := name[:i]; IsValidChunkID(id) {
-			return id, true
+			return id, kind, true
 		}
 	}
-	return "", false
+	return "", 0, false
 }
 
 func (s *LocalECChunkStore) unionDirNames(drives []int, rel string) []string {
@@ -128,14 +128,17 @@ func (s *LocalECChunkStore) walkLeaf(drives []int, rel string, fn func(ChunkEntr
 				continue
 			}
 
-			id, ok := parsePieceName(e.Name())
+			id, kind, ok := parsePieceName(e.Name())
 			if !ok {
 				continue
 			}
 			entry := chunks[id]
 			if entry == nil {
-				entry = &ChunkEntry{ID: id, Key: id}
+				entry = &ChunkEntry{ID: id, Key: id, kind: kind}
 				chunks[id] = entry
+			}
+			if kind == entry.kind {
+				entry.pieces++
 			}
 			entry.Size += info.Size()
 			if info.ModTime().After(entry.ModTime) {
@@ -183,7 +186,7 @@ func walkLegacyChunks(ctx context.Context, root string, fn func(ChunkEntry) erro
 		if err != nil {
 			return nil
 		}
-		return fn(ChunkEntry{ID: d.Name(), Key: d.Name(), Size: info.Size(), ModTime: info.ModTime()})
+		return fn(ChunkEntry{ID: d.Name(), Key: d.Name(), Size: info.Size(), ModTime: info.ModTime(), legacy: true})
 	})
 }
 

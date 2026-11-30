@@ -276,16 +276,22 @@ func syncChunkDirIfDurable(dir string) error {
 	return syncChunkDir(dir)
 }
 
-// ensurePieceDir creates the two hash-prefix levels under <drive>/chunks but never the drive
-// root itself, so a wiped or unmounted drive fails instead of filling the parent filesystem. It
-// returns the parents whose entries changed.
+// ensurePieceDir creates the hash-prefix levels under <drive>/chunks, and <drive>/chunks itself
+// only while the drive still carries its format: a wiped or unmounted drive fails instead of
+// filling the parent filesystem. It returns the parents whose entries changed.
 func (s *LocalECChunkStore) ensurePieceDir(drive int, id, dir string) ([]string, error) {
 	if s.dirs[drive].contains(id) {
 		return nil, nil
 	}
 
+	root := filepath.Dir(filepath.Dir(dir))
+	levels := []string{filepath.Dir(dir), dir}
+	if s.set.Drive(drive).RootPresent() {
+		levels = append([]string{root}, levels...)
+	}
+
 	var created []string
-	for _, d := range []string{filepath.Dir(dir), dir} {
+	for _, d := range levels {
 		err := os.Mkdir(d, 0o755)
 		if err == nil {
 			created = append(created, filepath.Dir(d))

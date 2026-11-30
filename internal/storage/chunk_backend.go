@@ -27,6 +27,10 @@ type ChunkEntry struct {
 	Size     int64
 	ModTime  time.Time
 	TempPath string
+
+	pieces int
+	kind   pieceKind
+	legacy bool
 }
 
 // ChunkHealth is the outcome of reading back every stored piece of a chunk.

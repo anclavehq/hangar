@@ -298,7 +298,13 @@ func runServer(configPath string) error {
 	}
 
 	if driveSet != nil {
+		healer := storage.NewHealer(driveSet, storage.HealerConfig{
+			RateBytesPerSec: config.ScrubRateBytesPerSec(),
+			Saturated:       storage.IngestSaturated,
+		})
+		storage.InstallHealer(healer)
 		jobs.Schedule(ctx, driveSet.DriveSet().Run)
+		jobs.Schedule(ctx, healer.Run)
 	}
 
 	accesslog.Start()

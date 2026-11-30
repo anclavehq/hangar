@@ -370,7 +370,7 @@ func TestDriveSetWriteQuorum(t *testing.T) {
 func assertDegraded(t *testing.T, want int) {
 	t.Helper()
 
-	entries, err := listDegraded(context.Background(), 1000)
+	entries, err := listDegraded(context.Background(), "", 1000)
 	if err != nil {
 		t.Fatalf("listDegraded: %v", err)
 	}

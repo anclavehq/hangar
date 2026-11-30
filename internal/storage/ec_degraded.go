@@ -70,7 +70,8 @@ type degradedEntry struct {
 	missing []int
 }
 
-func listDegraded(ctx context.Context, limit int) ([]degradedEntry, error) {
+// listDegraded returns up to limit entries whose chunk id sorts after the given one.
+func listDegraded(ctx context.Context, after string, limit int) ([]degradedEntry, error) {
 	db := database.LocalStore()
 	if db == nil {
 		return nil, ErrDatabaseClosed
@@ -82,12 +83,20 @@ func listDegraded(ctx context.Context, limit int) ([]degradedEntry, error) {
 	}
 	defer it.Close()
 
+	valid := it.First()
+	if after != "" {
+		valid = it.SeekGE(degradedKey(after))
+	}
+
 	var out []degradedEntry
-	for it.First(); it.Valid() && len(out) < limit; it.Next() {
+	for ; valid && len(out) < limit; valid = it.Next() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		id := string(bytes.TrimPrefix(it.Key(), []byte(degradedPrefix)))
+		if id == after {
+			continue
+		}
 		out = append(out, degradedEntry{id: id, missing: decodeMissing(it.Value())})
 	}
 	return out, it.Error()
