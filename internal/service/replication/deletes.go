@@ -52,6 +52,7 @@ func (st *stream) sendVersionDelete(ctx context.Context, key, versionID string) 
 		return err
 	}
 	st.counters.completed.Add(1)
+	st.retries.succeeded(time.Now())
 	return nil
 }
 
@@ -71,7 +72,7 @@ func (st *stream) versionDeleteFailed(ctx context.Context, key, versionID string
 	if isPermanent(cause) {
 		return events.ErrSkip
 	}
-	return cause
+	return &recordedFailure{cause: cause}
 }
 
 func (st *stream) clearVersionDelete(key, versionID string) error {

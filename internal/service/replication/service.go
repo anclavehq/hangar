@@ -354,13 +354,15 @@ type stream struct {
 	lastError   string
 	lastErrorAt time.Time
 
-	resync resyncRunner
-	heal   healStats
+	resync  resyncRunner
+	heal    healStats
+	retries retryTracker
 }
 
 func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget, sub *events.Subscription) *stream {
 	st := &stream{svc: svc, name: name, bucket: bucketName, target: target, sub: sub}
 	st.resync.stream = st
+	st.retries.limit = svc.cfg.Concurrency
 	return st
 }
 
@@ -374,6 +376,7 @@ func (st *stream) run(ctx context.Context) {
 	events.Consume(ctx, st.sub, st, st.svc.consumerOptions())
 	st.resync.wait()
 	healer.Wait()
+	st.retries.reset()
 }
 
 // connect opens the target secret on first use rather than at startup, so an unreachable KMS

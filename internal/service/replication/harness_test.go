@@ -42,6 +42,8 @@ type targetProxy struct {
 	down          atomic.Bool
 	reject        atomic.Bool
 	rejectDeletes atomic.Bool
+	failKey       atomic.Pointer[string]
+	failStatus    atomic.Int32
 	sseStatus     atomic.Int32
 	mu            sync.Mutex
 	puts          map[string]int
@@ -160,10 +162,6 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := objectKeyOf(r)
-		if key != "" && proxy.down.Load() {
-			http.Error(w, "target down", http.StatusServiceUnavailable)
-			return
-		}
 		switch {
 		case key != "" && r.Method == http.MethodPut:
 			proxy.count(proxy.puts, key)
@@ -171,6 +169,14 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.heads, key)
 		case key != "" && r.Method == http.MethodDelete:
 			proxy.count(proxy.deletes, key)
+		}
+		if key != "" && proxy.down.Load() {
+			http.Error(w, "target down", http.StatusServiceUnavailable)
+			return
+		}
+		if fail := proxy.failKey.Load(); fail != nil && *fail == key && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+			http.Error(w, "failing key", int(proxy.failStatus.Load()))
+			return
 		}
 		if status := proxy.sseStatus.Load(); status != 0 && r.Header.Get("X-Amz-Server-Side-Encryption") != "" {
 			http.Error(w, "server side encryption not supported", int(status))

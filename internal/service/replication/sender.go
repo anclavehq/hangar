@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
+
+	"github.com/phuslu/log"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/events"
@@ -25,6 +28,20 @@ var (
 var errSSECSkipped = errors.New("objects encrypted with a customer key (SSE-C) cannot be replicated")
 
 func (st *stream) Deliver(ctx context.Context, rec events.Record) error {
+	err := st.deliver(ctx, rec)
+
+	var recorded *recordedFailure
+	switch {
+	case err == nil || errors.Is(err, events.ErrSkip):
+		st.retries.settled(rec.Sequence)
+	case errors.As(err, &recorded) && st.retries.giveUp(rec.Sequence, time.Now()):
+		log.Warn().Err(err).Str("consumer", st.name).Str("key", rec.Key).Str("version", rec.VersionID).Msg("replication target keeps failing this change, left for the heal pass")
+		return events.ErrSkip
+	}
+	return err
+}
+
+func (st *stream) deliver(ctx context.Context, rec events.Record) error {
 	if rec.Bucket != st.bucket || rec.VersionID == "" {
 		return events.ErrSkip
 	}
@@ -100,6 +117,7 @@ func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *stor
 	}
 
 	st.counters.completed.Add(1)
+	st.retries.succeeded(time.Now())
 	return st.markStatus(m, object.ReplicationCompleted)
 }
 
@@ -120,7 +138,7 @@ func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause er
 	if isPermanent(cause) {
 		return events.ErrSkip
 	}
-	return cause
+	return &recordedFailure{cause: cause}
 }
 
 func isPermanent(err error) bool {
