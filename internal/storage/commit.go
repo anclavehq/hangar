@@ -128,6 +128,9 @@ func appendLocalEvents(ops []database.BatchOp) error {
 }
 
 func rollbackVersions(bucket string, stored []*Metadatas, cause error) error {
+	if errors.Is(cause, database.ErrMetadataUnrecorded) {
+		return fmt.Errorf("commit object: %w", cause)
+	}
 	for _, v := range stored {
 		if _, err := DeleteObjectVersion(bucket, v.Key, v.VersionID); err != nil {
 			return fmt.Errorf("commit object %s/%s: %w (rollback of version %s failed: %v)", bucket, v.Key, cause, v.VersionID, err)
