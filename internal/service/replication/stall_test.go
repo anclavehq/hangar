@@ -189,6 +189,7 @@ func TestTargetOutageNeverGivesUpOnAChange(t *testing.T) {
 	h.restart()
 	h.configure(bucket.ReplicationRule{ID: "all", DeleteMarkers: true})
 	h.putReplicated("warm")
+	h.drain()
 
 	h.stop()
 	h.proxy.down.Store(true)
