@@ -19,7 +19,7 @@ func GetUsage(name string) (int64, int64, error) {
 
 func UpdateQuota(name string, maxBytes, maxObjects int64) (*BucketInfo, error) {
 	if maxBytes < 0 || maxObjects < 0 {
-		return nil, fmt.Errorf("quota values must be >= 0")
+		return nil, fmt.Errorf("%w: quota values must be >= 0", ErrInvalidArgument)
 	}
 
 	return updateBucketInfo(name, func(info *BucketInfo) {

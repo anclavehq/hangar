@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/cluster"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/sse"
 )
 
 func TestErrorHandlerDoesNotLeakInternalErrors(t *testing.T) {
@@ -55,8 +57,14 @@ func TestServiceError(t *testing.T) {
 		{name: "invalid permission surfaces", err: fmt.Errorf("%w: x", auth.ErrInvalidPermission), wantStatus: 400, wantBody: "invalid permission: x"},
 		{name: "missing permissions surfaces", err: auth.ErrPermissionRequired, wantStatus: 400, wantBody: "at least one permission required"},
 		{name: "invalid bucket name surfaces", err: fmt.Errorf("%w: A", bucket.ErrInvalidBucketName), wantStatus: 400, wantBody: "invalid bucket name: A"},
-		{name: "bucket exists surfaces", err: fmt.Errorf("%w: b", bucket.ErrBucketExists), wantStatus: 400, wantBody: "bucket already exists: b"},
-		{name: "bucket not empty surfaces", err: fmt.Errorf("%w: b", bucket.ErrBucketNotEmpty), wantStatus: 400, wantBody: "bucket not empty: b"},
+		{name: "bucket exists is a conflict", err: fmt.Errorf("%w: b", bucket.ErrBucketExists), wantStatus: 409, wantBody: "bucket already exists: b"},
+		{name: "bucket not empty is a conflict", err: fmt.Errorf("%w: b", bucket.ErrBucketNotEmpty), wantStatus: 409, wantBody: "bucket not empty: b"},
+		{name: "bucket not found is not found", err: fmt.Errorf("%w: b", bucket.ErrBucketNotFound), wantStatus: 404, wantBody: "bucket not found: b"},
+		{name: "s3 key not found is not found", err: auth.ErrS3KeyNotFound, wantStatus: 404, wantBody: "s3 key not found"},
+		{name: "invalid argument surfaces", err: fmt.Errorf("%w: too many tags", bucket.ErrInvalidArgument), wantStatus: 400, wantBody: "too many tags"},
+		{name: "lifecycle validation surfaces", err: fmt.Errorf("put lifecycle: %w", bucket.ValidateLifecycle(&bucket.LifecycleConfiguration{})), wantStatus: 400, wantBody: "at least one Rule required"},
+		{name: "unavailable dependency hides the cause", err: fmt.Errorf("%w: dial tcp 10.0.0.5:8200: connection refused", sse.ErrKMSUnavailable), wantStatus: 503, wantBody: `"kms backend unavailable"`},
+		{name: "cluster stale layout is a conflict", err: cluster.ErrLayoutStale, wantStatus: 409, wantBody: "layout version stale"},
 		{name: "wrapped cause is hidden", err: fmt.Errorf("store s3 key: %w", errors.New("pebble: disk")), wantStatus: 500, wantBody: InternalErrorMessage},
 		{name: "unwrapped internal error is hidden", err: fmt.Errorf("database not initialized"), wantStatus: 500, wantBody: InternalErrorMessage},
 		{name: "unknown plain error is hidden", err: errors.New("pebble: disk"), wantStatus: 500, wantBody: InternalErrorMessage},
@@ -65,7 +73,7 @@ func TestServiceError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			app := fiber.New(fiber.Config{ErrorHandler: ErrorHandler})
-			app.Get("/", func(c *fiber.Ctx) error { return ServiceError(c, tt.err, "test") })
+			app.Get("/", func(c *fiber.Ctx) error { return ServiceError(c, tt.err) })
 
 			resp, err := app.Test(httptest.NewRequest("GET", "/", nil))
 			if err != nil {
@@ -76,7 +84,7 @@ func TestServiceError(t *testing.T) {
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status=%d want=%d", resp.StatusCode, tt.wantStatus)
 			}
-			if !strings.Contains(string(body), tt.wantBody) {
+			if !strings.Contains(string(body), tt.wantBody) || strings.Contains(string(body), "10.0.0.5") {
 				t.Fatalf("body=%q want %q", body, tt.wantBody)
 			}
 			if tt.wantStatus == fiber.StatusInternalServerError && (strings.Contains(string(body), "pebble") || strings.Contains(string(body), "database")) {

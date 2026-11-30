@@ -1,9 +1,9 @@
 package admin
 
 import (
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/cluster"
-	"github.com/gofiber/fiber/v2"
 )
 
 type clusterNodeOut struct {
@@ -73,10 +73,10 @@ func ClusterLayoutApply(c *fiber.Ctx) error {
 	}
 	var l cluster.Layout
 	if err := c.BodyParser(&l); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "invalid layout json: "+err.Error())
+		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
 	}
 	if err := cl.ApplyLayout(&l); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"version": l.Version, "ok": true})
 }
@@ -94,7 +94,7 @@ func ClusterNodeRemove(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "cannot remove self")
 	}
 	if err := cl.RemoveNodeFromLayout(id); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"removed": string(id), "layout_version": cl.LayoutVersion()})
 }
@@ -106,7 +106,7 @@ func ClusterAntiEntropyRun(c *fiber.Ctx) error {
 	}
 	stats, err := rt.RunAntiEntropy(c.UserContext())
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{
 		"scanned":       stats.Scanned,
@@ -129,7 +129,7 @@ func ClusterDeepScrubRun(c *fiber.Ctx) error {
 	}
 	stats, err := rt.RunDeepScrub(c.UserContext())
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{
 		"scanned":     stats.Scanned,
@@ -167,7 +167,7 @@ func ClusterNodeDrain(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "id required")
 	}
 	if err := cl.DrainNodeInLayout(id); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"draining": string(id), "layout_version": cl.LayoutVersion()})
 }

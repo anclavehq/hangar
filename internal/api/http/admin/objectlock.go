@@ -2,16 +2,15 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type objectLockRequest struct {
-	Enabled          bool                              `json:"enabled"`
-	DefaultRetention *bucketService.DefaultRetention   `json:"default_retention,omitempty"`
+	Enabled          bool                            `json:"enabled"`
+	DefaultRetention *bucketService.DefaultRetention `json:"default_retention,omitempty"`
 }
 
 func PutBucketObjectLock(c *fiber.Ctx) error {
@@ -32,14 +31,7 @@ func PutBucketObjectLock(c *fiber.Ctx) error {
 	recordAdmin(c, "objectlock.set", "bucket", bucketName, err)
 
 	if err != nil {
-		switch {
-		case errors.Is(err, bucketService.ErrObjectLockNeedsVersion):
-			return response.Error(c, fiber.StatusConflict, err.Error())
-		case errors.Is(err, bucketService.ErrObjectLockInvalidMode),
-			errors.Is(err, bucketService.ErrObjectLockInvalidRetain):
-			return response.Error(c, fiber.StatusBadRequest, err.Error())
-		}
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -49,10 +41,7 @@ func GetBucketObjectLock(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetObjectLockConfig(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrObjectLockNotConfigured) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }

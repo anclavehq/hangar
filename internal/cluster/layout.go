@@ -23,6 +23,9 @@ var (
 	ErrLayoutNotFound  = errors.New("layout not found")
 	ErrLayoutSignature = errors.New("layout signature mismatch")
 	ErrLayoutStale     = errors.New("layout version stale")
+	ErrLayoutInvalid   = errors.New("invalid layout")
+	ErrNoLayout        = errors.New("no layout applied")
+	ErrNodeNotInLayout = errors.New("node not in layout")
 )
 
 type LayoutNode struct {
@@ -135,10 +138,10 @@ func CurrentLayout() (*Layout, error) {
 
 func ApplyLayout(l *Layout, secret []byte) error {
 	if l == nil {
-		return errors.New("nil layout")
+		return fmt.Errorf("%w: nil layout", ErrLayoutInvalid)
 	}
 	if l.Version == 0 {
-		return errors.New("layout version must be >= 1")
+		return fmt.Errorf("%w: version must be >= 1", ErrLayoutInvalid)
 	}
 	cur, err := CurrentLayoutVersion()
 	if err != nil {
@@ -252,7 +255,7 @@ func (c *Cluster) RemoveNodeFromLayout(id NodeID) error {
 	cur := c.layout
 	c.mu.RUnlock()
 	if cur == nil {
-		return errors.New("no layout applied")
+		return ErrNoLayout
 	}
 
 	out := &Layout{Version: cur.Version + 1}
@@ -267,7 +270,7 @@ func (c *Cluster) RemoveNodeFromLayout(id NodeID) error {
 		out.Nodes = append(out.Nodes, nn)
 	}
 	if !found {
-		return errors.New("node not in layout")
+		return fmt.Errorf("%w: %s", ErrNodeNotInLayout, id)
 	}
 	return c.ApplyLayout(out)
 }
@@ -277,7 +280,7 @@ func (c *Cluster) DrainNodeInLayout(id NodeID) error {
 	cur := c.layout
 	c.mu.RUnlock()
 	if cur == nil {
-		return errors.New("no layout applied")
+		return ErrNoLayout
 	}
 
 	out := &Layout{Version: cur.Version + 1}
@@ -292,7 +295,7 @@ func (c *Cluster) DrainNodeInLayout(id NodeID) error {
 		out.Nodes = append(out.Nodes, nn)
 	}
 	if !found {
-		return errors.New("node not in layout")
+		return fmt.Errorf("%w: %s", ErrNodeNotInLayout, id)
 	}
 	return c.ApplyLayout(out)
 }

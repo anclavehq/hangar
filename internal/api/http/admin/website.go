@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type websiteRequest struct {
@@ -36,7 +35,7 @@ func PutBucketWebsite(c *fiber.Ctx) error {
 	recordAdmin(c, "website.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -46,10 +45,7 @@ func GetBucketWebsite(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetWebsite(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrWebsiteNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -61,7 +57,7 @@ func DeleteBucketWebsite(c *fiber.Ctx) error {
 	recordAdmin(c, "website.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

@@ -146,7 +146,7 @@ func TestAdminBucketCRUD(t *testing.T) {
 			},
 			method:     http.MethodPut,
 			path:       "/admin/buckets/duplicate",
-			wantStatus: http.StatusBadRequest,
+			wantStatus: http.StatusConflict,
 		},
 		{
 			name: "get existing bucket",
@@ -176,7 +176,7 @@ func TestAdminBucketCRUD(t *testing.T) {
 			name:       "delete missing bucket",
 			method:     http.MethodDelete,
 			path:       "/admin/buckets/ghostbucket",
-			wantStatus: http.StatusBadRequest,
+			wantStatus: http.StatusNotFound,
 		},
 	}
 

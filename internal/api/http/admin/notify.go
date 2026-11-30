@@ -15,7 +15,7 @@ func NotifyStatus(c *fiber.Ctx) error {
 
 	statuses, err := svc.Status()
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"targets": statuses})
 }

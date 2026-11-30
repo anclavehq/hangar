@@ -2,7 +2,6 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
@@ -25,7 +24,7 @@ func StartKMSRewrap(c *fiber.Ctx) error {
 	recordAdmin(c, "kms.rewrap", "bucket", req.Bucket, err)
 
 	if err != nil {
-		return rewrapError(c, err)
+		return response.ServiceError(c, err)
 	}
 
 	c.Status(fiber.StatusAccepted)
@@ -35,21 +34,7 @@ func StartKMSRewrap(c *fiber.Ctx) error {
 func GetKMSRewrap(c *fiber.Ctx) error {
 	status, err := object.KMSRewrapStatus()
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, status)
-}
-
-func rewrapError(c *fiber.Ctx, err error) error {
-	switch {
-	case errors.Is(err, object.ErrRewrapRunning):
-		return response.Error(c, fiber.StatusConflict, err.Error())
-	case errors.Is(err, object.ErrRewrapBucketNotFound):
-		return response.Error(c, fiber.StatusNotFound, err.Error())
-	case errors.Is(err, object.ErrRewrapClusterMode):
-		return response.Error(c, fiber.StatusNotImplemented, err.Error())
-	case errors.Is(err, object.ErrRewrapNotStarted):
-		return response.Error(c, fiber.StatusServiceUnavailable, err.Error())
-	}
-	return kmsError(c, err)
 }

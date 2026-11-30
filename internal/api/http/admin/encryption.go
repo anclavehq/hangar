@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type encryptionRequest struct {
@@ -33,12 +32,12 @@ func PutBucketEncryption(c *fiber.Ctx) error {
 	recordAdmin(c, "encryption.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 
 	stored, err := bucketService.GetEncryption(bucketName)
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, stored)
 }
@@ -48,10 +47,7 @@ func GetBucketEncryption(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetEncryption(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrEncryptionNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -63,7 +59,7 @@ func DeleteBucketEncryption(c *fiber.Ctx) error {
 	recordAdmin(c, "encryption.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

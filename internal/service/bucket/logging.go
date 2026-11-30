@@ -31,10 +31,13 @@ func PutLogging(bucket string, cfg *LoggingConfig) error {
 		return err
 	}
 	if cfg.TargetBucket == "" {
-		return errors.New("target_bucket required")
+		return fmt.Errorf("%w: target_bucket required", ErrInvalidArgument)
 	}
 	if _, err := GetBucket(cfg.TargetBucket); err != nil {
-		return fmt.Errorf("target bucket: %w", err)
+		if errors.Is(err, ErrBucketNotFound) {
+			return fmt.Errorf("%w: target bucket %s does not exist", ErrInvalidArgument, cfg.TargetBucket)
+		}
+		return fmt.Errorf("load target bucket %s: %w", cfg.TargetBucket, err)
 	}
 
 	db := database.LocalStore()

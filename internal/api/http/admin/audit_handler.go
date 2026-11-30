@@ -28,7 +28,7 @@ func TailAudit(c *fiber.Ctx) error {
 		if errors.Is(err, audit.ErrDisabled) {
 			return response.Error(c, fiber.StatusServiceUnavailable, "Audit log disabled")
 		}
-		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to read audit log", err, "audit tail")
+		return response.ServiceError(c, err)
 	}
 
 	return response.JSON(c, fiber.Map{"events": events, "count": len(events)})

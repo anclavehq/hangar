@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 
 	"github.com/gofiber/fiber/v2"
@@ -33,7 +32,7 @@ func CreateKMSKey(c *fiber.Ctx) error {
 	recordAdmin(c, "kms.create", "kms_key", target, err)
 
 	if err != nil {
-		return kmsError(c, err)
+		return response.ServiceError(c, err)
 	}
 
 	c.Status(fiber.StatusCreated)
@@ -43,7 +42,7 @@ func CreateKMSKey(c *fiber.Ctx) error {
 func ListKMSKeys(c *fiber.Ctx) error {
 	keys, err := sse.ListKeys(c.UserContext())
 	if err != nil {
-		return kmsError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"keys": keys})
 }
@@ -56,7 +55,7 @@ func GetKMSKey(c *fiber.Ctx) error {
 
 	key, err := sse.KeyStatus(c.UserContext(), id)
 	if err != nil {
-		return kmsError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, key)
 }
@@ -83,25 +82,7 @@ func updateKMSKey(c *fiber.Ctx, action string, update func(ctx context.Context, 
 	recordAdmin(c, action, "kms_key", id, err)
 
 	if err != nil {
-		return kmsError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, key)
-}
-
-func kmsError(c *fiber.Ctx, err error) error {
-	switch {
-	case errors.Is(err, sse.ErrKMSKeyNotFound):
-		return response.Error(c, fiber.StatusNotFound, err.Error())
-	case errors.Is(err, sse.ErrKMSKeyExists):
-		return response.Error(c, fiber.StatusConflict, err.Error())
-	case errors.Is(err, sse.ErrKMSKeyIDInvalid), errors.Is(err, sse.ErrKMSDescriptionTooLong):
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
-	case errors.Is(err, sse.ErrKMSKeyDisabled):
-		return response.Error(c, fiber.StatusConflict, err.Error())
-	case errors.Is(err, sse.ErrKMSOperationUnsupported):
-		return response.Error(c, fiber.StatusNotImplemented, err.Error())
-	case errors.Is(err, sse.ErrKeyringMasterMissing), errors.Is(err, sse.ErrKMSUnavailable):
-		return response.Error(c, fiber.StatusServiceUnavailable, err.Error())
-	}
-	return response.InternalError(c, err)
 }

@@ -3,12 +3,11 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/lifecycle"
-	"github.com/gofiber/fiber/v2"
 )
 
 func RunLifecycle(c *fiber.Ctx) error {
@@ -17,7 +16,7 @@ func RunLifecycle(c *fiber.Ctx) error {
 	recordAdmin(c, "lifecycle.run", "system", "", err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, stats)
 }
@@ -39,7 +38,7 @@ func PutBucketLifecycleAdmin(c *fiber.Ctx) error {
 	recordAdmin(c, "lifecycle.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, &cfg)
 }
@@ -49,10 +48,7 @@ func GetBucketLifecycleAdmin(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetLifecycle(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrLifecycleNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -64,7 +60,7 @@ func DeleteBucketLifecycleAdmin(c *fiber.Ctx) error {
 	recordAdmin(c, "lifecycle.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

@@ -14,7 +14,10 @@ func BucketName(bucket string) error {
 	return nil
 }
 
-var ErrInvalidBucketName = errors.New("invalid bucket name")
+var (
+	ErrInvalidBucketName = errors.New("invalid bucket name")
+	ErrInvalidArgument   = errors.New("invalid argument")
+)
 
 var reservedBucketNames = map[string]struct{}{
 	"admin":  {},

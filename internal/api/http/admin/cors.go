@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 func PutBucketCORS(c *fiber.Ctx) error {
@@ -26,7 +25,7 @@ func PutBucketCORS(c *fiber.Ctx) error {
 	recordAdmin(c, "cors.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, &cfg)
 }
@@ -36,10 +35,7 @@ func GetBucketCORS(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetCORS(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrCORSNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -51,7 +47,7 @@ func DeleteBucketCORS(c *fiber.Ctx) error {
 	recordAdmin(c, "cors.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

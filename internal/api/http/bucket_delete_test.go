@@ -15,7 +15,7 @@ func TestAdminDeleteBucketHonoursForce(t *testing.T) {
 		query      string
 		wantStatus int
 	}{
-		{name: "without force a non-empty bucket is kept", query: "", wantStatus: http.StatusBadRequest},
+		{name: "without force a non-empty bucket is kept", query: "", wantStatus: http.StatusConflict},
 		{name: "with force a non-empty bucket is deleted", query: "?force=true", wantStatus: http.StatusOK},
 	}
 

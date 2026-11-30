@@ -16,9 +16,9 @@ type Tag = storage.Tag
 var ErrTaggingNotFound = errors.New("tagging configuration not found")
 
 const (
-	MaxTags         = 10
-	MaxTagKeyLen    = 128
-	MaxTagValueLen  = 256
+	MaxTags        = 10
+	MaxTagKeyLen   = 128
+	MaxTagValueLen = 256
 )
 
 func taggingKey(bucket string) []byte {
@@ -27,18 +27,18 @@ func taggingKey(bucket string) []byte {
 
 func ValidateTags(tags []Tag) error {
 	if len(tags) > MaxTags {
-		return fmt.Errorf("too many tags: max %d", MaxTags)
+		return fmt.Errorf("%w: too many tags: max %d", ErrInvalidArgument, MaxTags)
 	}
 	seen := map[string]bool{}
 	for _, t := range tags {
 		if t.Key == "" || len(t.Key) > MaxTagKeyLen {
-			return fmt.Errorf("invalid tag key length")
+			return fmt.Errorf("%w: invalid tag key length", ErrInvalidArgument)
 		}
 		if len(t.Value) > MaxTagValueLen {
-			return fmt.Errorf("invalid tag value length")
+			return fmt.Errorf("%w: invalid tag value length", ErrInvalidArgument)
 		}
 		if seen[t.Key] {
-			return fmt.Errorf("duplicate tag key: %s", t.Key)
+			return fmt.Errorf("%w: duplicate tag key: %s", ErrInvalidArgument, t.Key)
 		}
 		seen[t.Key] = true
 	}

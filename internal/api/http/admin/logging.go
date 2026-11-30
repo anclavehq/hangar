@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type loggingRequest struct {
@@ -32,7 +31,7 @@ func PutBucketLogging(c *fiber.Ctx) error {
 	recordAdmin(c, "logging.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -42,10 +41,7 @@ func GetBucketLogging(c *fiber.Ctx) error {
 
 	cfg, err := bucketService.GetLogging(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrLoggingNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, cfg)
 }
@@ -57,7 +53,7 @@ func DeleteBucketLogging(c *fiber.Ctx) error {
 	recordAdmin(c, "logging.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }

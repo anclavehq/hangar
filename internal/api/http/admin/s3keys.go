@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/gofiber/fiber/v2"
 )
 
 type createS3KeyRequest struct {
@@ -49,7 +48,7 @@ func CreateS3Key(c *fiber.Ctx) error {
 	recordAdmin(c, "s3key.create", "s3key", target, err)
 
 	if err != nil {
-		return response.ServiceError(c, err, "Failed to create s3 key")
+		return response.ServiceError(c, err)
 	}
 
 	c.Status(fiber.StatusCreated)
@@ -65,7 +64,7 @@ func CreateS3Key(c *fiber.Ctx) error {
 func ListS3Keys(c *fiber.Ctx) error {
 	keys, err := auth.ListS3Keys()
 	if err != nil {
-		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to list s3 keys", err, "list s3 keys")
+		return response.ServiceError(c, err)
 	}
 	out := make([]s3KeyResponse, 0, len(keys))
 	for _, k := range keys {
@@ -103,10 +102,7 @@ func UpdateS3Key(c *fiber.Ctx) error {
 	recordAdmin(c, "s3key.update", "s3key", id, err)
 
 	if err != nil {
-		if errors.Is(err, auth.ErrS3KeyNotFound) {
-			return response.Error(c, fiber.StatusNotFound, "S3 key not found")
-		}
-		return response.ServiceError(c, err, "Failed to update s3 key")
+		return response.ServiceError(c, err)
 	}
 
 	return response.JSON(c, s3KeyResponse{
@@ -127,10 +123,7 @@ func DeleteS3Key(c *fiber.Ctx) error {
 	recordAdmin(c, "s3key.delete", "s3key", id, err)
 
 	if err != nil {
-		if errors.Is(err, auth.ErrS3KeyNotFound) {
-			return response.Error(c, fiber.StatusNotFound, "S3 key not found")
-		}
-		return response.ErrorWithLog(c, fiber.StatusInternalServerError, "Failed to revoke s3 key", err, "revoke s3 key")
+		return response.ServiceError(c, err)
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)

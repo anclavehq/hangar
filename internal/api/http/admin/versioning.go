@@ -3,9 +3,9 @@ package admin
 import (
 	"encoding/json"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 type versioningRequest struct {
@@ -29,7 +29,7 @@ func UpdateVersioning(c *fiber.Ctx) error {
 	recordAdmin(c, "bucket.versioning", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 
 	return response.JSON(c, info)

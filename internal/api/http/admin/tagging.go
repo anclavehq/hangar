@@ -2,11 +2,10 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/gofiber/fiber/v2"
 )
 
 func PutBucketTagging(c *fiber.Ctx) error {
@@ -26,7 +25,7 @@ func PutBucketTagging(c *fiber.Ctx) error {
 	recordAdmin(c, "tagging.set", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err.Error())
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, tags)
 }
@@ -36,10 +35,7 @@ func GetBucketTagging(c *fiber.Ctx) error {
 
 	tags, err := bucketService.GetBucketTagging(bucketName)
 	if err != nil {
-		if errors.Is(err, bucketService.ErrTaggingNotFound) {
-			return response.Error(c, fiber.StatusNotFound, err.Error())
-		}
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, tags)
 }
@@ -51,7 +47,7 @@ func DeleteBucketTagging(c *fiber.Ctx) error {
 	recordAdmin(c, "tagging.delete", "bucket", bucketName, err)
 
 	if err != nil {
-		return response.InternalError(c, err)
+		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"deleted": true})
 }
