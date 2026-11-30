@@ -31,6 +31,11 @@ var (
 	ErrInvalidBackup   = errors.New("invalid backup directory")
 )
 
+const (
+	secretsDir                 = "secrets"
+	secretsDirMode fs.FileMode = 0o700
+)
+
 func Create(dataDir, outDir string) (m *Manifest, err error) {
 	if dataDir == "" || outDir == "" {
 		return nil, fmt.Errorf("dataDir and outDir are required")
@@ -68,6 +73,10 @@ func Create(dataDir, outDir string) (m *Manifest, err error) {
 	chunkFiles, chunkBytes, err := copyTree(chunksSrc, chunksDst)
 	if err != nil {
 		return nil, fmt.Errorf("copy chunks: %w", err)
+	}
+
+	if err := copySecrets(filepath.Join(dataDir, secretsDir), filepath.Join(outDir, secretsDir)); err != nil {
+		return nil, fmt.Errorf("copy secrets: %w", err)
 	}
 
 	storeBytes, err := dirSize(storeDst)
@@ -146,11 +155,13 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 
 	storeDst := filepath.Join(dataDir, "store")
 	chunksDst := filepath.Join(dataDir, "chunks")
+	secretsDst := filepath.Join(dataDir, secretsDir)
 
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(storeDst)
 			_ = os.RemoveAll(chunksDst)
+			_ = os.RemoveAll(secretsDst)
 		}
 	}()
 
@@ -160,6 +171,10 @@ func Restore(inDir, dataDir string) (m *Manifest, err error) {
 
 	if _, _, err := copyTree(chunksSrc, chunksDst); err != nil {
 		return nil, fmt.Errorf("restore chunks: %w", err)
+	}
+
+	if err := copySecrets(filepath.Join(inDir, secretsDir), secretsDst); err != nil {
+		return nil, fmt.Errorf("restore secrets: %w", err)
 	}
 
 	if err := syncDir(dataDir); err != nil {
@@ -302,6 +317,17 @@ func copyTree(src, dst string) (int64, int64, error) {
 	}
 
 	return files, bytes, nil
+}
+
+func copySecrets(src, dst string) error {
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if _, _, err := copyTree(src, dst); err != nil {
+		return err
+	}
+	return os.Chmod(dst, secretsDirMode)
 }
 
 func copyFile(src, dst string, mode fs.FileMode) error {
