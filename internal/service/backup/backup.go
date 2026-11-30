@@ -206,7 +206,7 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 		return nil, fmt.Errorf("%w: the backup holds %d drives, the configuration lists %d", ErrDriveCountMismatch, m.Drives, len(layout.Drives))
 	}
 
-	if err := ensureEmpty(dataDir, "store", "chunks"); err != nil {
+	if err := ensureEmpty(dataDir, "store", "chunks", secretsDir); err != nil {
 		return nil, err
 	}
 	if err := ensureEmpty(layout.chunksDir()); err != nil {

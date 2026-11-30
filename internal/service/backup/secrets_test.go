@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,5 +63,26 @@ func TestBackupCarriesGeneratedSecrets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRestoreKeepsExistingSecrets(t *testing.T) {
+	src := seedSourceDataDir(t, map[string][]byte{"k": []byte("v")}, nil)
+	writeChunks(t, src, map[string][]byte{"secrets/admin-token": []byte("backed-up\n")})
+
+	out := filepath.Join(t.TempDir(), "backup")
+	if _, err := Create(Layout{DataDir: src}, out); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	target := t.TempDir()
+	writeChunks(t, target, map[string][]byte{"secrets/admin-token": []byte("in-use\n")})
+
+	if _, err := Restore(out, Layout{DataDir: target}); !errors.Is(err, ErrRestoreOccupied) {
+		t.Fatalf("Restore over existing secrets: %v, want ErrRestoreOccupied", err)
+	}
+	got, err := os.ReadFile(filepath.Join(target, "secrets", "admin-token"))
+	if err != nil || string(got) != "in-use\n" {
+		t.Fatalf("existing secret after the refused restore: %q, %v", got, err)
 	}
 }
