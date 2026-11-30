@@ -154,9 +154,9 @@ func TestVaultTokenAuth(t *testing.T) {
 		wantErr   error
 	}{
 		{name: "valid token", token: vaulttest.RootToken},
-		{name: "rejected token", token: "wrong", wantErr: sse.ErrKMSUnavailable},
+		{name: "rejected token", token: "wrong", wantErr: sse.ErrKMSPermissionDenied},
 		{name: "namespace header", token: vaulttest.RootToken, namespace: "team-a", sendNS: "team-a"},
-		{name: "missing namespace", token: vaulttest.RootToken, namespace: "team-a", wantErr: sse.ErrKMSUnavailable},
+		{name: "missing namespace", token: vaulttest.RootToken, namespace: "team-a", wantErr: sse.ErrKMSPermissionDenied},
 	}
 
 	for _, tt := range tests {

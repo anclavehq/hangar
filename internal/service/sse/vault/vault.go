@@ -398,7 +398,7 @@ func statusError(status int, messages []string, raw []byte) error {
 	case status == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", sse.ErrKMSKeyNotFound, msg)
 	case status == http.StatusForbidden:
-		return fmt.Errorf("%w: %w: %s", sse.ErrKMSUnavailable, errPermissionDenied, msg)
+		return fmt.Errorf("%w: %w: %w: %s", sse.ErrKMSUnavailable, sse.ErrKMSPermissionDenied, errPermissionDenied, msg)
 	case status == http.StatusBadRequest && strings.Contains(lower, "not found"):
 		return fmt.Errorf("%w: %s", sse.ErrKMSKeyNotFound, msg)
 	case status == http.StatusBadRequest && (strings.Contains(lower, "decrypt") || strings.Contains(lower, "authentication failed") || strings.Contains(lower, "invalid ciphertext")):

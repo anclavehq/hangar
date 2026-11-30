@@ -69,7 +69,7 @@ KES authenticates Hangar by its client certificate. Its policy must allow `/v1/k
 
 ### Startup and outages
 
-The server checks the `[kms]` section at startup and refuses to start on an unknown backend, a missing endpoint, an empty secret variable or an unreadable certificate file. It then asks the KMS for the default key and logs a warning if the KMS does not answer; it still starts. While the KMS is unreachable, encrypted reads and writes fail with `503` and nothing is stored unencrypted.
+The server checks the `[kms]` section at startup and refuses to start on an unknown backend, a missing endpoint, an empty secret variable or an unreadable certificate file. It then asks the KMS for the default key and logs a warning if the KMS does not answer; it still starts. While the KMS is unreachable, encrypted reads and writes fail with `503` and nothing is stored unencrypted. The same happens when Vault or KES refuses Hangar's credentials. In both cases the server logs a warning at most every 10 seconds with the backend, the operation, the key and the KMS answer: `kms backend unreachable`, or `kms backend rejected the configured credentials` when the token, AppRole or client certificate is refused.
 
 ## Manage keys
 

@@ -275,6 +275,8 @@ func statusError(status int, raw []byte) error {
 	switch {
 	case status == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", sse.ErrKMSKeyNotFound, msg)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return fmt.Errorf("%w: %w: status %d: %s", sse.ErrKMSUnavailable, sse.ErrKMSPermissionDenied, status, msg)
 	case strings.Contains(lower, "already exists"):
 		return fmt.Errorf("%w: %s", sse.ErrKMSKeyExists, msg)
 	case status == http.StatusBadRequest && (strings.Contains(lower, "not authentic") || strings.Contains(lower, "decrypt") || strings.Contains(lower, "ciphertext")):
