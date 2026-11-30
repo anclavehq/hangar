@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 var (
@@ -86,9 +87,14 @@ func Configure(ctx context.Context, bucketName string, cfg bucket.ReplicationCon
 	}
 
 	if s := Active(); s != nil {
-		return s.configure(bucketName, cfg)
+		err = s.configure(bucketName, cfg)
+	} else {
+		err = bucket.PutReplication(bucketName, cfg)
 	}
-	return bucket.PutReplication(bucketName, cfg)
+	if err != nil {
+		return err
+	}
+	return object.SweepPendingVersionDeletes(bucketName)
 }
 
 func Unconfigure(bucketName string) error {
@@ -100,16 +106,20 @@ func Unconfigure(bucketName string) error {
 		return err
 	}
 	if s := Active(); s != nil {
-		return s.reconcile(bucketName)
+		if err := s.reconcile(bucketName); err != nil {
+			return err
+		}
 	}
-	return nil
+	return object.SweepPendingVersionDeletes(bucketName)
 }
 
 func BucketDeleted(bucketName string) error {
 	if s := Active(); s != nil {
-		return s.reconcile(bucketName)
+		if err := s.reconcile(bucketName); err != nil {
+			return err
+		}
 	}
-	return nil
+	return object.SweepPendingVersionDeletes(bucketName)
 }
 
 func Resync(bucketName, targetARN string) error {

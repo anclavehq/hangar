@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 var (
@@ -128,7 +129,10 @@ func ListTargets(bucketName string) ([]TargetView, error) {
 }
 
 func RemoveTarget(bucketName, id string) error {
-	return bucket.RemoveRemoteTarget(bucketName, id)
+	if err := bucket.RemoveRemoteTarget(bucketName, id); err != nil {
+		return err
+	}
+	return object.SweepPendingVersionDeletes(bucketName)
 }
 
 func clientFor(ctx context.Context, bucketName string, target bucket.RemoteTarget, httpClient *http.Client) (*s3Client, error) {

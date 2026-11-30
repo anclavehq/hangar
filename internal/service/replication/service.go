@@ -13,6 +13,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/events"
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 const (
@@ -71,6 +72,10 @@ func New(outbox *events.Outbox, cfg Config) (*Service, error) {
 
 	s := &Service{outbox: outbox, cfg: cfg, http: newHTTPClient(cfg.Concurrency), streams: map[string]*stream{}}
 
+	if err := sweepPendingDeletes(); err != nil {
+		return nil, err
+	}
+
 	buckets, err := bucket.ListBuckets()
 	if err != nil {
 		return nil, fmt.Errorf("list buckets for replication: %w", err)
@@ -84,6 +89,21 @@ func New(outbox *events.Outbox, cfg Config) (*Service, error) {
 		}
 	}
 	return s, nil
+}
+
+// sweepPendingDeletes drops the pending deletes a crash left behind between a replication change
+// and its sweep.
+func sweepPendingDeletes() error {
+	names, err := bucket.PendingVersionDeleteBuckets()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := object.SweepPendingVersionDeletes(name); err != nil {
+			return fmt.Errorf("sweep pending replication deletes of %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) ConsumerNames() []string {

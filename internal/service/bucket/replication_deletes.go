@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"sync"
 	"time"
@@ -24,12 +25,26 @@ type PendingVersionDelete struct {
 	RetryAt   int64  `json:"retry_at,omitempty"`
 }
 
-const pendingDeleteSeparator = 0x00
+const (
+	pendingDeletesRoot     = "repldel:"
+	pendingDeleteSeparator = 0x00
+	pendingDeleteStripes   = 64
+)
 
-var pendingDeletesMu sync.Mutex
+// Every change to the pending deletes of a bucket runs under the stripe of that bucket, so a failure
+// recorded late cannot write back a pending delete that was cleared or swept.
+var pendingDeleteLocks [pendingDeleteStripes]sync.Mutex
+
+func lockPendingDeletes(bucket string) func() {
+	h := fnv.New32a()
+	h.Write([]byte(bucket))
+	mu := &pendingDeleteLocks[h.Sum32()%pendingDeleteStripes]
+	mu.Lock()
+	return mu.Unlock
+}
 
 func pendingDeletesPrefix(bucket string) []byte {
-	return []byte("repldel:" + bucket + "/")
+	return []byte(pendingDeletesRoot + bucket + "/")
 }
 
 func pendingDeletesTargetPrefix(bucket, targetID string) []byte {
@@ -42,27 +57,48 @@ func pendingDeleteKey(bucket, targetID, key, versionID string) []byte {
 	return append(k, versionID...)
 }
 
-func PendingVersionDeleteOp(bucket, targetID, key, versionID string, createdAt int64) (database.BatchOp, error) {
-	raw, err := json.Marshal(PendingVersionDelete{CreatedAt: createdAt})
-	if err != nil {
-		return database.BatchOp{}, fmt.Errorf("encode pending delete of %s/%s@%s: %w", bucket, key, versionID, err)
-	}
-	return database.BatchOp{Key: pendingDeleteKey(bucket, targetID, key, versionID), Value: raw}, nil
+// VersionDeleteRecords are the pending deletes of one version deletion, committed in its batch.
+type VersionDeleteRecords struct {
+	bucket    string
+	key       string
+	versionID string
+	targetIDs []string
+	ops       []database.BatchOp
 }
 
-// ClearPendingVersionDeleteOps drops, for every target of the bucket, the pending deletion of a
-// version that exists again on the source.
-func ClearPendingVersionDeleteOps(bucket, key, versionID string) ([]database.BatchOp, error) {
-	targets, err := ListRemoteTargets(bucket)
-	if err != nil {
-		return nil, err
+func NewVersionDeleteRecords(bucket, key, versionID string, targetIDs []string, createdAt int64) (*VersionDeleteRecords, error) {
+	if len(targetIDs) == 0 {
+		return nil, nil
 	}
 
-	ops := make([]database.BatchOp, 0, len(targets))
-	for _, t := range targets {
-		ops = append(ops, database.BatchOp{Key: pendingDeleteKey(bucket, t.ID, key, versionID), Delete: true})
+	raw, err := json.Marshal(PendingVersionDelete{CreatedAt: createdAt})
+	if err != nil {
+		return nil, fmt.Errorf("encode pending delete of %s/%s@%s: %w", bucket, key, versionID, err)
 	}
-	return ops, nil
+
+	r := &VersionDeleteRecords{bucket: bucket, key: key, versionID: versionID, targetIDs: targetIDs}
+	for _, id := range targetIDs {
+		r.ops = append(r.ops, database.BatchOp{Key: pendingDeleteKey(bucket, id, key, versionID), Value: raw})
+	}
+	return r, nil
+}
+
+func (r *VersionDeleteRecords) Ops() []database.BatchOp {
+	if r == nil {
+		return nil
+	}
+	return r.ops
+}
+
+// Commit runs commit, which must write Ops, under the pending delete lock of the bucket.
+func (r *VersionDeleteRecords) Commit(commit func() error) error {
+	if r == nil {
+		return commit()
+	}
+
+	unlock := lockPendingDeletes(r.bucket)
+	defer unlock()
+	return commit()
 }
 
 func parsePendingDelete(prefix, k, value []byte) (PendingVersionDelete, error) {
@@ -135,6 +171,30 @@ func CountPendingVersionDeletes(bucket, targetID string) (uint64, error) {
 	return count, iter.Error()
 }
 
+// PendingVersionDeleteBuckets lists the buckets that hold pending deletes, including buckets that
+// no longer exist.
+func PendingVersionDeleteBuckets() ([]string, error) {
+	db := database.LocalStore()
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	root := []byte(pendingDeletesRoot)
+	iter, err := db.NewIteratorWithPrefix(root)
+	if err != nil {
+		return nil, fmt.Errorf("iterate pending deletes: %w", err)
+	}
+	defer iter.Close()
+
+	var names []string
+	for valid := iter.First(); valid; {
+		name, _, _ := bytes.Cut(iter.Key()[len(root):], []byte("/"))
+		names = append(names, string(name))
+		valid = iter.SeekGE(append([]byte(pendingDeletesRoot+string(name)), '/'+1))
+	}
+	return names, iter.Error()
+}
+
 func GetPendingVersionDelete(bucket, targetID, key, versionID string) (PendingVersionDelete, bool, error) {
 	db := database.LocalStore()
 	if db == nil {
@@ -163,8 +223,8 @@ func getPendingVersionDelete(db *database.PebbleDB, bucket, targetID, key, versi
 // count, the earliest time at which a heal pass sends the deletion again. A deletion acknowledged
 // in the meantime stays acknowledged.
 func RecordPendingVersionDeleteFailure(bucket, targetID, key, versionID string, retryAt func(attempts int64) time.Time) error {
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
 
 	db := database.LocalStore()
 	if db == nil {
@@ -189,9 +249,12 @@ func RecordPendingVersionDeleteFailure(bucket, targetID, key, versionID string, 
 }
 
 func ClearPendingVersionDelete(bucket, targetID, key, versionID string) error {
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
+	return clearPendingVersionDeleteLocked(bucket, targetID, key, versionID)
+}
 
+func clearPendingVersionDeleteLocked(bucket, targetID, key, versionID string) error {
 	db := database.LocalStore()
 	if db == nil {
 		return fmt.Errorf("database not initialized")
@@ -202,53 +265,82 @@ func ClearPendingVersionDelete(bucket, targetID, key, versionID string) error {
 	return nil
 }
 
-// ForgetPendingVersionDeletes drops every pending deletion of the bucket to the target.
-func ForgetPendingVersionDeletes(bucket, targetID string) error {
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
-
-	ops, err := pendingDeleteRemovals(pendingDeletesTargetPrefix(bucket, targetID), func([]byte) bool { return true })
+// ClearPendingVersionDeletesOf drops, for every target of the bucket, the pending deletion of a
+// version that exists again on the source.
+func ClearPendingVersionDeletesOf(bucket, key, versionID string) error {
+	targets, err := ListRemoteTargets(bucket)
 	if err != nil {
 		return err
 	}
 
-	db := database.LocalStore()
-	if err := db.ApplyBatch(ops); err != nil {
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
+
+	for _, t := range targets {
+		if err := clearPendingVersionDeleteLocked(bucket, t.ID, key, versionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ForgetPendingVersionDeletes drops every pending deletion of the bucket to the target.
+func ForgetPendingVersionDeletes(bucket, targetID string) error {
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
+
+	if _, err := removePendingDeletes(bucket, func(id string) bool { return id == targetID }); err != nil {
 		return fmt.Errorf("drop pending deletes of %s to %s: %w", bucket, targetID, err)
 	}
 	return nil
 }
 
-// pendingDeleteRemovals lists the deletion ops of the pending deletes under prefix that drop
-// accepts, given the key with the prefix cut off.
-func pendingDeleteRemovals(prefix []byte, drop func(rest []byte) bool) ([]database.BatchOp, error) {
+// SweepPendingVersionDeletes drops the pending deletes of the bucket to every target outside kept.
+func SweepPendingVersionDeletes(bucket string, kept []string) error {
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
+
+	if _, err := removePendingDeletes(bucket, func(id string) bool { return !slices.Contains(kept, id) }); err != nil {
+		return fmt.Errorf("sweep pending deletes of %s: %w", bucket, err)
+	}
+	return nil
+}
+
+func removePendingDeletes(bucket string, drop func(targetID string) bool) (map[string]int, error) {
+	ops, removed, err := pendingDeleteRemovals(bucket, drop)
+	if err != nil {
+		return nil, err
+	}
+	if err := database.LocalStore().ApplyBatch(ops); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// pendingDeleteRemovals lists the deletion ops of the pending deletes of the bucket to the targets
+// drop accepts, with the number removed per target.
+func pendingDeleteRemovals(bucket string, drop func(targetID string) bool) ([]database.BatchOp, map[string]int, error) {
 	db := database.LocalStore()
 	if db == nil {
-		return nil, fmt.Errorf("database not initialized")
+		return nil, nil, fmt.Errorf("database not initialized")
 	}
 
+	prefix := pendingDeletesPrefix(bucket)
 	iter, err := db.NewIteratorWithPrefix(prefix)
 	if err != nil {
-		return nil, fmt.Errorf("iterate pending deletes under %q: %w", prefix, err)
+		return nil, nil, fmt.Errorf("iterate pending deletes of %s: %w", bucket, err)
 	}
 	defer iter.Close()
 
 	var ops []database.BatchOp
+	removed := map[string]int{}
 	for iter.First(); iter.Valid(); iter.Next() {
-		if drop(iter.Key()[len(prefix):]) {
-			ops = append(ops, database.BatchOp{Key: bytes.Clone(iter.Key()), Delete: true})
+		targetID, _, _ := bytes.Cut(iter.Key()[len(prefix):], []byte("/"))
+		if !drop(string(targetID)) {
+			continue
 		}
+		ops = append(ops, database.BatchOp{Key: bytes.Clone(iter.Key()), Delete: true})
+		removed[string(targetID)]++
 	}
-	return ops, iter.Error()
-}
-
-func bucketPendingDeleteRemovals(bucket string) ([]database.BatchOp, error) {
-	return pendingDeleteRemovals(pendingDeletesPrefix(bucket), func([]byte) bool { return true })
-}
-
-func unusedTargetPendingDeleteRemovals(bucket string, kept []string) ([]database.BatchOp, error) {
-	return pendingDeleteRemovals(pendingDeletesPrefix(bucket), func(rest []byte) bool {
-		targetID, _, _ := bytes.Cut(rest, []byte("/"))
-		return !slices.Contains(kept, string(targetID))
-	})
+	return ops, removed, iter.Error()
 }

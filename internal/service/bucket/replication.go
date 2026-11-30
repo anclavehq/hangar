@@ -114,6 +114,12 @@ func (c ReplicationConfiguration) VersionDeleteRule(target, key string) (Replica
 	return c.RuleFor(target, func(r ReplicationRule) bool { return r.VersionDeletes && r.MatchesKey(key) })
 }
 
+func (c ReplicationConfiguration) ReplicatesVersionDeletes(target string) bool {
+	return slices.ContainsFunc(c.Rules, func(r ReplicationRule) bool {
+		return r.Enabled && r.VersionDeletes && r.TargetARN == target
+	})
+}
+
 func (c ReplicationConfiguration) ExistingObjectsFor(target string) bool {
 	return slices.ContainsFunc(c.Rules, func(r ReplicationRule) bool {
 		return r.Enabled && r.ExistingObjects && r.TargetARN == target
@@ -208,24 +214,9 @@ func PutReplication(name string, cfg ReplicationConfiguration) error {
 		return fmt.Errorf("marshal replication configuration of %s: %w", name, err)
 	}
 
-	var kept []string
-	for _, t := range targets {
-		if slices.Contains(cfg.Targets(), t.ARN()) {
-			kept = append(kept, t.ID)
-		}
-	}
-
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
-
-	dropped, err := unusedTargetPendingDeleteRemovals(name, kept)
-	if err != nil {
-		return err
-	}
-
 	info.HasReplication = true
 	info.EmitEvents = len(notifications.Rules) > 0 || cfg.hasEnabledRule()
-	return storeEventSettings(info, append(dropped, database.BatchOp{Key: replicationKey(name), Value: cfgData})...)
+	return storeEventSettings(info, database.BatchOp{Key: replicationKey(name), Value: cfgData})
 }
 
 func DeleteReplication(name string) error {
@@ -242,21 +233,13 @@ func DeleteReplication(name string) error {
 		return err
 	}
 
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
-
-	pendingDeletes, err := bucketPendingDeleteRemovals(name)
-	if err != nil {
-		return err
-	}
-
 	info.HasReplication = false
 	info.EmitEvents = len(notifications.Rules) > 0
-	return storeEventSettings(info, append(pendingDeletes,
+	return storeEventSettings(info,
 		database.BatchOp{Key: replicationKey(name), Delete: true},
 		database.BatchOp{Key: ReplicationResyncKey(name), Delete: true},
 		database.BatchOp{Key: ReplicationHealKey(name), Delete: true},
-	)...)
+	)
 }
 
 func storeEventSettings(info *BucketInfo, ops ...database.BatchOp) error {

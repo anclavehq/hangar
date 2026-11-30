@@ -1,10 +1,12 @@
 package replication_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/service/replication"
@@ -214,9 +216,12 @@ func TestPendingVersionDeletesGoWithTheirTarget(t *testing.T) {
 		{name: "rule disabled", remove: func(h *harness) {
 			rule := versionDeletes
 			rule.TargetARN = h.target.ARN
-			if err := bucket.PutReplication(srcBucket, bucket.ReplicationConfiguration{Rules: []bucket.ReplicationRule{rule}}); err != nil {
-				h.t.Fatalf("PutReplication: %v", err)
+			if err := replication.Configure(context.Background(), srcBucket, bucket.ReplicationConfiguration{Rules: []bucket.ReplicationRule{rule}}); err != nil {
+				h.t.Fatalf("Configure: %v", err)
 			}
+		}},
+		{name: "version deletes turned off", remove: func(h *harness) {
+			h.configure(bucket.ReplicationRule{ID: "all"})
 		}},
 	}
 
@@ -267,5 +272,48 @@ func TestVersionRecreatedOnTheSourceIsNeverDeletedOnTheTarget(t *testing.T) {
 	}
 	if !onTarget("k", v) {
 		t.Fatal("version deleted on the target while the source holds it")
+	}
+}
+
+func TestStartupSweepsPendingDeletesLeftByACrash(t *testing.T) {
+	const goneBucket = "gone"
+
+	tests := []struct {
+		name    string
+		bucket  string
+		orphans func(h *harness, versionID string)
+	}{
+		{name: "rules changed before the sweep", bucket: srcBucket, orphans: func(h *harness, _ string) {
+			rule := bucket.ReplicationRule{ID: "all", Enabled: true, TargetARN: h.target.ARN}
+			if err := bucket.PutReplication(srcBucket, bucket.ReplicationConfiguration{Rules: []bucket.ReplicationRule{rule}}); err != nil {
+				h.t.Fatalf("PutReplication: %v", err)
+			}
+		}},
+		{name: "bucket deleted before the sweep", bucket: goneBucket, orphans: func(h *harness, versionID string) {
+			records, err := bucket.NewVersionDeleteRecords(goneBucket, "k", versionID, []string{h.target.ID}, time.Now().UnixMilli())
+			if err != nil {
+				h.t.Fatalf("NewVersionDeleteRecords: %v", err)
+			}
+			if err := database.LocalStore().ApplyBatch(records.Ops()); err != nil {
+				h.t.Fatalf("write orphan pending delete: %v", err)
+			}
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.configure(versionDeletes)
+			v := h.putReplicated("k")
+
+			h.stop()
+			h.deleteVersion("k", v)
+			tt.orphans(h, v)
+
+			h.restart()
+			if n, err := bucket.CountPendingVersionDeletes(tt.bucket, h.target.ID); err != nil || n != 0 {
+				t.Fatalf("pending deletes of %s after the restart = %d (%v), want 0", tt.bucket, n, err)
+			}
+		})
 	}
 }

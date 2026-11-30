@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -148,16 +147,11 @@ func commitObjectWrite(w objectWrite) error {
 	defer pending.Release()
 	commit.Events = pending.Ops()
 
-	if w.replica != nil {
-		cleared, err := replicaWriteOps(w.info, w.bucket, w.object)
-		if err != nil {
-			return err
-		}
-		commit.Events = slices.Concat(commit.Events, cleared)
-	}
-
 	if err := storage.CommitObject(commit); err != nil {
 		return fmt.Errorf("commit %s/%s: %w", w.bucket, w.object.Key, err)
+	}
+	if w.replica != nil {
+		return clearReplicaPendingDeletes(w.info, w.bucket, w.object)
 	}
 	return nil
 }

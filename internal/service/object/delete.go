@@ -165,12 +165,14 @@ func writeReplicaDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo,
 	}
 	placeReplica(&commit, current, marker)
 
-	cleared, err := replicaWriteOps(info, req.Bucket, marker)
+	res, err := commitDeleteMarker(req, info, marker, commit)
 	if err != nil {
 		return nil, err
 	}
-	commit.Events = cleared
-	return commitDeleteMarker(req, info, marker, commit)
+	if err := clearReplicaPendingDeletes(info, req.Bucket, marker); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func commitDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, marker *storage.Metadatas, commit storage.ObjectCommit) (*DeleteObjectResponse, error) {
@@ -179,13 +181,17 @@ func commitDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo, marke
 		return nil, err
 	}
 	defer pending.Release()
-	commit.Events = slices.Concat(pending.Ops(), commit.Events)
+	commit.Events = pending.Ops()
 
 	if err := storage.CommitObject(commit); err != nil {
 		return nil, fmt.Errorf("failed to store delete marker: %w", err)
 	}
 	return &DeleteObjectResponse{VersionID: marker.VersionID, IsDeleteMarker: true}, nil
 }
+
+// afterPendingDeletesRead lets tests hold a version deletion between reading the replication rules
+// and committing, the window a rule change must wait for.
+var afterPendingDeletesRead func()
 
 func deleteVersion(req *DeleteObjectRequest, info *bucket.BucketInfo, current *storage.Metadatas) (*DeleteObjectResponse, error) {
 	target, err := lookupVersion(req.Bucket, req.Key, req.VersionID, current)
@@ -206,12 +212,15 @@ func deleteVersion(req *DeleteObjectRequest, info *bucket.BucketInfo, current *s
 	}
 	defer pending.Release()
 
-	pendingDeletes, err := pendingVersionDeleteOps(info, req.Bucket, target)
+	pendingDeletes, err := pendingVersionDeletes(info, req.Bucket, target)
 	if err != nil {
 		return nil, err
 	}
+	if afterPendingDeletesRead != nil {
+		afterPendingDeletesRead()
+	}
 
-	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID, Events: slices.Concat(pending.Ops(), pendingDeletes)}
+	removal := storage.VersionRemoval{Bucket: req.Bucket, Key: req.Key, VersionID: target.VersionID, Events: slices.Concat(pending.Ops(), pendingDeletes.Ops())}
 
 	if current != nil && current.VersionID == target.VersionID {
 		versions, err := storage.ListObjectVersions(req.Bucket, req.Key)
@@ -222,7 +231,7 @@ func deleteVersion(req *DeleteObjectRequest, info *bucket.BucketInfo, current *s
 		removal.DropCurrent = removal.Promote == nil
 	}
 
-	if err := storage.RemoveObjectVersion(removal); err != nil {
+	if err := pendingDeletes.Commit(func() error { return storage.RemoveObjectVersion(removal) }); err != nil {
 		return nil, err
 	}
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/storage"
 )
@@ -73,10 +72,10 @@ func markReplicationPending(info *bucket.BucketInfo, bucketName string, m *stora
 	return nil
 }
 
-// pendingVersionDeleteOps records, in the batch that deletes the version, its deletion for every
+// pendingVersionDeletes records, in the batch that deletes the version, its deletion for every
 // target whose rules replicate version deletes, so a deletion lost before the target acknowledged
 // it is sent again by the heal pass.
-func pendingVersionDeleteOps(info *bucket.BucketInfo, bucketName string, version *storage.Metadatas) ([]database.BatchOp, error) {
+func pendingVersionDeletes(info *bucket.BucketInfo, bucketName string, version *storage.Metadatas) (*bucket.VersionDeleteRecords, error) {
 	if info == nil || !info.HasReplication {
 		return nil, nil
 	}
@@ -89,8 +88,7 @@ func pendingVersionDeleteOps(info *bucket.BucketInfo, bucketName string, version
 		return nil, fmt.Errorf("replication rules for %s/%s: %w", bucketName, version.Key, err)
 	}
 
-	var ops []database.BatchOp
-	now := time.Now().UnixMilli()
+	var targetIDs []string
 	for _, arn := range cfg.Targets() {
 		if _, ok := cfg.VersionDeleteRule(arn, version.Key); !ok {
 			continue
@@ -100,20 +98,44 @@ func pendingVersionDeleteOps(info *bucket.BucketInfo, bucketName string, version
 		if err != nil {
 			return nil, fmt.Errorf("pending delete of %s/%s@%s: %w", bucketName, version.Key, version.VersionID, err)
 		}
-		op, err := bucket.PendingVersionDeleteOp(bucketName, target.ID, version.Key, version.VersionID, now)
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, op)
+		targetIDs = append(targetIDs, target.ID)
 	}
-	return ops, nil
+	return bucket.NewVersionDeleteRecords(bucketName, version.Key, version.VersionID, targetIDs, time.Now().UnixMilli())
 }
 
-func replicaWriteOps(info *bucket.BucketInfo, bucketName string, replica *storage.Metadatas) ([]database.BatchOp, error) {
+func clearReplicaPendingDeletes(info *bucket.BucketInfo, bucketName string, replica *storage.Metadatas) error {
 	if info == nil || !info.HasReplication {
-		return nil, nil
+		return nil
 	}
-	return bucket.ClearPendingVersionDeleteOps(bucketName, replica.Key, replica.VersionID)
+	return bucket.ClearPendingVersionDeletesOf(bucketName, replica.Key, replica.VersionID)
+}
+
+// awaitSweptCommits lets tests see a sweep start waiting for the deletions in flight.
+var awaitSweptCommits = AwaitInflightCommits
+
+// SweepPendingVersionDeletes runs after a replication change: once the deletions that read the
+// previous rules have committed, it drops the pending deletes of every target that no longer
+// receives version deletes.
+func SweepPendingVersionDeletes(bucketName string) error {
+	awaitSweptCommits()
+
+	cfg, err := bucket.GetReplication(bucketName)
+	if err != nil && !errors.Is(err, bucket.ErrReplicationNotFound) {
+		return err
+	}
+
+	var kept []string
+	for _, arn := range cfg.Targets() {
+		if !cfg.ReplicatesVersionDeletes(arn) {
+			continue
+		}
+		target, err := bucket.RemoteTargetByARN(bucketName, arn)
+		if err != nil {
+			return fmt.Errorf("sweep pending deletes of %s: %w", bucketName, err)
+		}
+		kept = append(kept, target.ID)
+	}
+	return bucket.SweepPendingVersionDeletes(bucketName, kept)
 }
 
 func SetReplicationState(bucketName, key, versionID, target, status string) error {

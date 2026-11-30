@@ -293,13 +293,13 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 	return nil
 }
 
-// deleteBucketRecords holds the pending delete lock so that a replication failure recorded during
-// the deletion cannot write back a pending delete of the removed bucket.
+// deleteBucketRecords holds the pending delete lock of the bucket so that a replication failure
+// recorded during the deletion cannot write back a pending delete of the removed bucket.
 func deleteBucketRecords(db *database.PebbleDB, name string) error {
-	pendingDeletesMu.Lock()
-	defer pendingDeletesMu.Unlock()
+	unlock := lockPendingDeletes(name)
+	defer unlock()
 
-	pendingDeletes, err := bucketPendingDeleteRemovals(name)
+	pendingDeletes, _, err := pendingDeleteRemovals(name, func(string) bool { return true })
 	if err != nil {
 		return fmt.Errorf("list pending replication deletes of %s: %w", name, err)
 	}
