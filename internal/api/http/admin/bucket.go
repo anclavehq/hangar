@@ -7,7 +7,18 @@ import (
 	"github.com/sowahq/hangar/internal/api/http/response"
 	bucketService "github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/replication"
+	"github.com/sowahq/hangar/internal/storage"
 )
+
+type bucketUsage struct {
+	Bytes   int64 `json:"bytes"`
+	Objects int64 `json:"objects"`
+}
+
+type bucketView struct {
+	*bucketService.BucketInfo
+	Usage *bucketUsage `json:"usage,omitempty"`
+}
 
 func ListBuckets(c *fiber.Ctx) error {
 	buckets, err := bucketService.ListBuckets()
@@ -52,7 +63,16 @@ func GetBucket(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 
-	return c.JSON(bucketInfo)
+	view := bucketView{BucketInfo: bucketInfo}
+	if storage.MetadataStoreIsLocal() {
+		bytes, objects, err := bucketService.GetUsage(bucketName)
+		if err != nil {
+			return response.ServiceError(c, err)
+		}
+		view.Usage = &bucketUsage{Bytes: bytes, Objects: objects}
+	}
+
+	return c.JSON(view)
 }
 
 func DeleteBucket(c *fiber.Ctx) error {
