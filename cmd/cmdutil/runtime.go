@@ -58,7 +58,6 @@ type Runtime struct {
 
 	stdin       *bufio.Reader
 	tokenSource string
-	clientUsed  bool
 }
 
 func NewRuntime(streams IO) *Runtime {
@@ -84,7 +83,6 @@ func (rt *Runtime) Client() (*client.Client, error) {
 		return nil, err
 	}
 
-	rt.clientUsed = true
 	rt.tokenSource = c.TokenSource()
 	return c, nil
 }
