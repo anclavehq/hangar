@@ -27,6 +27,15 @@ type fakeDrives struct {
 	drives []*fakeDrive
 }
 
+// skipAsRoot skips a test that relies on directory permissions, which root ignores.
+func skipAsRoot(t *testing.T) {
+	t.Helper()
+
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+}
+
 func newFakeDrives(t *testing.T, n int) *fakeDrives {
 	t.Helper()
 
@@ -455,6 +464,7 @@ func TestMirrorEncodeFailureFailsOnlyItsRequest(t *testing.T) {
 }
 
 func TestMirrorUnrecordedWriteIsReportedAsApplied(t *testing.T) {
+	skipAsRoot(t)
 	drives := newFakeDrives(t, 2)
 	db := openTestMirror(t, drives, 2, "")
 	m := db.mirror
@@ -969,6 +979,7 @@ func TestMirrorOnlineResyncFinishesUnderSteadyWrites(t *testing.T) {
 }
 
 func TestMirrorRetriesAFailedStateRecord(t *testing.T) {
+	skipAsRoot(t)
 	drives := newFakeDrives(t, 3)
 	db := openTestMirror(t, drives, 3, "")
 	m := db.mirror
