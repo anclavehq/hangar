@@ -77,16 +77,20 @@ var (
 
 type chunkSink interface {
 	open(id string) (io.ReadCloser, error)
-	reuse(id string) error
+	reuse(id string, payload []byte) error
 	put(id string, payload []byte, release func()) error
 	flush() error
 }
 
 func newChunkSink(store ChunkStore) chunkSink {
-	if _, isLocal := store.(LocalChunkStore); isLocal {
+	switch s := store.(type) {
+	case LocalChunkStore:
 		return newLocalChunkSink()
+	case *LocalECChunkStore:
+		return newECChunkSink(s)
+	default:
+		return remoteChunkSink{store: store}
 	}
-	return remoteChunkSink{store: store}
 }
 
 type remoteChunkSink struct {
@@ -104,7 +108,7 @@ func (s remoteChunkSink) open(id string) (io.ReadCloser, error) {
 	return s.store.OpenRaw(id)
 }
 
-func (remoteChunkSink) reuse(string) error {
+func (remoteChunkSink) reuse(string, []byte) error {
 	return nil
 }
 
@@ -133,7 +137,7 @@ func (s *localChunkSink) open(id string) (io.ReadCloser, error) {
 	return LocalChunkStore{}.OpenRaw(id)
 }
 
-func (s *localChunkSink) reuse(id string) error {
+func (s *localChunkSink) reuse(id string, _ []byte) error {
 	path, err := localChunkPath(id)
 	if err != nil {
 		return err

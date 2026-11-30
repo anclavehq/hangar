@@ -104,13 +104,15 @@ func (d *Drive) ReportError(err error) {
 	msg := err.Error()
 	d.lastErr.Store(&msg)
 
-	if isDeviceError(err) || !d.rootPresent() || d.errors.Add(1) >= offlineAfterErrors {
+	if isDeviceError(err) || !d.RootPresent() || d.errors.Add(1) >= offlineAfterErrors {
 		d.setState(StateOffline)
 		log.Warn().Err(err).Int("drive", d.Index).Str("path", d.Path).Msg("Drive marked offline")
 	}
 }
 
-func (d *Drive) rootPresent() bool {
+// RootPresent reports whether the drive still carries its format, which tells a wiped or
+// unmounted drive apart from a file that is simply absent.
+func (d *Drive) RootPresent() bool {
 	_, err := os.Stat(formatPath(d.Path))
 	return err == nil
 }
@@ -393,12 +395,16 @@ func (s *Set) formatFor(index int) Format {
 	}
 }
 
-// Probe checks every offline drive once: a drive that answers with its own format comes back
-// online, an empty one becomes a replacement. It returns the indexes that changed state.
+// Probe checks every drive once: a drive that lost its format goes offline, an offline drive
+// that answers with its own format comes back online and an empty one becomes a replacement. It
+// returns the indexes that came back.
 func (s *Set) Probe() []int {
 	var changed []int
 	for _, d := range s.drives {
 		if d.State() != StateOffline {
+			if !d.RootPresent() {
+				d.ReportError(fmt.Errorf("drive %s: %w", d.Path, fs.ErrNotExist))
+			}
 			continue
 		}
 		if s.probe(d) {

@@ -94,7 +94,7 @@ func placeChunkAt(sink chunkSink, id string, job chunkJob) (bool, error) {
 		return true, sink.put(id, job.payload, release)
 	case chunkIdentical:
 		release()
-		return true, sink.reuse(id)
+		return true, sink.reuse(id, job.payload)
 	default:
 		release()
 		return false, nil

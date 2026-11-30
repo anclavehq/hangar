@@ -78,8 +78,19 @@ func check(extra int64) error {
 	dataPath := config.DataPath()
 	pending := extra + inflight.Load()
 
-	if err := checkFreeSpace(dataPath, pending); err != nil {
-		return err
+	layout := drives.Load()
+	if layout == nil {
+		if err := checkFreeSpace(dataPath, pending); err != nil {
+			return err
+		}
+	} else {
+		if err := checkFreeSpace(dataPath, 0); err != nil {
+			return err
+		}
+		if err := layout.check(pending); err != nil {
+			return err
+		}
+		pending = layout.onDisk(pending)
 	}
 
 	nodeMax := config.NodeMaxBytes()
@@ -92,6 +103,75 @@ func check(extra int64) error {
 		return ErrInsufficientStorage
 	}
 	return nil
+}
+
+type driveLayout struct {
+	paths  []string
+	data   int
+	parity int
+}
+
+var drives atomic.Pointer[driveLayout]
+
+// ConfigureDrives makes space checks follow a drive set of data+parity drives instead of the
+// data directory alone; no paths restores the single-directory checks.
+func ConfigureDrives(paths []string, data, parity int) {
+	if len(paths) == 0 {
+		drives.Store(nil)
+		return
+	}
+	drives.Store(&driveLayout{paths: paths, data: data, parity: parity})
+}
+
+func (l *driveLayout) onDisk(logical int64) int64 {
+	k := int64(l.data)
+	return (logical*(k+int64(l.parity)) + k - 1) / k
+}
+
+// check refuses a write unless enough drives can take their share of it: each drive receives
+// about onDisk/N bytes, and a write needs data+1 drives to be acknowledged.
+func (l *driveLayout) check(pending int64) error {
+	n := int64(len(l.paths))
+	share := (l.onDisk(pending) + n - 1) / n
+
+	roomy := 0
+	for _, path := range l.paths {
+		if driveHasRoom(path, share) {
+			roomy++
+		}
+	}
+	if roomy < l.data+1 {
+		return ErrInsufficientStorage
+	}
+	return nil
+}
+
+func driveHasRoom(path string, extra int64) bool {
+	free := sysinfo.DiskFreeBytes(path)
+	if free < 0 {
+		return !diskStatsSupported()
+	}
+
+	total := sysinfo.DiskTotalBytes(path)
+	projected := free - extra
+	if projected < config.MinFreeBytes() {
+		return false
+	}
+
+	minPct := config.MinFreePct()
+	return minPct <= 0 || total <= 0 || projected >= total*int64(minPct)/100
+}
+
+var diskStatsSupported = sync.OnceValue(func() bool {
+	return sysinfo.DiskFreeBytes(os.TempDir()) >= 0
+})
+
+func usageRoots(dataPath string) []string {
+	roots := []string{dataPath}
+	if layout := drives.Load(); layout != nil {
+		roots = append(roots, layout.paths...)
+	}
+	return roots
 }
 
 func checkFreeSpace(dataPath string, extra int64) error {
@@ -179,7 +259,15 @@ func scheduleReconcile(dataPath string) {
 }
 
 func refreshUsage(dataPath string) {
-	measured := measureUsage(dataPath)
+	var measured int64
+	for _, root := range usageRoots(dataPath) {
+		size := measureUsage(root)
+		if size < 0 {
+			measured = -1
+			break
+		}
+		measured += size
+	}
 
 	usageMu.Lock()
 	defer usageMu.Unlock()
