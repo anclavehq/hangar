@@ -25,6 +25,7 @@ var (
 	ErrLengthRequired      = errors.New("content-length required when quota enabled")
 	ErrInsufficientStorage = errors.New("insufficient storage")
 	ErrServerBusy          = storage.ErrIngestBusy
+	ErrDrivesUnavailable   = storage.ErrDrivesUnavailable
 )
 
 type PutObjectRequest struct {
