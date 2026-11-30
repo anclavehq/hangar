@@ -10,6 +10,25 @@ import (
 	"github.com/sowahq/hangar/internal/service/sse"
 )
 
+// kmsKeyResponse is the admin view of a KMS key: sse.KMSKey is also part of the stored key record.
+type kmsKeyResponse struct {
+	ID            string `json:"id"`
+	Description   string `json:"description"`
+	CreatedAt     int64  `json:"created_at"`
+	Enabled       bool   `json:"enabled"`
+	LatestVersion int64  `json:"latest_version"`
+}
+
+func newKMSKeyResponse(key *sse.KMSKey) kmsKeyResponse {
+	return kmsKeyResponse{
+		ID:            key.ID,
+		Description:   key.Description,
+		CreatedAt:     key.CreatedAt,
+		Enabled:       key.Enabled,
+		LatestVersion: key.LatestVersion,
+	}
+}
+
 type createKMSKeyRequest struct {
 	ID          string `json:"id"`
 	Description string `json:"description"`
@@ -36,7 +55,7 @@ func CreateKMSKey(c *fiber.Ctx) error {
 	}
 
 	c.Status(fiber.StatusCreated)
-	return response.JSON(c, key)
+	return response.JSON(c, newKMSKeyResponse(key))
 }
 
 func ListKMSKeys(c *fiber.Ctx) error {
@@ -44,7 +63,11 @@ func ListKMSKeys(c *fiber.Ctx) error {
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, fiber.Map{"keys": keys})
+	out := make([]kmsKeyResponse, 0, len(keys))
+	for i := range keys {
+		out = append(out, newKMSKeyResponse(&keys[i]))
+	}
+	return response.JSON(c, fiber.Map{"keys": out})
 }
 
 func GetKMSKey(c *fiber.Ctx) error {
@@ -57,7 +80,7 @@ func GetKMSKey(c *fiber.Ctx) error {
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, key)
+	return response.JSON(c, newKMSKeyResponse(key))
 }
 
 func EnableKMSKey(c *fiber.Ctx) error {
@@ -84,5 +107,5 @@ func updateKMSKey(c *fiber.Ctx, action string, update func(ctx context.Context, 
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, key)
+	return response.JSON(c, newKMSKeyResponse(key))
 }

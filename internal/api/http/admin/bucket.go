@@ -16,9 +16,46 @@ type bucketUsage struct {
 	Objects int64 `json:"objects"`
 }
 
-type bucketView struct {
-	*bucketService.BucketInfo
-	Usage *bucketUsage `json:"usage,omitempty"`
+// bucketResponse is the admin view of a bucket. It is not BucketInfo itself because BucketInfo is
+// the stored record, whose encoding leaves false flags out.
+type bucketResponse struct {
+	Name                 string                           `json:"name"`
+	CreatedAt            int64                            `json:"created_at"`
+	UpdatedAt            int64                            `json:"updated_at"`
+	Public               bool                             `json:"public"`
+	MaxBytes             int64                            `json:"max_bytes"`
+	MaxObjects           int64                            `json:"max_objects"`
+	VersioningEnabled    bool                             `json:"versioning_enabled"`
+	VersioningConfigured bool                             `json:"versioning_configured"`
+	ObjectLockEnabled    bool                             `json:"object_lock_enabled"`
+	HasPolicy            bool                             `json:"has_policy"`
+	PublicAccessBlock    *bucketService.PublicAccessBlock `json:"public_access_block,omitempty"`
+	EmitEvents           bool                             `json:"emit_events"`
+	HasReplication       bool                             `json:"has_replication"`
+	Usage                *bucketUsage                     `json:"usage,omitempty"`
+}
+
+type listBucketsResponse struct {
+	Buckets []bucketResponse `json:"buckets"`
+	Count   int              `json:"count"`
+}
+
+func newBucketResponse(info *bucketService.BucketInfo) bucketResponse {
+	return bucketResponse{
+		Name:                 info.Name,
+		CreatedAt:            info.CreatedAt,
+		UpdatedAt:            info.UpdatedAt,
+		Public:               info.Public,
+		MaxBytes:             info.MaxBytes,
+		MaxObjects:           info.MaxObjects,
+		VersioningEnabled:    info.VersioningEnabled,
+		VersioningConfigured: info.VersioningConfigured,
+		ObjectLockEnabled:    info.ObjectLockEnabled,
+		HasPolicy:            info.HasPolicy,
+		PublicAccessBlock:    info.PublicAccessBlock,
+		EmitEvents:           info.EmitEvents,
+		HasReplication:       info.HasReplication,
+	}
 }
 
 func ListBuckets(c *fiber.Ctx) error {
@@ -27,7 +64,12 @@ func ListBuckets(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 
-	return c.JSON(buckets)
+	out := listBucketsResponse{Buckets: make([]bucketResponse, 0, len(buckets.Buckets)), Count: buckets.Count}
+	for i := range buckets.Buckets {
+		out.Buckets = append(out.Buckets, newBucketResponse(&buckets.Buckets[i]))
+	}
+
+	return c.JSON(out)
 }
 
 func CreateBucket(c *fiber.Ctx) error {
@@ -53,7 +95,7 @@ func CreateBucket(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(created)
+	return c.Status(fiber.StatusCreated).JSON(newBucketResponse(created.BucketInfo))
 }
 
 func GetBucket(c *fiber.Ctx) error {
@@ -64,7 +106,7 @@ func GetBucket(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 
-	view := bucketView{BucketInfo: bucketInfo}
+	view := newBucketResponse(bucketInfo)
 	if storage.MetadataStoreIsLocal() {
 		bytes, objects, err := bucketService.GetUsage(bucketName)
 		if err != nil {

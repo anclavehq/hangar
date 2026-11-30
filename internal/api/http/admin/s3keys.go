@@ -23,7 +23,7 @@ type s3KeyResponse struct {
 	SecretKey      string   `json:"secret_key,omitempty"`
 	Permissions    []string `json:"permissions"`
 	Buckets        []string `json:"buckets"`
-	BucketsRevoked bool     `json:"buckets_revoked,omitempty"`
+	BucketsRevoked bool     `json:"buckets_revoked"`
 	CreatedAt      int64    `json:"created_at"`
 }
 

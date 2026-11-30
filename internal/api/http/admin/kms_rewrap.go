@@ -8,6 +8,33 @@ import (
 	"github.com/sowahq/hangar/internal/service/object"
 )
 
+// rewrapResponse is the admin view of the rewrap job: object.RewrapStatus is also its stored state.
+type rewrapResponse struct {
+	State      string              `json:"state"`
+	Bucket     string              `json:"bucket"`
+	Cursor     object.RewrapCursor `json:"cursor"`
+	Scanned    int64               `json:"scanned"`
+	Rewrapped  int64               `json:"rewrapped"`
+	Failed     int64               `json:"failed"`
+	LastError  string              `json:"last_error"`
+	StartedAt  int64               `json:"started_at"`
+	FinishedAt int64               `json:"finished_at"`
+}
+
+func newRewrapResponse(status object.RewrapStatus) rewrapResponse {
+	return rewrapResponse{
+		State:      status.State,
+		Bucket:     status.Bucket,
+		Cursor:     status.Cursor,
+		Scanned:    status.Scanned,
+		Rewrapped:  status.Rewrapped,
+		Failed:     status.Failed,
+		LastError:  status.LastError,
+		StartedAt:  status.StartedAt,
+		FinishedAt: status.FinishedAt,
+	}
+}
+
 type startRewrapRequest struct {
 	Bucket string `json:"bucket"`
 }
@@ -28,7 +55,7 @@ func StartKMSRewrap(c *fiber.Ctx) error {
 	}
 
 	c.Status(fiber.StatusAccepted)
-	return response.JSON(c, status)
+	return response.JSON(c, newRewrapResponse(status))
 }
 
 func GetKMSRewrap(c *fiber.Ctx) error {
@@ -36,5 +63,5 @@ func GetKMSRewrap(c *fiber.Ctx) error {
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, status)
+	return response.JSON(c, newRewrapResponse(status))
 }

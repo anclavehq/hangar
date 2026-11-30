@@ -14,6 +14,16 @@ type encryptionRequest struct {
 	BucketKeyEnabled bool   `json:"bucket_key_enabled,omitempty"`
 }
 
+type encryptionResponse struct {
+	Algorithm        string `json:"algorithm"`
+	KMSKeyID         string `json:"kms_key_id,omitempty"`
+	BucketKeyEnabled bool   `json:"bucket_key_enabled"`
+}
+
+func newEncryptionResponse(cfg *bucketService.EncryptionConfig) encryptionResponse {
+	return encryptionResponse{Algorithm: cfg.Algorithm, KMSKeyID: cfg.KMSKeyID, BucketKeyEnabled: cfg.BucketKeyEnabled}
+}
+
 func PutBucketEncryption(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
 
@@ -39,7 +49,7 @@ func PutBucketEncryption(c *fiber.Ctx) error {
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, stored)
+	return response.JSON(c, newEncryptionResponse(stored))
 }
 
 func GetBucketEncryption(c *fiber.Ctx) error {
@@ -49,7 +59,7 @@ func GetBucketEncryption(c *fiber.Ctx) error {
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, cfg)
+	return response.JSON(c, newEncryptionResponse(cfg))
 }
 
 func DeleteBucketEncryption(c *fiber.Ctx) error {

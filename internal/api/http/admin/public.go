@@ -32,5 +32,5 @@ func UpdatePublic(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 
-	return response.JSON(c, info)
+	return response.JSON(c, newBucketResponse(info))
 }
