@@ -53,7 +53,7 @@ Rotation renames the active file to `<path>.<unix-nanoseconds>` and starts a new
 | `ts` | Unix time in milliseconds. |
 | `actor`, `actor_type` | `admin` for admin API calls. For bucket changes made through the S3 API, `actor_type` is `s3key` and `actor` is the access key ID (empty for an anonymous request). Server events have `actor_type` `system` and no `actor`. |
 | `action` | What happened. See the list below. |
-| `target_type`, `target` | What it happened to: `bucket`, `token`, `s3key`, `sse_key` or `system`, and its name or id. |
+| `target_type`, `target` | What it happened to: `bucket`, `s3key`, `kms_key`, `cluster_layout`, `cluster_node`, `cluster` or `system`, and its name, id or layout version. |
 | `result` | `success` or `error`. On `error`, `error` carries the message. |
 | `ip`, `user_agent` | Client of the admin request. |
 | `request_id` | The request's `X-Request-ID` header, when the client sent one. |
@@ -65,10 +65,11 @@ Recorded actions:
 - Server: `server.start`, `server.stop`.
 - Buckets: `bucket.create`, `bucket.delete`, `bucket.public`, `bucket.quota`, `bucket.versioning`.
 - Bucket configuration: `cors.set`, `cors.delete`, `encryption.set`, `encryption.delete`, `lifecycle.set`, `lifecycle.delete`, `logging.set`, `logging.delete`, `objectlock.set`, `tagging.set`, `tagging.delete`, `website.set`, `website.delete`.
-- Access: `token.create`, `token.delete`, `s3key.create`, `s3key.update`, `s3key.delete`.
+- Access: `s3key.create`, `s3key.update`, `s3key.delete`.
 - S3 API bucket changes: `s3.bucket.create`, `s3.bucket.delete`, and `s3.bucket.<setting>.put` or `s3.bucket.<setting>.delete` for `acl`, `cors`, `encryption`, `lifecycle`, `logging`, `notification`, `object-lock`, `policy`, `publicaccessblock`, `replication`, `requestpayment`, `tagging`, `versioning` and `website`. A refused or failed request is recorded with `result` `error` and its HTTP status.
 - Encryption keys: `sse.rotate`, `kms.create`, `kms.rotate`, `kms.enable`, `kms.disable`, `kms.rewrap`.
 - Jobs: `lifecycle.run`.
+- Cluster: `cluster.layout.apply`, `cluster.node.remove`, `cluster.node.drain`, `cluster.anti_entropy.run`, `cluster.deep_scrub.run`.
 
 ## Read the log
 

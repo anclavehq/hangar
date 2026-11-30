@@ -88,7 +88,7 @@ The browser request itself must be authorised like any other S3 request: signed 
 
 ## Limits
 
-- CORS applies to the S3 port only. The native HTTP API on port 8080 does not answer preflight requests or send CORS headers.
+- CORS applies to the S3 port only. The admin API on port 8080 does not answer preflight requests or send CORS headers.
 - Deleting a bucket deletes its CORS rules.
 
 Next: control requests with ETags and dates in [Conditional requests](/docs/s3/conditional-requests/).

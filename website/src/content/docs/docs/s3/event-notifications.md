@@ -65,7 +65,7 @@ Rules:
 
 | Event | Sent when |
 |---|---|
-| `s3:ObjectCreated:Put` | `PutObject` or a native API upload |
+| `s3:ObjectCreated:Put` | `PutObject` |
 | `s3:ObjectCreated:Post` | A [browser POST upload](/docs/s3/post-policy/) |
 | `s3:ObjectCreated:Copy` | `CopyObject` |
 | `s3:ObjectCreated:CompleteMultipartUpload` | A multipart upload completes |

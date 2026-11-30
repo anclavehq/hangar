@@ -27,7 +27,7 @@ This sends the standard `PUT /:bucket?versioning` request:
 
 `Status` must be `Enabled` or `Suspended`. Any other value returns `400 IllegalVersioningConfigurationException`. The S3 key needs the `write` permission.
 
-You can also use the `hangar` CLI or the admin API on the HTTP port:
+You can also use the `hangar` CLI or the admin API:
 
 ```bash
 hangar bucket versioning --status enabled photos

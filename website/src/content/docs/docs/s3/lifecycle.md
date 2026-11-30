@@ -142,17 +142,24 @@ curl -X POST "http://127.0.0.1:8080/admin/lifecycle/run" \
   -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN"
 ```
 
-The response reports what the pass did:
+The pass runs in the background: the request answers `202` at once, and `409` while a pass started this way is still running. Follow it with `hangar bucket lifecycle run status` or `GET /admin/lifecycle/run`:
 
 ```json
 {
-  "BucketsScanned": 3,
-  "ObjectsExpired": 142,
-  "DeleteMarkersRemoved": 4,
-  "NoncurrentVersionsExpired": 37,
-  "MultipartsAborted": 2
+  "state": "succeeded",
+  "started_at": "2026-11-30T09:00:00Z",
+  "finished_at": "2026-11-30T09:00:04Z",
+  "stats": {
+    "buckets_scanned": 3,
+    "objects_expired": 142,
+    "delete_markers_removed": 4,
+    "noncurrent_versions_expired": 37,
+    "multiparts_aborted": 2
+  }
 }
 ```
+
+`state` is `idle` before the first manual pass, then `running`, `succeeded` or `failed`, with `last_error` on failure. A pass stops when the server shuts down.
 
 ## Limits
 

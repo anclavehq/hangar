@@ -34,7 +34,7 @@ Hangar checks the safeguards when an upload or copy starts, using its declared s
 - **`min_free_pct`**: free space after the write must stay at or above this share of the filesystem.
 - **`node_max_bytes`**: the size of `data_directory` after the write must stay at or below this value. Hangar measures the directory in the background, at most once an hour, and adds and subtracts the bytes it writes and deletes in between. Until the first measurement finishes after startup, this check lets uploads through.
 
-When a check fails, the S3 API answers `507 InsufficientStorage` and the native HTTP API answers `507` with `Insufficient storage on node`. Data already written for the refused upload is released and reclaimed by the next garbage collection.
+When a check fails, the S3 API answers `507 InsufficientStorage`. Data already written for the refused upload is released and reclaimed by the next garbage collection.
 
 ## Which one to use
 

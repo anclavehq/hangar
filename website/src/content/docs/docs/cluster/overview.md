@@ -12,7 +12,7 @@ Cluster mode is Beta.
 
 ## How a cluster works
 
-A cluster is a set of Hangar servers running the same binary with a `[cluster]` section in their configuration. There is no external coordination service to run. Every node serves the S3 and HTTP APIs, so clients can talk to any node, usually through a load balancer. A node that does not hold the data a request needs fetches it from the peers that do.
+A cluster is a set of Hangar servers running the same binary with a `[cluster]` section in their configuration. There is no external coordination service to run. Every node serves the S3 and admin APIs, so clients can talk to any node, usually through a load balancer. A node that does not hold the data a request needs fetches it from the peers that do.
 
 Nodes talk to each other on a dedicated cluster port, set by `listen`. Every node checks every other node with a heartbeat every `heartbeat_ms` (500 ms by default). A node that misses three heartbeats is marked `down` and stops receiving new data until it answers again.
 
@@ -52,7 +52,7 @@ Each object's metadata lives on two nodes, a primary and a secondary, in both da
 
 ### Cluster-wide settings
 
-Buckets, access tokens, S3 keys, the SSE-S3 keyring, bucket configuration (encryption, Object Lock, lifecycle, CORS, tagging, website, logging), multipart uploads, object version records and the layout are copied to every node. A node that starts pulls a full copy of them from an active peer.
+Buckets, S3 keys, the SSE-S3 keyring, bucket configuration (encryption, Object Lock, lifecycle, CORS, tagging, website, logging), multipart uploads, object version records and the layout are copied to every node. A node that starts pulls a full copy of them from an active peer.
 
 ## Background work
 
@@ -71,7 +71,7 @@ Without TLS, cluster traffic is authenticated but not encrypted. Keep the cluste
 
 ## Limits
 
-- **Listing is per node.** `ListObjects` and `ListObjectsV2`, and the native list endpoint, return only the objects whose metadata the answering node holds. On a cluster of more than two nodes, a listing from one node misses objects stored elsewhere. `ListObjectVersions` asks every active node.
+- **Listing is per node.** `ListObjects` and `ListObjectsV2` return only the objects whose metadata the answering node holds. On a cluster of more than two nodes, a listing from one node misses objects stored elsewhere. `ListObjectVersions` asks every active node.
 - **Writes are acknowledged before full replication.** A replicated write returns after one copy is stored, and metadata returns after the primary stores it. Losing that node before the background copy completes loses the write.
 - **No garbage collection.** Data of deleted or overwritten objects stays on disk. Plan disk space accordingly.
 - **Metadata catch-up is bounded.** A node that reconnects replays at most 1000 missed metadata writes per peer, and only those from the last 24 hours.

@@ -22,7 +22,7 @@ Two environment variables override the file:
 
 | Variable | Overrides | Format |
 |---|---|---|
-| `HANGAR_ADMIN_TOKEN` | `[api] admin_token` | Any string. `openssl rand -hex 32` gives a good one. |
+| `HANGAR_ADMIN_TOKEN` | `[api] admin_token` | At least 32 characters. `openssl rand -hex 32` gives a good one. |
 | `HANGAR_MASTER_KEY` | `[security] master_key_b64` | Base64 of exactly 32 bytes: `openssl rand -base64 32`. |
 
 When the variable is set and not empty, it wins over the file.
@@ -38,17 +38,18 @@ data_directory = "data"
 pprof = false
 
 [api]
-# Native HTTP API and admin API.
-bind_addr = ":8080"
+# Admin API. Loopback only by default.
+bind_addr = "127.0.0.1:8080"
 
 # Bearer token for every /admin/* endpoint. Empty disables the admin API.
 admin_token = ""
 
 # Opens the admin API without a token when admin_token is empty.
+# Refused unless bind_addr is a loopback address.
 allow_unauthenticated_admin = false
 
 [tls]
-# Serve the native HTTP API and the S3 API over TLS. Set both or neither.
+# Serve the admin API and the S3 API over TLS. Set both or neither.
 cert_file = ""
 key_file  = ""
 
@@ -75,7 +76,7 @@ interval_hours     = 0
 rate_bytes_per_sec = 0
 
 [rate_limit]
-# Request limit on the native HTTP API, per client IP address.
+# Request limit on the admin API, per client IP address.
 enabled    = false
 max        = 100   # requests allowed per window
 window_sec = 60
@@ -155,7 +156,9 @@ A file written by the server on first start also contains `[storage] chunk_size`
 
 ### `[api]`
 
-`admin_token` protects every `/admin/*` endpoint, which the `hangar` CLI uses to manage buckets, keys and tokens. Clients send it as `Authorization: Bearer <token>`. With no token set, every `/admin/*` request gets `503` and the server logs at startup that the admin API is disabled. `allow_unauthenticated_admin = true` opens the admin API to anyone who can reach `bind_addr`; use it only on a loopback-only setup. See [Tokens and S3 keys](/docs/configure/access/).
+The admin API only manages the server; objects are served by the S3 API. `bind_addr` defaults to `127.0.0.1:8080`, so the admin API is unreachable from other hosts until you bind it to another address. In a container, bind `0.0.0.0:8080` and publish the port on the host's loopback, see [Docker](/docs/deploy/docker/).
+
+`admin_token` protects every `/admin/*` endpoint, which the `hangar` CLI uses to manage buckets and keys. It must be at least 32 characters, otherwise the server refuses to start. Clients send it as `Authorization: Bearer <token>`. With no token set, every `/admin/*` request gets `503` and the server logs at startup that the admin API is disabled. `allow_unauthenticated_admin = true` opens the admin API to anyone who can reach `bind_addr`; the server refuses to start with it unless `bind_addr` is a loopback address. See [Admin token and S3 keys](/docs/configure/access/).
 
 ### `[tls]`
 
@@ -169,7 +172,7 @@ The disk safeguards refuse uploads on both APIs once a write would cross a thres
 
 ### `[rate_limit]`
 
-The limit counts requests per client IP address over a window of `window_sec` seconds and answers `429` past `max`. It covers the native HTTP API only, not the S3 API. `/healthz` is never limited. Behind a reverse proxy every client shares the proxy's address, see [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
+The limit counts requests per client IP address over a window of `window_sec` seconds and answers `429` past `max`. It covers the admin API only, not the S3 API. `/healthz` is never limited. Failed admin authentication has its own fixed limit, see [Rate limits](/docs/reference/http-api/#rate-limits). Behind a reverse proxy every client shares the proxy's address, see [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
 
 ### `[s3]`
 
@@ -249,7 +252,7 @@ A rejected file does not create the data directory's database.
 
 ## Health check
 
-`GET /healthz` on the native HTTP port answers `200 {"status":"ok"}` without authentication or rate limiting. Point load balancer probes and uptime monitors at it.
+`GET /healthz` on the admin API port answers `200 {"status":"ok"}` without authentication or rate limiting. Point load balancer probes and uptime monitors at it.
 
 `hangar healthcheck -c config.toml` calls that endpoint and exits `0` on `200`, `1` otherwise, within 2 seconds. It takes the port from `[api] bind_addr` and switches to HTTPS when `[tls]` is set, without verifying the certificate. When the host part of `bind_addr` is empty or `0.0.0.0`, it calls `127.0.0.1`. The Docker image uses it as its `HEALTHCHECK`.
 
@@ -263,7 +266,7 @@ In a container with a memory limit (cgroup v1 or v2) and no `GOMEMLIMIT` variabl
 
 ## Connection timeouts
 
-The native HTTP API and the S3 API apply fixed timeouts to every connection:
+The admin API and the S3 API apply fixed timeouts to every connection:
 
 | Timeout | Value | What it bounds |
 |---|---|---|
@@ -282,4 +285,4 @@ On the S3 API, a client that stalls an upload past the progress timeout gets `40
 
 ## Next
 
-Create credentials for your applications: [Tokens and S3 keys](/docs/configure/access/).
+Create credentials for your applications: [Admin token and S3 keys](/docs/configure/access/).

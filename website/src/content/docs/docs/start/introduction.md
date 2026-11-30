@@ -5,7 +5,7 @@ description: What Hangar is, what it gives you, and when to pick something else.
 
 This page tells you what Hangar does and whether it fits your setup, so you can decide before you install it.
 
-Hangar is a self-hosted object storage server that ships as a single binary and a Docker image. It speaks the S3 API, so `aws`, `rclone`, `mc`, `boto3` and the other AWS SDKs work against it unchanged. It also has a small native HTTP API for scripts and an admin API for buckets and credentials.
+Hangar is a self-hosted object storage server that ships as a single binary and a Docker image. It speaks the S3 API, so `aws`, `rclone`, `mc`, `boto3` and the other AWS SDKs work against it unchanged. A separate admin API manages buckets, keys and the cluster.
 
 ## What you get
 
@@ -17,14 +17,14 @@ Hangar is a self-hosted object storage server that ships as a single binary and 
 - **Operations tooling** in the same binary: backups, an audit log, Prometheus metrics, disk safeguards and bucket quotas.
 - **No external dependency.** Metadata lives in an embedded database inside the data directory. There is no separate database or cache to run.
 
-## Two APIs on one storage
+## Two APIs
 
-| API | Default port | Authentication | Use it for |
+| API | Default address | Authentication | Use it for |
 |---|---|---|---|
-| S3 | `9000`, off until `[s3] enabled = true` | SigV4 with an S3 key | Applications, SDKs, backup tools |
-| Native HTTP and admin | `8080` | Bucket tokens for objects, the admin token for `/admin/*` | Scripts, the `hangar` CLI, managing buckets and keys |
+| S3 | `:9000`, off until `[s3] enabled = true` | SigV4 with an S3 key | Every read and write of objects: applications, SDKs, backup tools |
+| Admin | `127.0.0.1:8080` | The admin token | The `hangar` CLI and scripts that manage buckets, keys and the cluster |
 
-Both APIs see the same buckets and the same objects. [Tokens and S3 keys](/docs/configure/access/) explains each kind of credential.
+Objects are only served by the S3 API. The admin API manages the server and stays on loopback unless you bind it elsewhere. [Admin token and S3 keys](/docs/configure/access/) explains each kind of credential.
 
 ## When Hangar fits
 
@@ -36,7 +36,7 @@ Both APIs see the same buckets and the same objects. [Tokens and S3 keys](/docs/
 
 - You need multi-node durability for production data today. [Cluster mode](/docs/cluster/overview/) is Beta.
 - You need SSE-KMS backed by AWS KMS, or ACLs. Hangar does not implement them; its SSE-KMS keys live in the built-in KMS, Vault Transit or MinIO KES.
-- You need users, groups or IAM-style policies. Access is controlled by S3 keys and bucket tokens with a fixed set of permissions.
+- You need users, groups or IAM-style policies. Access is controlled by S3 keys with a fixed set of permissions.
 - You need a web console. Hangar is managed through the `hangar` CLI and the admin API.
 
 Check [S3 compatibility](/docs/reference/s3-compatibility/) for the exact list of supported operations.

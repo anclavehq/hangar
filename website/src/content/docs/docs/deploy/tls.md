@@ -15,7 +15,7 @@ cert_file = "/data/tls/fullchain.pem"
 key_file  = "/data/tls/privkey.pem"
 ```
 
-With both set, Hangar serves the native HTTP API (`[api] bind_addr`) and the S3 API (`[s3] bind_addr`) over TLS on their usual ports. There is no separate HTTPS port and no plain HTTP fallback on those ports.
+With both set, Hangar serves the admin API (`[api] bind_addr`) and the S3 API (`[s3] bind_addr`) over TLS on their usual ports. There is no separate HTTPS port and no plain HTTP fallback on those ports.
 
 - Both files are PEM. Put the full chain in `cert_file`.
 - Setting only one of the two keys, or pointing at a file that does not exist, makes the server refuse to start.
@@ -83,12 +83,12 @@ server {
 
 Hangar does not read `X-Forwarded-For` or similar headers. It sees the proxy's address as the client address. Two things follow:
 
-- [Rate limiting](/docs/configure/configuration/#rate_limit) on the native HTTP API counts all clients behind the proxy as one.
+- [Rate limiting](/docs/configure/configuration/#rate_limit) and the throttling of failed admin authentication on the admin API count all clients behind the proxy as one.
 - The [audit log](/docs/operate/audit/) and [bucket access logs](/docs/s3/bucket-logging/) record the proxy's address.
 
 ## Exposing the admin API
 
-The admin API on port `8080` requires the admin token, but it controls every bucket and key. Keep it on loopback or a private network. If you must reach it remotely, put it behind the proxy with an extra access control such as an IP allowlist or client certificates.
+The admin API on port `8080` requires the admin token, but it controls every bucket and key. It listens on `127.0.0.1:8080` by default: keep it on loopback or a private network. If you must reach it remotely, put it behind the proxy with an extra access control such as an IP allowlist or client certificates.
 
 ## Next
 

@@ -56,7 +56,7 @@ Setting the default needs the `write` permission on the bucket. Any `SSEAlgorith
 
 ## How uploads are encrypted
 
-The default applies to `PutObject`, `CreateMultipartUpload`, `CopyObject`, POST policy uploads and native API uploads:
+The default applies to `PutObject`, `CreateMultipartUpload`, `CopyObject`, and POST policy uploads:
 
 | Request carries                                   | Result                                                   |
 |---------------------------------------------------|----------------------------------------------------------|

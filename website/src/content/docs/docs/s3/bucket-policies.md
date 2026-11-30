@@ -99,7 +99,7 @@ A policy is public when an `Allow` statement applies to everyone (`"*"` or `NotP
 ## Limits
 
 - Principals are S3 access keys. There are no users, roles or accounts, so IAM identity policies, `aws:PrincipalArn`-based account checks and cross-account grants do not apply.
-- Policies apply to the S3 API. The native HTTP API on port 8080 keeps using bucket tokens.
+- Policies apply to the S3 API. The admin API on port 8080 is governed by the admin token only.
 - Public Access Block is per bucket. There is no server-wide setting.
 
 Next: encrypt objects at rest with [Encryption](/docs/s3/encryption/).

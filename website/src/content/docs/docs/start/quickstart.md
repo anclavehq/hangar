@@ -7,11 +7,14 @@ By the end of this page you have Hangar running in a container, an S3 access key
 
 ## 1. Prepare the data directory
 
-The S3 API is off by default, so write a minimal `config.toml` that turns it on. Keys you leave out keep their default values.
+The S3 API is off by default and the admin API only listens on `127.0.0.1` inside the container, so write a minimal `config.toml` that turns the S3 API on and lets Docker reach the admin API. Keys you leave out keep their default values.
 
 ```sh
 mkdir -p hangar-data
 cat > hangar-data/config.toml <<'EOF'
+[api]
+bind_addr = "0.0.0.0:8080"
+
 [s3]
 enabled = true
 EOF
@@ -36,7 +39,7 @@ docker run -d --name hangar \
   ghcr.io/sowahq/hangar:latest
 ```
 
-Port `8080` serves the native HTTP API and the admin API. Port `9000` serves the S3 API. The admin token protects the admin API; without one, the admin API stays disabled.
+Port `8080` serves the admin API, published on the host's `127.0.0.1` only. Port `9000` serves the S3 API. The admin token protects the admin API; without one, the admin API stays disabled.
 
 Check that the server is up:
 

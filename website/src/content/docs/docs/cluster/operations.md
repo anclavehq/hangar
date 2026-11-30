@@ -7,7 +7,7 @@ sidebar:
 
 This page covers the day-to-day tasks on a running cluster: checking health, changing membership, triggering repairs, rotating the secret, and upgrading.
 
-The `hangar cluster` commands call the admin API of one node. They read the admin token from `HANGAR_ADMIN_TOKEN` and the node from `--server` (`-s`), or `HANGAR_SERVER`, default `http://localhost:8080`. On a node without cluster mode, the cluster endpoints answer `503`.
+The `hangar cluster` commands call the admin API of one node. They read the admin token from `HANGAR_ADMIN_TOKEN` and the node from `--server` (`-s`), or `HANGAR_SERVER`, default `http://localhost:8080`. On a node without cluster mode, the cluster endpoints answer `503`. The admin API listens on `127.0.0.1:8080` by default; to send commands to another node, as in the examples with `--server http://10.0.0.1:8080`, bind its `[api] bind_addr` to a private address. These commands are recorded in the [audit log](/docs/operate/audit/).
 
 ## Check cluster health
 

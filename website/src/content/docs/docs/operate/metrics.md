@@ -16,7 +16,7 @@ bind_addr = "127.0.0.1:9100"
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Start the metrics listener. |
-| `bind_addr` | `127.0.0.1:9100` | Address of the metrics listener, separate from the S3 and HTTP API ports. |
+| `bind_addr` | `127.0.0.1:9100` | Address of the metrics listener, separate from the S3 and admin API ports. |
 
 Scrape `http://<host>:9100/metrics`. The same listener answers `GET /healthz` with `ok`. The output includes the standard `go_*` and `process_*` series plus the `hangar_*` series below.
 

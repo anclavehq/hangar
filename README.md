@@ -1,6 +1,6 @@
 # Hangar
 
-Self-hosted object storage in Go. Content-addressed chunks (blake3 + zstd) on Pebble, served via Fiber. Native HTTP API and S3-compatible API on the same storage.
+Self-hosted object storage in Go. Content-addressed chunks (blake3 + zstd) on Pebble, served via Fiber. S3-compatible API for data, admin API for management.
 
 > Full documentation: **[hangar.mth.lc](https://hangar.mth.lc)**
 
@@ -16,15 +16,17 @@ make build
 ./bin/hangar server -c config.toml
 ```
 
-A default `config.toml` is generated on first start. The HTTP API binds to `:8080`; the S3 API is disabled by default — enable it in `[s3]`.
+A default `config.toml` is generated on first start. The admin API binds to `127.0.0.1:8080` and needs an admin token of at least 32 characters (`HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)"`); the S3 API is disabled by default — enable it in `[s3]`.
 
 ### Docker
 
 Pre-built multi-arch image on GHCR:
 
 ```sh
-docker run --rm -p 8080:8080 -v $(pwd)/data:/data ghcr.io/sowahq/hangar:latest
+docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -e HANGAR_ADMIN_TOKEN -v $(pwd)/data:/data ghcr.io/sowahq/hangar:latest
 ```
+
+Inside the container the admin API must listen on every interface for the port mapping to reach it: set `bind_addr = "0.0.0.0:8080"` under `[api]` in `data/config.toml`, and keep the published port on the host's loopback.
 
 The image is built `FROM scratch` (static binary, CA certificates, no shell) and runs as `uid 10001`, so the mounted directory must belong to that uid. Its `HEALTHCHECK` runs `hangar healthcheck`, which probes `GET /healthz` on the `[api] bind_addr` from the config.
 
@@ -32,7 +34,7 @@ Or build locally:
 
 ```sh
 make docker
-docker run --rm -p 8080:8080 -v $(pwd)/data:/data hangar:dev
+docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -e HANGAR_ADMIN_TOKEN -v $(pwd)/data:/data hangar:dev
 ```
 
 ### Pre-built binaries

@@ -122,8 +122,6 @@ The object key is the percent-decoded request path after the bucket name, byte f
 - the path is not normalized, so `//`, `/./`, `/../` and a trailing `/` are part of the key;
 - a path with an invalid percent escape gets `400 InvalidURI`.
 
-The [native HTTP API](/docs/reference/http-api/#object-keys) decodes keys the same way, so both APIs address the same object.
-
 ## Errors
 
 Errors use the standard S3 XML envelope:

@@ -69,7 +69,7 @@ services:
       - HANGAR_MASTER_KEY=${HANGAR_MASTER_KEY}
 ```
 
-Port `8080` serves the native HTTP API and the admin API. The admin API requires the admin token, but keep the port on `127.0.0.1` or a private network anyway: it controls the whole server. Port `9000` serves the S3 API. Every request there needs a valid SigV4 signature, except reads of public buckets, so it can face the network. Put TLS in front of it, see [TLS and reverse proxy](/docs/deploy/tls/).
+Port `8080` serves the admin API, which controls the whole server. It needs the admin token, and the mapping above publishes it on the host's `127.0.0.1` only: keep it there or on a private network. Port `9000` serves the S3 API. Every request there needs a valid SigV4 signature, except reads of public buckets, so it can face the network. Put TLS in front of it, see [TLS and reverse proxy](/docs/deploy/tls/).
 
 ## 4. Write the configuration
 
@@ -79,7 +79,8 @@ On first start Hangar writes a `config.toml` with every default, and the S3 API 
 data_directory = "data"
 
 [api]
-bind_addr = ":8080"
+# The default 127.0.0.1:8080 is unreachable through the port mapping.
+bind_addr = "0.0.0.0:8080"
 
 [storage]
 # Refuse uploads before the filesystem is 95% full.
@@ -142,7 +143,7 @@ Uploads are refused once the quota is reached.
 
 Flags go before the bucket name. The CLI stops reading flags at the first positional argument, so `bucket create assets --public` creates a private bucket.
 
-To run the CLI from another machine, set `HANGAR_SERVER=http://your-server:8080` and `HANGAR_ADMIN_TOKEN` in your shell instead of passing `--server` each time.
+To run the CLI from another machine, reach the admin port through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`), or publish it on a private address, then set `HANGAR_SERVER` and `HANGAR_ADMIN_TOKEN` in your shell instead of passing `--server` each time.
 
 ## 6. Create S3 credentials
 
@@ -156,7 +157,7 @@ The output contains `access_key_id` and `secret_key`. The secret is shown only o
 docker exec hangar hangar s3keys create -p read -p write -b photos -b assets
 ```
 
-[Tokens and S3 keys](/docs/configure/access/) explains each permission and how to change or revoke a key.
+[Admin token and S3 keys](/docs/configure/access/) explains each permission and how to change or revoke a key.
 
 ## 7. Connect an S3 client
 

@@ -14,7 +14,7 @@ Most commands are clients of the [admin API](/docs/reference/http-api/) of a run
 
 ```sh
 export HANGAR_SERVER=http://localhost:8080
-export HANGAR_ADMIN_TOKEN=change-me
+export HANGAR_ADMIN_TOKEN="<admin token>"
 hangar bucket list
 ```
 
@@ -48,7 +48,7 @@ Send `GET /healthz` to the API listener from the configuration file and exit non
 
 ## status
 
-Show the health report of `GET /status`.
+Show the health report of `GET /status`. Without `HANGAR_ADMIN_TOKEN`, the report holds only the status and the server version.
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -150,7 +150,8 @@ See [CORS](/docs/s3/cors/) for the rule fields.
 | `bucket lifecycle set` | `--file PATH` (alias `-f`) `<bucket>` | Set lifecycle rules from a JSON file `{"rules": [...]}` |
 | `bucket lifecycle get` | `<bucket>` | Show lifecycle rules |
 | `bucket lifecycle delete` | `<bucket>` | Remove lifecycle rules |
-| `bucket lifecycle run` | | Run a lifecycle pass on all buckets now |
+| `bucket lifecycle run` | | Start a lifecycle pass on all buckets in the background and print its status |
+| `bucket lifecycle run status` | | Show the state, times, counts and last error of the last manual pass |
 
 See [Lifecycle](/docs/s3/lifecycle/) for the rule fields.
 
@@ -190,18 +191,6 @@ Permissions are `read`, `write`, `delete`, `admin` and `replication`. `replicati
 ```sh
 hangar s3keys create -p read -p write -b photos
 ```
-
-## tokens
-
-Manage bucket tokens for the native HTTP object API. Every subcommand takes `--server`.
-
-| Command | Arguments and flags | Description |
-|---------|---------------------|-------------|
-| `tokens create` | `--perm P` (repeatable, alias `-p`, required) `<bucket>` | Create a token. It is printed once |
-| `tokens list` | `<bucket>` | List the tokens of a bucket |
-| `tokens delete` | `<bucket>` `<token-id>` | Revoke a token |
-
-Permissions are `read`, `write`, `delete` and `admin`.
 
 ## sse
 
@@ -279,4 +268,4 @@ Inspect and manage a cluster. See [Cluster mode](/docs/cluster/overview/). Every
 | `--capacity` | | Capacity weight |
 | `--out`, `-o` | stdout | Write the block to a file, created with mode `0600` |
 
-Next: [HTTP API](/docs/reference/http-api/).
+Next: [Admin API](/docs/reference/http-api/).

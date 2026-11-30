@@ -104,7 +104,7 @@ export default defineConfig({
           label: "Configure",
           items: [
             page("Configuration file", "configure/configuration"),
-            page("Tokens and S3 keys", "configure/access"),
+            page("Admin token and S3 keys", "configure/access"),
           ],
         },
         {
@@ -150,7 +150,7 @@ export default defineConfig({
           label: "Reference",
           items: [
             page("CLI", "reference/cli"),
-            page("HTTP API", "reference/http-api"),
+            page("Admin API", "reference/http-api"),
             page("S3 API", "reference/s3-api"),
             page("S3 compatibility", "reference/s3-compatibility"),
           ],
