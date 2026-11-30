@@ -16,17 +16,17 @@ data_directory = "/var/lib/hangar"
 
 [storage]
 drives = ["/mnt/disk1", "/mnt/disk2", "/mnt/disk3", "/mnt/disk4"]
-parity = 1
+parity = 2
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `drives` | `[]` | Directories of the drive set, one per physical disk. Two or more form a drive set. |
-| `parity` | a quarter of the drives, at least `1` | Parity shards `m` per chunk, between `1` and half the drives. The data shards are `k = drives - parity`. |
+| `parity` | `1` for 2 or 3 drives, a quarter of the drives but at least `2` from 4 drives | Parity shards `m` per chunk, between `1` and half the drives. The data shards are `k = drives - parity`. |
 
-The environment takes a comma-separated list: `HANGAR_STORAGE_DRIVES=/mnt/disk1,/mnt/disk2,/mnt/disk3,/mnt/disk4` and `HANGAR_STORAGE_PARITY=1`.
+The environment takes a comma-separated list: `HANGAR_STORAGE_DRIVES=/mnt/disk1,/mnt/disk2,/mnt/disk3,/mnt/disk4` and `HANGAR_STORAGE_PARITY=2`.
 
-On the first start every drive must be empty. Hangar writes `<drive>/.hangar/format.json` on each one with the drive set id, the drive's own id and its index, then keeps chunks under `<drive>/chunks`. On later starts it recognises each drive by that file, so the order of the list does not matter and a disk mounted on another directory is still found. `data_directory` keeps the metadata store and the secrets.
+On the first start every drive must be empty, and each must sit on its own disk: a directory on the same filesystem as its parent while the other drives have disks of their own is refused, since it is most likely the mount point of a disk that did not mount. Hangar writes `<drive>/.hangar/format.json` on each one with the drive set id, the drive's own id and its index, then keeps chunks under `<drive>/chunks`. On later starts it recognises each drive by that file, so the order of the list does not matter and a disk mounted on another directory is still found. `data_directory` keeps the metadata store and the secrets.
 
 A single entry in `drives` keeps the single-directory layout and only moves it: chunks go to `<drive>/chunks` instead of `<data_directory>/chunks`, with no erasure coding. The server refuses to start if `<data_directory>/chunks` still holds chunks then; move that directory to the drive first.
 
@@ -36,22 +36,22 @@ Check the drive set with:
 hangar storage status
 ```
 
-It prints the layout, `data_shards`, `parity_shards`, the `write_quorum`, and for each drive its `index`, `path`, `id`, `state` (`online`, `offline` or `healing`), free and total bytes and the last error.
+It prints the layout, `data_shards`, `parity_shards`, the `write_quorum`, and for each drive its `index`, `path`, `id`, `state`, free and total bytes and the last error. A drive is `online`, `offline` (it fails or is gone), `missing` (an empty directory stands where it was, see [Replace a drive](#replace-a-drive)) or `healing` (a replacement being refilled).
 
 ## Choose the parity
 
-| Drives | Default parity | Data shards | Space used per byte stored | Drives you can lose and still read | Drives you can lose and still write |
+| Drives | Parity | Data shards | Space used per byte stored | Drives you can lose and still read | Drives you can lose and still write |
 |---|---|---|---|---|---|
-| 2 | 1 | 1 | 2 | 1 | 0 |
-| 3 | 1 | 2 | 1.5 | 1 | 0 |
+| 2 | 1 (default) | 1 | 2 | 1 | 0 |
+| 3 | 1 (default) | 2 | 1.5 | 1 | 0 |
+| 4 | 2 (default) | 2 | 2 | 2 | 1 |
 | 4 | 1 | 3 | 1.33 | 1 | 0 |
-| 4 | 2 | 2 | 2 | 2 | 1 |
-| 6 | 1 | 5 | 1.2 | 1 | 0 |
-| 6 | 2 | 4 | 1.5 | 2 | 1 |
-| 8 | 2 | 6 | 1.33 | 2 | 1 |
-| 12 | 3 | 9 | 1.33 | 3 | 2 |
+| 6 | 2 (default) | 4 | 1.5 | 2 | 1 |
+| 8 | 2 (default) | 6 | 1.33 | 2 | 1 |
+| 12 | 3 (default) | 9 | 1.33 | 3 | 2 |
+| 16 | 4 (default) | 12 | 1.33 | 4 | 3 |
 
-Reads survive the loss of any `parity` drives. Writes need one drive more than reading does, so with `parity = 1` every drive must be up to accept uploads. Pick `parity = 2` when uploads must keep working while a drive is out.
+Reads survive the loss of any `parity` drives. Writes need `k + 1` drives, one more than reading does, so they survive the loss of `parity - 1` drives. With `parity = 1` every drive must be up to accept uploads: from 4 drives up the server logs a warning at startup for that setting, and `hangar config check` reports it. Lower the parity only to gain space when you can accept that one dead drive stops uploads until it is replaced.
 
 ## How data is stored
 
@@ -78,26 +78,35 @@ A drive goes offline when the device reports an I/O error, when its `.hangar/for
 
 ## Replace a drive
 
-1. Swap the disk and mount the new, empty one on the same directory. An empty directory works the same way.
-2. Run `hangar storage heal start`, or wait up to 30 seconds for the next check.
+Hangar never takes an empty directory into the drive set on its own. When it finds one where a member is missing, at startup or on its 30-second check, it reports that drive `missing`: reads rebuild its shards from the others, writes follow the quorum rule without it, and the healer leaves it alone. This protects you from a disk that failed to mount: its mount point is an empty directory on the system disk, and refilling it there would fill the system disk.
+
+To replace a failed drive:
+
+1. Swap the disk and mount the new, empty one on the drive's path. Check with `hangar storage status` that the drive shows `missing`.
+2. Tell Hangar to take it:
 
 ```sh
-hangar storage heal start
+hangar storage drive replace /mnt/disk2
 hangar storage heal status
 ```
 
-An empty directory at the path of a missing drive takes its index with a new drive id, and every other drive's format records the change. The new drive is `healing`: it takes new writes at once, and a full heal pass rebuilds its shards from the other drives. It turns `online` once the pass finishes without error. An empty directory found at startup in place of a missing drive is taken the same way.
+The command asks for confirmation; pass `--yes` in a script. Hangar formats the directory with the missing drive's index and a new drive id, and records the change on every other drive. The drive turns `healing`: it takes new writes at once, and a full heal pass rebuilds its shards from the other drives. It turns `online` once the pass finishes without error.
 
-Hangar never formats a directory that holds files: a non-empty directory without a format is refused. The old disk, if you plug it back in after its replacement, is refused too, since its id is no longer in the set; wipe it to reuse it.
+The replace is refused when:
 
-An unmounted mount point is an empty directory. If a disk fails to mount and its mount point is empty, Hangar takes the mount point as a replacement and refills it on the root filesystem. Use `nofail` mounts with care, and check `hangar storage status` after a reboot.
+- the path is not one of the drives in `[storage] drives` (`DriveNotFound`);
+- that drive is online or already healing, or the directory still carries the drive's own format, in which case it comes back online by itself (`DriveNotMissing`);
+- the directory holds files, or a drive of another set (`DriveNotEmpty`);
+- the directory is on the same filesystem as its parent while the other drives each have a disk of their own: the disk is not mounted (`DriveNotMounted`).
+
+The old disk, if you plug it back in after its replacement, is refused at startup since its id is no longer in the set; wipe it to reuse it.
 
 ## Heal
 
 The healer runs in the background on a running server:
 
 - Every minute, it rewrites the shards the write path recorded as missing, skipping those whose drive is still offline.
-- After a replacement, on `hangar storage heal start`, and once a day, it walks the chunk directories of every drive, without reading data, and rebuilds every missing shard from the others.
+- After `hangar storage drive replace`, on `hangar storage heal start`, and once a day, it walks the chunk directories of every drive, without reading data, and rebuilds every missing shard from the others.
 - It yields to uploads in progress, and follows `[scrub] rate_bytes_per_sec` as its byte rate limit.
 
 `hangar storage heal status` shows the `phase` (`idle`, `degraded`, `full` or `migrating`), `full_pass_requested`, the start and end of the last full pass, `chunks_checked`, `pieces_repaired`, `chunks_migrated`, `failures`, `degraded_chunks` and `legacy_chunks_remain`.
