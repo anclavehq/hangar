@@ -10,6 +10,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/api/rpc"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 type ClusteredChunkStore struct {
 	cl   *Cluster
 	pool *ConnPool
-	ec   *ECEncoder
+	ec   *ec.Encoder
 
 	local storage.LocalChunkStore
 }
@@ -28,7 +29,7 @@ type ClusteredChunkStore struct {
 func NewClusteredChunkStore(cl *Cluster, pool *ConnPool) *ClusteredChunkStore {
 	cs := &ClusteredChunkStore{cl: cl, pool: pool}
 	if cl.ECEnabled() {
-		if enc, err := NewECEncoder(cl.ECData(), cl.ECParity()); err == nil {
+		if enc, err := ec.NewEncoder(cl.ECData(), cl.ECParity()); err == nil {
 			cs.ec = enc
 		}
 	}
@@ -107,7 +108,7 @@ func (s *ClusteredChunkStore) putErasureCoded(hash string, payload []byte) error
 	stored := 0
 	var lastErr error
 	for i, sh := range shards {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		owner := owners[i]
 		if owner == s.cl.Self() {
 			if err := s.local.PutRaw(key, sh); err != nil {
@@ -214,7 +215,7 @@ func (s *ClusteredChunkStore) openErasureCoded(hash string) (io.ReadCloser, erro
 	shards := make([][]byte, s.ec.Total())
 	have, missed := 0, 0
 	for i := 0; i < s.ec.Total() && i < len(owners) && have < s.ec.Data() && missed <= s.ec.Parity(); i++ {
-		rc, err := s.openFrom(owners[i], shardKey(hash, i))
+		rc, err := s.openFrom(owners[i], ec.ShardKey(hash, i))
 		if err != nil {
 			missed++
 			continue
@@ -293,7 +294,7 @@ func (s *ClusteredChunkStore) erasureCodedExists(hash string) bool {
 	owners := s.owners(hash)
 	present := 0
 	for i := 0; i < s.ec.Total() && i < len(owners) && present < s.ec.Data(); i++ {
-		ok, err := s.existsAt(owners[i], shardKey(hash, i))
+		ok, err := s.existsAt(owners[i], ec.ShardKey(hash, i))
 		if err == nil && ok {
 			present++
 		}
@@ -335,7 +336,7 @@ func (s *ClusteredChunkStore) Delete(hash string) error {
 	if s.ec != nil {
 		owners := s.owners(hash)
 		for i := 0; i < s.ec.Total() && i < len(owners); i++ {
-			s.deleteAt(owners[i], shardKey(hash, i))
+			s.deleteAt(owners[i], ec.ShardKey(hash, i))
 		}
 	}
 

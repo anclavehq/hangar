@@ -8,6 +8,7 @@ import (
 
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 )
 
 type DeepScrubStats struct {
@@ -34,7 +35,7 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 		return stats, nil
 	}
 
-	enc, err := NewECEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
+	enc, err := ec.NewEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
 	if err != nil {
 		return stats, err
 	}
@@ -83,7 +84,7 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 	return stats, nil
 }
 
-func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncoder, stats *DeepScrubStats) {
+func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ec.Encoder, stats *DeepScrubStats) {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 
@@ -97,7 +98,7 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncode
 	localOwned := make([]bool, enc.Total())
 	have := 0
 	for i := 0; i < enc.Total(); i++ {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		if existsLocal, _ := local.Exists(key); existsLocal {
 			rc, err := local.OpenRaw(key)
 			if err == nil {
@@ -156,7 +157,7 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncode
 		if !localOwned[i] {
 			continue
 		}
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		if err := local.Delete(key); err != nil {
 			stats.Errors++
 			continue
@@ -169,7 +170,7 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ECEncode
 	}
 }
 
-func findGoodPayload(stored [][]byte, chunkID string, enc *ECEncoder) ([]byte, bool) {
+func findGoodPayload(stored [][]byte, chunkID string, enc *ec.Encoder) ([]byte, bool) {
 	if payload, ok := tryDecode(stored, enc); ok {
 		if storage.VerifyStoredChunk(chunkID, payload) {
 			return payload, true
@@ -198,7 +199,7 @@ func findGoodPayload(stored [][]byte, chunkID string, enc *ECEncoder) ([]byte, b
 	return nil, false
 }
 
-func tryDecode(shards [][]byte, enc *ECEncoder) ([]byte, bool) {
+func tryDecode(shards [][]byte, enc *ec.Encoder) ([]byte, bool) {
 	work := make([][]byte, enc.Total())
 	for i, s := range shards {
 		if s == nil {

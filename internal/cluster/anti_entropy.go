@@ -10,6 +10,7 @@ import (
 	"github.com/sowahq/hangar/internal/api/rpc"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 )
 
 type AntiEntropyStats struct {
@@ -82,7 +83,7 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 	}
 
 	if r.Cluster.ECEnabled() {
-		enc, err := NewECEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
+		enc, err := ec.NewEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
 		if err != nil {
 			return stats, err
 		}
@@ -139,7 +140,7 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 	return stats, nil
 }
 
-func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEncoder, stats *AntiEntropyStats) {
+func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.Encoder, stats *AntiEntropyStats) {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 
@@ -165,7 +166,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 		if _, mine := myShards[i]; mine {
 			continue
 		}
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		existsLocal, err := local.Exists(key)
 		if err != nil {
 			stats.Errors++
@@ -205,7 +206,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 
 	missing := []int{}
 	for i := range myShards {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		existsLocal, err := local.Exists(key)
 		if err != nil {
 			stats.Errors++
@@ -221,7 +222,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 
 	unrepaired := []int{}
 	for _, i := range missing {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		owner := owners[i]
 		if owner == self {
 			unrepaired = append(unrepaired, i)
@@ -248,7 +249,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 			stats.Errors++
 			continue
 		}
-		if err := local.PutRaw(shardKey(hash, i), shards[i]); err != nil {
+		if err := local.PutRaw(ec.ShardKey(hash, i), shards[i]); err != nil {
 			stats.Errors++
 			continue
 		}
@@ -256,7 +257,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ECEn
 	}
 }
 
-func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder, stats *AntiEntropyStats) {
+func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, stats *AntiEntropyStats) {
 	var local storage.LocalChunkStore
 
 	if r.countPlacedShards(ctx, hash, owners, enc) >= enc.Data() {
@@ -272,7 +273,7 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 
 	placed := true
 	for i := 0; i < enc.Total(); i++ {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 
 		if owners[i] == r.Cluster.Self() {
 			if err := local.PutRaw(key, shards[i]); err != nil {
@@ -297,12 +298,12 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 	}
 }
 
-func (r *Runtime) countPlacedShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder) int {
+func (r *Runtime) countPlacedShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder) int {
 	var local storage.LocalChunkStore
 
 	placed := 0
 	for i := 0; i < enc.Total(); i++ {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 
 		if owners[i] == r.Cluster.Self() {
 			if ok, err := local.Exists(key); err == nil && ok {
@@ -326,7 +327,7 @@ func (r *Runtime) dropWholeChunk(hash string, stats *AntiEntropyStats) {
 	stats.Deleted++
 }
 
-func encodeLocalWholeChunk(hash string, enc *ECEncoder) ([][]byte, error) {
+func encodeLocalWholeChunk(hash string, enc *ec.Encoder) ([][]byte, error) {
 	rc, err := (storage.LocalChunkStore{}).OpenRaw(hash)
 	if err != nil {
 		return nil, err
@@ -345,7 +346,7 @@ func encodeLocalWholeChunk(hash string, enc *ECEncoder) ([][]byte, error) {
 	return enc.Encode(payload)
 }
 
-func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []NodeID, enc *ECEncoder, skipLocal []int) [][]byte {
+func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, skipLocal []int) [][]byte {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 	skip := map[int]struct{}{}
@@ -356,7 +357,7 @@ func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []Nod
 	shards := make([][]byte, enc.Total())
 	have := 0
 	for i := 0; i < enc.Total() && have < enc.Total(); i++ {
-		key := shardKey(hash, i)
+		key := ec.ShardKey(hash, i)
 		owner := owners[i]
 		if owner == self {
 			if _, miss := skip[i]; miss {

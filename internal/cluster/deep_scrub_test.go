@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 	"github.com/zeebo/blake3"
 )
 
@@ -68,7 +69,7 @@ func assertDeepScrubRepairsCorruptShard(t *testing.T, hash string, payload []byt
 	rt := setupSingleECRuntime(t, 2, 1)
 	injectECLayoutAndPeers(t, rt, []NodeID{"self", "peer-a", "peer-b"})
 
-	enc, err := NewECEncoder(2, 1)
+	enc, err := ec.NewEncoder(2, 1)
 	if err != nil {
 		t.Fatalf("encoder: %v", err)
 	}
@@ -91,17 +92,17 @@ func assertDeepScrubRepairsCorruptShard(t *testing.T, hash string, payload []byt
 
 	var local storage.LocalChunkStore
 	for i := range owners {
-		if err := local.PutRaw(shardKey(hash, i), shards[i]); err != nil {
+		if err := local.PutRaw(ec.ShardKey(hash, i), shards[i]); err != nil {
 			t.Fatalf("seed shard %d: %v", i, err)
 		}
 	}
 
 	corrupt := append([]byte(nil), shards[selfIdx]...)
 	corrupt[0] ^= 0xFF
-	if err := local.Delete(shardKey(hash, selfIdx)); err != nil {
+	if err := local.Delete(ec.ShardKey(hash, selfIdx)); err != nil {
 		t.Fatalf("delete to overwrite: %v", err)
 	}
-	if err := local.PutRaw(shardKey(hash, selfIdx), corrupt); err != nil {
+	if err := local.PutRaw(ec.ShardKey(hash, selfIdx), corrupt); err != nil {
 		t.Fatalf("corrupt: %v", err)
 	}
 
@@ -119,7 +120,7 @@ func assertDeepScrubRepairsCorruptShard(t *testing.T, hash string, payload []byt
 		t.Logf("note: %d shards skipped (peers unreachable for remote shards)", stats.Skipped)
 	}
 
-	rc, err := local.OpenRaw(shardKey(hash, selfIdx))
+	rc, err := local.OpenRaw(ec.ShardKey(hash, selfIdx))
 	if err != nil {
 		t.Fatalf("open repaired: %v", err)
 	}

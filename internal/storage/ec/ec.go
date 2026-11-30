@@ -1,4 +1,4 @@
-package cluster
+package ec
 
 import (
 	"encoding/binary"
@@ -10,13 +10,13 @@ import (
 
 const ecLengthHeader = 8
 
-type ECEncoder struct {
+type Encoder struct {
 	k   int
 	m   int
 	enc reedsolomon.Encoder
 }
 
-func NewECEncoder(k, m int) (*ECEncoder, error) {
+func NewEncoder(k, m int) (*Encoder, error) {
 	if k <= 0 || m <= 0 {
 		return nil, errors.New("ec: data and parity shard counts must be positive")
 	}
@@ -24,16 +24,16 @@ func NewECEncoder(k, m int) (*ECEncoder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ec: build encoder: %w", err)
 	}
-	return &ECEncoder{k: k, m: m, enc: enc}, nil
+	return &Encoder{k: k, m: m, enc: enc}, nil
 }
 
-func (e *ECEncoder) Total() int { return e.k + e.m }
+func (e *Encoder) Total() int { return e.k + e.m }
 
-func (e *ECEncoder) Data() int { return e.k }
+func (e *Encoder) Data() int { return e.k }
 
-func (e *ECEncoder) Parity() int { return e.m }
+func (e *Encoder) Parity() int { return e.m }
 
-func (e *ECEncoder) Encode(payload []byte) ([][]byte, error) {
+func (e *Encoder) Encode(payload []byte) ([][]byte, error) {
 	if payload == nil {
 		payload = []byte{}
 	}
@@ -61,7 +61,7 @@ func (e *ECEncoder) Encode(payload []byte) ([][]byte, error) {
 	return shards, nil
 }
 
-func (e *ECEncoder) Reconstruct(shards [][]byte) error {
+func (e *Encoder) Reconstruct(shards [][]byte) error {
 	if len(shards) != e.k+e.m {
 		return fmt.Errorf("ec: expected %d shards got %d", e.k+e.m, len(shards))
 	}
@@ -86,7 +86,7 @@ func (e *ECEncoder) Reconstruct(shards [][]byte) error {
 	return nil
 }
 
-func (e *ECEncoder) Decode(shards [][]byte) ([]byte, error) {
+func (e *Encoder) Decode(shards [][]byte) ([]byte, error) {
 	if len(shards) != e.k+e.m {
 		return nil, fmt.Errorf("ec: expected %d shards got %d", e.k+e.m, len(shards))
 	}
@@ -126,6 +126,6 @@ func (e *ECEncoder) Decode(shards [][]byte) ([]byte, error) {
 	return buf[ecLengthHeader : ecLengthHeader+plen], nil
 }
 
-func shardKey(hash string, idx int) string {
+func ShardKey(hash string, idx int) string {
 	return fmt.Sprintf("%s_s%d", hash, idx)
 }

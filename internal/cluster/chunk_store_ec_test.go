@@ -10,6 +10,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 )
 
 func ecTestCluster(t *testing.T, ecData, ecParity int, ids []NodeID) *Cluster {
@@ -182,7 +183,7 @@ func TestClusteredChunkStoreDeleteCleansShardKeys(t *testing.T) {
 	}
 
 	var local storage.LocalChunkStore
-	key := shardKey(hash, selfShard)
+	key := ec.ShardKey(hash, selfShard)
 	if err := local.PutRaw(key, []byte("shard-data")); err != nil {
 		t.Fatalf("seed shard: %v", err)
 	}

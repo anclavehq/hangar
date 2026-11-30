@@ -1,4 +1,4 @@
-package cluster
+package ec
 
 import (
 	"bytes"
@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestECEncoderRoundtrip(t *testing.T) {
+func TestEncoderRoundtrip(t *testing.T) {
 	cases := []struct {
 		name string
 		k, m int
@@ -25,9 +25,9 @@ func TestECEncoderRoundtrip(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			enc, err := NewECEncoder(tc.k, tc.m)
+			enc, err := NewEncoder(tc.k, tc.m)
 			if err != nil {
-				t.Fatalf("NewECEncoder: %v", err)
+				t.Fatalf("NewEncoder: %v", err)
 			}
 			payload := make([]byte, tc.size)
 			_, _ = rand.Read(payload)
@@ -70,10 +70,10 @@ func TestECEncoderRoundtrip(t *testing.T) {
 	}
 }
 
-func TestECEncoderTooFewShards(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderTooFewShards(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	payload := make([]byte, 1024)
 	_, _ = rand.Read(payload)
@@ -90,10 +90,10 @@ func TestECEncoderTooFewShards(t *testing.T) {
 	}
 }
 
-func TestECEncoderExactlyK(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderExactlyK(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	payload := bytes.Repeat([]byte("a"), 4096)
 	shards, err := enc.Encode(payload)
@@ -122,10 +122,10 @@ func TestECEncoderExactlyK(t *testing.T) {
 	}
 }
 
-func TestECEncoderShardSizeMismatch(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderShardSizeMismatch(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	payload := make([]byte, 1024)
 	shards, err := enc.Encode(payload)
@@ -139,10 +139,10 @@ func TestECEncoderShardSizeMismatch(t *testing.T) {
 	}
 }
 
-func TestECEncoderWrongShardCount(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderWrongShardCount(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	if _, err := enc.Decode(make([][]byte, 3)); err == nil {
 		t.Fatalf("expected error for wrong count")
@@ -155,7 +155,7 @@ func TestECEncoderWrongShardCount(t *testing.T) {
 	}
 }
 
-func TestECEncoderBounds(t *testing.T) {
+func TestEncoderBounds(t *testing.T) {
 	cases := []struct {
 		k, m int
 		ok   bool
@@ -169,18 +169,18 @@ func TestECEncoderBounds(t *testing.T) {
 		{8, 8, true},
 	}
 	for _, tc := range cases {
-		_, err := NewECEncoder(tc.k, tc.m)
+		_, err := NewEncoder(tc.k, tc.m)
 		gotOK := err == nil
 		if gotOK != tc.ok {
-			t.Fatalf("NewECEncoder(%d,%d) ok=%v want %v err=%v", tc.k, tc.m, gotOK, tc.ok, err)
+			t.Fatalf("NewEncoder(%d,%d) ok=%v want %v err=%v", tc.k, tc.m, gotOK, tc.ok, err)
 		}
 	}
 }
 
-func TestECEncoderCorruptedLengthHeader(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderCorruptedLengthHeader(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	payload := make([]byte, 8192)
 	_, _ = rand.Read(payload)
@@ -197,10 +197,10 @@ func TestECEncoderCorruptedLengthHeader(t *testing.T) {
 	}
 }
 
-func TestECEncoderRoundtripAfterReconstruct(t *testing.T) {
-	enc, err := NewECEncoder(4, 2)
+func TestEncoderRoundtripAfterReconstruct(t *testing.T) {
+	enc, err := NewEncoder(4, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	payload := make([]byte, 8000)
 	_, _ = rand.Read(payload)
@@ -241,10 +241,10 @@ func TestECEncoderRoundtripAfterReconstruct(t *testing.T) {
 	}
 }
 
-func TestECEncoderNilPayload(t *testing.T) {
-	enc, err := NewECEncoder(3, 2)
+func TestEncoderNilPayload(t *testing.T) {
+	enc, err := NewEncoder(3, 2)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	shards, err := enc.Encode(nil)
 	if err != nil {
@@ -259,10 +259,10 @@ func TestECEncoderNilPayload(t *testing.T) {
 	}
 }
 
-func TestECEncoderTotalDataParity(t *testing.T) {
-	enc, err := NewECEncoder(6, 3)
+func TestEncoderTotalDataParity(t *testing.T) {
+	enc, err := NewEncoder(6, 3)
 	if err != nil {
-		t.Fatalf("NewECEncoder: %v", err)
+		t.Fatalf("NewEncoder: %v", err)
 	}
 	if enc.Total() != 9 || enc.Data() != 6 || enc.Parity() != 3 {
 		t.Fatalf("counts wrong total=%d data=%d parity=%d", enc.Total(), enc.Data(), enc.Parity())
@@ -270,10 +270,10 @@ func TestECEncoderTotalDataParity(t *testing.T) {
 }
 
 func TestShardKey(t *testing.T) {
-	if got := shardKey("abc", 0); got != "abc_s0" {
+	if got := ShardKey("abc", 0); got != "abc_s0" {
 		t.Fatalf("shardKey: %q", got)
 	}
-	if got := shardKey("abc", 10); got != "abc_s10" {
+	if got := ShardKey("abc", 10); got != "abc_s10" {
 		t.Fatalf("shardKey idx10: %q", got)
 	}
 }

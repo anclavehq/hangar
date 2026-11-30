@@ -12,6 +12,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/ec"
 )
 
 func setupSingleECRuntime(t *testing.T, ecData, ecParity int) *Runtime {
@@ -96,7 +97,7 @@ func assertAntiEntropyKeepsOrphanShards(t *testing.T, hash string) {
 		if o == rt.Cluster.Self() {
 			continue
 		}
-		if err := local.PutRaw(shardKey(hash, i), []byte("orphan")); err != nil {
+		if err := local.PutRaw(ec.ShardKey(hash, i), []byte("orphan")); err != nil {
 			t.Fatalf("seed orphan shard %d: %v", i, err)
 		}
 	}
@@ -117,7 +118,7 @@ func assertAntiEntropyKeepsOrphanShards(t *testing.T, hash string) {
 		if o == rt.Cluster.Self() {
 			continue
 		}
-		ex, _ := local.Exists(shardKey(hash, i))
+		ex, _ := local.Exists(ec.ShardKey(hash, i))
 		if ex {
 			kept++
 		}
@@ -134,7 +135,7 @@ func TestRunAntiEntropyECModeReconstructsLocalShard(t *testing.T) {
 
 	hash := "abcdef1111222233334444555566667777888899990000aaaabbbbccccddddee"
 
-	enc, err := NewECEncoder(2, 1)
+	enc, err := ec.NewEncoder(2, 1)
 	if err != nil {
 		t.Fatalf("encoder: %v", err)
 	}
@@ -161,7 +162,7 @@ func TestRunAntiEntropyECModeReconstructsLocalShard(t *testing.T) {
 		if o == rt.Cluster.Self() {
 			continue
 		}
-		if err := local.PutRaw(shardKey(hash, i), shards[i]); err != nil {
+		if err := local.PutRaw(ec.ShardKey(hash, i), shards[i]); err != nil {
 			t.Fatalf("seed remote shard %d locally: %v", i, err)
 		}
 	}
@@ -198,7 +199,7 @@ func TestRunAntiEntropyECModeConvertsWholeChunkWrittenBeforeEC(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 
-	enc, err := NewECEncoder(2, 1)
+	enc, err := ec.NewEncoder(2, 1)
 	if err != nil {
 		t.Fatalf("encoder: %v", err)
 	}
@@ -207,7 +208,7 @@ func TestRunAntiEntropyECModeConvertsWholeChunkWrittenBeforeEC(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 
-	rc, err := local.OpenRaw(shardKey(hash, selfShard))
+	rc, err := local.OpenRaw(ec.ShardKey(hash, selfShard))
 	if err != nil {
 		t.Fatalf("own shard %d not written: %v", selfShard, err)
 	}
@@ -275,7 +276,7 @@ func TestRunAntiEntropyECModeDropsWholeChunkOnceEveryShardIsPlaced(t *testing.T)
 	}
 
 	for i := 0; i < 3; i++ {
-		if ok, _ := local.Exists(shardKey(hash, i)); !ok {
+		if ok, _ := local.Exists(ec.ShardKey(hash, i)); !ok {
 			t.Fatalf("shard %d not placed", i)
 		}
 	}
@@ -303,7 +304,7 @@ func TestRunAntiEntropyECModeNeverSpreadsACorruptWholeChunk(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		if ok, _ := local.Exists(shardKey(hash, i)); ok {
+		if ok, _ := local.Exists(ec.ShardKey(hash, i)); ok {
 			t.Fatalf("shard %d was cut from a corrupt whole chunk", i)
 		}
 	}
