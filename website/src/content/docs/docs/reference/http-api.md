@@ -97,6 +97,12 @@ export HANGAR_ADMIN_TOKEN="$(openssl rand -hex 32)"
 | `PUT`    | `/admin/buckets/:bucket/quota`     | `{"max_bytes": 0, "max_objects": 0}` | Set quotas. `0` means no limit |
 | `PUT`    | `/admin/buckets/:bucket/versioning`| `{"enabled": true}` | Enable (`true`) or suspend (`false`) versioning |
 
+A bucket object always carries `name`, `created_at`, `updated_at`, `public`, `max_bytes`, `max_objects`, `versioning_enabled`, `versioning_configured`, `object_lock_enabled`, `has_policy`, `emit_events` and `has_replication`, with `false` or `0` when unset, so the field set does not change from one bucket to the next. `public_access_block` appears once one is set, and `usage` on `GET` as described above. The list is `{"buckets": [...], "count": N}`.
+
+```json
+{"name": "photos", "created_at": 1764460800000, "updated_at": 1764460800000, "public": false, "max_bytes": 0, "max_objects": 0, "versioning_enabled": false, "versioning_configured": false, "object_lock_enabled": false, "has_policy": false, "emit_events": false, "has_replication": false}
+```
+
 Bucket names follow the AWS S3 naming rules; an invalid name gets `400`. Every route under `/admin/buckets/:bucket` answers `404` when the bucket does not exist.
 
 ```sh
