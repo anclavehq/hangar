@@ -253,6 +253,12 @@ func (s *LocalECChunkStore) Verify(_ context.Context, id string) (ChunkHealth, e
 		intact = err == nil && VerifyStoredChunk(id, joinParts(parts, size))
 	}
 
+	if !intact && s.legacy.Load() {
+		if legacy, err := verifyChunkFile(id, s.legacyPath(id)); err == nil && !legacy.Damaged {
+			return legacy, nil
+		}
+	}
+
 	unreachable := len(set.indexesWith(pieceUnreachable, false))
 	if !intact && unreachable > 0 && set.valid()+unreachable >= s.needed(set.kind) {
 		return ChunkHealth{}, fmt.Errorf("chunk %s: %w: %d valid, %d unreachable", id, ErrChunkUndecided, set.valid(), unreachable)
@@ -375,11 +381,16 @@ func (s *LocalECChunkStore) Quarantine(id string) error {
 		errs = append(errs, quarantineFile(f.path, filepath.Join(s.chunksRoot(f.drive), quarantineDirName)))
 	}
 	if s.legacy.Load() {
-		if _, err := os.Lstat(s.legacyPath(id)); err == nil {
+		if _, err := os.Lstat(s.legacyPath(id)); err == nil && !s.legacyVerifies(id) {
 			errs = append(errs, quarantineFile(s.legacyPath(id), filepath.Join(s.legacyRoot, quarantineDirName)))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *LocalECChunkStore) legacyVerifies(id string) bool {
+	health, err := verifyChunkFile(id, s.legacyPath(id))
+	return err == nil && !health.Damaged
 }
 
 func (s *LocalECChunkStore) TrashIfUnpinned(id string) (bool, error) {

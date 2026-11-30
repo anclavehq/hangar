@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/phuslu/log"
 
@@ -82,11 +83,11 @@ func (s *LocalECChunkStore) migrateChunk(id string) (bool, error) {
 	present := s.presentPieces(id, order, kind)
 
 	sink := newECChunkSink(s)
-	if err := sink.write(id, kind, payload, present, func() {}); err != nil {
+	if err := sink.write(id, kind, payload, slices.Clone(present), func() {}); err != nil {
 		return false, err
 	}
 	if err := sink.flush(); err != nil {
-		return false, err
+		return false, errors.Join(err, s.removeNewPieces(id, order, kind, present))
 	}
 	if countTrue(s.presentPieces(id, order, kind)) < s.pieceCount(kind) {
 		return false, nil
@@ -97,4 +98,26 @@ func (s *LocalECChunkStore) migrateChunk(id string) (bool, error) {
 	}
 	diskspace.AddUsage(-int64(len(payload)))
 	return true, nil
+}
+
+// removeNewPieces deletes the pieces a failed migration wrote: below the write quorum they only
+// shadow the intact single-directory file.
+func (s *LocalECChunkStore) removeNewPieces(id string, order []int, kind pieceKind, before []bool) error {
+	var errs []error
+	for i, had := range before {
+		if had {
+			continue
+		}
+		path := s.piecePath(order[i], id, kind, i)
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove partial piece %s: %w", path, err))
+			continue
+		}
+		diskspace.AddUsage(-info.Size())
+	}
+	return errors.Join(errs...)
 }

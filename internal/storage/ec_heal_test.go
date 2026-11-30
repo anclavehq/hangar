@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -320,5 +321,81 @@ func TestHealerRefillsADriveWipedAndReplacedBetweenProbes(t *testing.T) {
 	assertAllPieces(t, f, ids, want)
 	if state := f.store.set.Drive(2).State(); state != driveset.StateOnline {
 		t.Fatalf("refilled drive state = %s, want online", state)
+	}
+}
+
+func writeLegacyCopy(t *testing.T, f *driveSetFixture, id string) string {
+	t.Helper()
+
+	stored, err := f.store.readStored(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := f.store.legacyPath(id)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, stored, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+func TestLegacyChunkServesAPartialMigration(t *testing.T) {
+	f := setupDriveSet(t, 5, 2)
+	body := ecTestBody(ecTestChunkSize, 71)
+	ids := mustIngest(t, body)
+	id := ids[0]
+
+	legacy := writeLegacyCopy(t, f, id)
+	for i := 2; i < f.store.pieceCount(pieceShard); i++ {
+		removeFile(t, f.pieceOn(t, id, pieceShard, i))
+	}
+	f.reopen(t)
+
+	if got := readObject(t, ids); !bytes.Equal(got, body) {
+		t.Fatal("object unreadable while its migration is partial")
+	}
+
+	health, err := f.store.Verify(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if health.Damaged {
+		t.Fatalf("health = %+v, want the intact legacy copy to count", health)
+	}
+
+	if err := f.store.Quarantine(id); err != nil {
+		t.Fatalf("Quarantine: %v", err)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy copy that verifies was quarantined: %v", err)
+	}
+}
+
+func TestFailedMigrationRemovesThePiecesItWrote(t *testing.T) {
+	f := setupDriveSet(t, 5, 2)
+	ids := mustIngest(t, ecTestBody(ecTestChunkSize, 73))
+	id := ids[0]
+
+	legacy := writeLegacyCopy(t, f, id)
+	for _, path := range f.pieceFiles(t, id) {
+		removeFile(t, path)
+	}
+	f.reopen(t)
+
+	for _, i := range []int{0, 1, 2} {
+		f.takeDriveAway(t, i)
+	}
+	f.store.set.Probe()
+
+	if _, err := f.store.migrateChunk(id); !errors.Is(err, ErrDrivesUnavailable) {
+		t.Fatalf("migrateChunk err = %v, want ErrDrivesUnavailable", err)
+	}
+	if got := len(f.pieceFiles(t, id)); got != 0 {
+		t.Fatalf("failed migration left %d pieces behind", got)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy chunk lost: %v", err)
 	}
 }

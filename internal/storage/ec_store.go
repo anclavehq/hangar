@@ -452,8 +452,11 @@ func (s *LocalECChunkStore) OpenRaw(id string) (io.ReadCloser, error) {
 	}
 
 	set, err := s.loadForRead(id, s.placement(id))
-	if errors.Is(err, ErrChunkNotFound) && s.legacy.Load() {
-		return s.openLegacy(id)
+	if err != nil && s.legacy.Load() {
+		rc, legacyErr := s.openLegacy(id)
+		if legacyErr == nil || errors.Is(err, ErrChunkNotFound) {
+			return rc, legacyErr
+		}
 	}
 	if err != nil {
 		return nil, err
