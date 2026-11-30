@@ -1,7 +1,6 @@
 package bucket
 
 import (
-	"errors"
 	"slices"
 	"testing"
 
@@ -38,15 +37,6 @@ func TestDeleteBucketRevokesBucketAccess(t *testing.T) {
 				}
 			}
 
-			goneToken, _, err := auth.CreateToken("gone", []string{auth.PermRead})
-			if err != nil {
-				t.Fatalf("CreateToken(gone): %v", err)
-			}
-			keptToken, _, err := auth.CreateToken("kept", []string{auth.PermRead})
-			if err != nil {
-				t.Fatalf("CreateToken(kept): %v", err)
-			}
-
 			sharedKey, err := auth.CreateS3Key([]string{auth.PermRead}, []string{"gone", "kept"})
 			if err != nil {
 				t.Fatalf("CreateS3Key(shared): %v", err)
@@ -66,13 +56,6 @@ func TestDeleteBucketRevokesBucketAccess(t *testing.T) {
 			}
 			if _, err := CreateBucket(&CreateBucketRequest{Name: "gone"}); err != nil {
 				t.Fatalf("CreateBucket(gone) again: %v", err)
-			}
-
-			if _, err := auth.VerifyToken(goneToken, "gone", auth.PermRead); !errors.Is(err, auth.ErrTokenNotFound) {
-				t.Errorf("token of deleted bucket after recreate: err = %v, want %v", err, auth.ErrTokenNotFound)
-			}
-			if _, err := auth.VerifyToken(keptToken, "kept", auth.PermRead); err != nil {
-				t.Errorf("token of untouched bucket: %v", err)
 			}
 
 			shared, err := auth.GetS3Key(sharedKey.AccessKeyID)

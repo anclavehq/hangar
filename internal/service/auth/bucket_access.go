@@ -15,47 +15,15 @@ func RevokeBucketAccess(bucket string, commit func([]database.BatchOp) error) er
 		return fmt.Errorf("database not initialized")
 	}
 
-	tokenWriteMu.Lock()
-	defer tokenWriteMu.Unlock()
-
 	s3KeyWriteMu.Lock()
 	defer s3KeyWriteMu.Unlock()
-
-	tokenOps, err := bucketTokenDeletions(db, bucket)
-	if err != nil {
-		return fmt.Errorf("collect tokens of bucket %s: %w", bucket, err)
-	}
 
 	keyOps, err := s3KeyBucketRemovals(db, bucket)
 	if err != nil {
 		return fmt.Errorf("collect s3 keys scoped to bucket %s: %w", bucket, err)
 	}
 
-	return commit(append(tokenOps, keyOps...))
-}
-
-func bucketTokenDeletions(db *database.PebbleDB, bucket string) ([]database.BatchOp, error) {
-	prefix := []byte("token:")
-
-	iter, err := db.NewIteratorWithPrefix(prefix)
-	if err != nil {
-		return nil, err
-	}
-	defer iter.Close()
-
-	var ops []database.BatchOp
-	for iter.First(); iter.Valid(); iter.Next() {
-		var tok Token
-		if err := json.Unmarshal(iter.Value(), &tok); err != nil {
-			continue
-		}
-		if tok.BucketName != bucket {
-			continue
-		}
-
-		ops = append(ops, database.BatchOp{Key: bytes.Clone(iter.Key()), Delete: true})
-	}
-	return ops, iter.Error()
+	return commit(keyOps)
 }
 
 func s3KeyBucketRemovals(db *database.PebbleDB, bucket string) ([]database.BatchOp, error) {

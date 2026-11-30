@@ -36,15 +36,6 @@ func TestRevokeBucketAccess(t *testing.T) {
 				t.Fatalf("CreateS3Key: %v", err)
 			}
 
-			goneToken, _, err := CreateToken("gone", []string{PermRead})
-			if err != nil {
-				t.Fatalf("CreateToken(gone): %v", err)
-			}
-			keptToken, _, err := CreateToken("kept", []string{PermRead})
-			if err != nil {
-				t.Fatalf("CreateToken(kept): %v", err)
-			}
-
 			if _, err := GetS3Key(key.AccessKeyID); err != nil {
 				t.Fatalf("warm s3 key cache: %v", err)
 			}
@@ -65,13 +56,6 @@ func TestRevokeBucketAccess(t *testing.T) {
 			}
 			if got.AllowsBucket("gone") != tt.wantGone {
 				t.Errorf("AllowsBucket(gone) = %v, want %v", !tt.wantGone, tt.wantGone)
-			}
-
-			if _, err := VerifyToken(goneToken, "gone", PermRead); !errors.Is(err, ErrTokenNotFound) {
-				t.Errorf("token of revoked bucket: err = %v, want %v", err, ErrTokenNotFound)
-			}
-			if _, err := VerifyToken(keptToken, "kept", PermRead); err != nil {
-				t.Errorf("token of other bucket: %v", err)
 			}
 		})
 	}

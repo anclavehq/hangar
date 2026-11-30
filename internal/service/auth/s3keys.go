@@ -11,9 +11,9 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cockroachdb/pebble"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
-	"github.com/cockroachdb/pebble"
 )
 
 var (
@@ -22,9 +22,9 @@ var (
 )
 
 const (
-	accessKeyIDLen  = 20
-	secretKeyBytes  = 30
-	s3KeyPrefix     = "s3key:"
+	accessKeyIDLen = 20
+	secretKeyBytes = 30
+	s3KeyPrefix    = "s3key:"
 )
 
 type S3Key struct {
@@ -77,10 +77,6 @@ func generateSecretKey() (string, error) {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(raw), nil
-}
-
-func validatePerms(perms []string) error {
-	return validatePermsAmong(perms, PermRead, PermWrite, PermDelete, PermAdmin)
 }
 
 func validateS3KeyPerms(perms []string) error {

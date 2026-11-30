@@ -14,7 +14,6 @@ import (
 var ReplicatedPrefixes = [][]byte{
 	[]byte("s3key:"),
 	[]byte("bucket:"),
-	[]byte("token:"),
 	[]byte("encryption:"),
 	[]byte("objectlock:"),
 	[]byte("ssekr:"),

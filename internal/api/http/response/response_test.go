@@ -54,11 +54,10 @@ func TestServiceError(t *testing.T) {
 	}{
 		{name: "invalid permission surfaces", err: fmt.Errorf("%w: x", auth.ErrInvalidPermission), wantStatus: 400, wantBody: "invalid permission: x"},
 		{name: "missing permissions surfaces", err: auth.ErrPermissionRequired, wantStatus: 400, wantBody: "at least one permission required"},
-		{name: "missing bucket surfaces", err: auth.ErrBucketRequired, wantStatus: 400, wantBody: "bucket required"},
 		{name: "invalid bucket name surfaces", err: fmt.Errorf("%w: A", bucket.ErrInvalidBucketName), wantStatus: 400, wantBody: "invalid bucket name: A"},
 		{name: "bucket exists surfaces", err: fmt.Errorf("%w: b", bucket.ErrBucketExists), wantStatus: 400, wantBody: "bucket already exists: b"},
 		{name: "bucket not empty surfaces", err: fmt.Errorf("%w: b", bucket.ErrBucketNotEmpty), wantStatus: 400, wantBody: "bucket not empty: b"},
-		{name: "wrapped cause is hidden", err: fmt.Errorf("store token: %w", errors.New("pebble: disk")), wantStatus: 500, wantBody: InternalErrorMessage},
+		{name: "wrapped cause is hidden", err: fmt.Errorf("store s3 key: %w", errors.New("pebble: disk")), wantStatus: 500, wantBody: InternalErrorMessage},
 		{name: "unwrapped internal error is hidden", err: fmt.Errorf("database not initialized"), wantStatus: 500, wantBody: InternalErrorMessage},
 		{name: "unknown plain error is hidden", err: errors.New("pebble: disk"), wantStatus: 500, wantBody: InternalErrorMessage},
 	}

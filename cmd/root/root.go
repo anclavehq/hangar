@@ -22,7 +22,6 @@ import (
 	scrubcmd "github.com/sowahq/hangar/cmd/scrub"
 	sseCmd "github.com/sowahq/hangar/cmd/sse"
 	statusCmd "github.com/sowahq/hangar/cmd/status"
-	"github.com/sowahq/hangar/cmd/tokens"
 	"github.com/sowahq/hangar/internal/api/http"
 	metricsRouter "github.com/sowahq/hangar/internal/api/metrics"
 	pprofServer "github.com/sowahq/hangar/internal/api/pprof"
@@ -33,6 +32,7 @@ import (
 	"github.com/sowahq/hangar/internal/memlimit"
 	"github.com/sowahq/hangar/internal/service/accesslog"
 	"github.com/sowahq/hangar/internal/service/audit"
+	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/events"
 	gcService "github.com/sowahq/hangar/internal/service/gc"
 	lifecycleService "github.com/sowahq/hangar/internal/service/lifecycle"
@@ -119,11 +119,6 @@ func Execute() {
 				Subcommands: s3keys.Commands(),
 			},
 			{
-				Name:        "tokens",
-				Usage:       "Manage bucket access tokens",
-				Subcommands: tokens.Commands(),
-			},
-			{
 				Name:        "sse",
 				Usage:       "Manage SSE-S3 encryption keys",
 				Subcommands: sseCmd.Commands(),
@@ -205,6 +200,11 @@ func Execute() {
 
 					if err := migrateEscapedObjectKeys(); err != nil {
 						log.Error().Err(err).Msg("Failed to migrate escaped object keys.")
+						return err
+					}
+
+					if err := purgeBucketTokens(); err != nil {
+						log.Error().Err(err).Msg("Failed to purge legacy bucket tokens.")
 						return err
 					}
 
@@ -532,6 +532,19 @@ func migrateEscapedObjectKeys() error {
 
 	if stats.Migrated > 0 {
 		log.Info().Int("migrated", stats.Migrated).Int("collisions", stats.Collisions).Msg("Decoded legacy percent-escaped object keys.")
+	}
+
+	return nil
+}
+
+func purgeBucketTokens() error {
+	purged, err := auth.PurgeBucketTokens(database.LocalStore())
+	if err != nil {
+		return err
+	}
+
+	if purged > 0 {
+		log.Info().Int("tokens", purged).Msg("Deleted legacy bucket tokens: the native data plane they authorised is gone, use S3 keys instead.")
 	}
 
 	return nil

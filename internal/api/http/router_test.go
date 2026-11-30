@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -81,43 +80,6 @@ func (s *testServer) enableVersioning(t *testing.T, bucket string) {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("enable versioning on %s: status=%d body=%s", bucket, resp.StatusCode, string(b))
 	}
-}
-
-func (s *testServer) createToken(t *testing.T, bucket string, perms []string) string {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{"permissions": perms})
-	resp := s.do(t, http.MethodPost, "/admin/buckets/"+bucket+"/tokens", bytes.NewReader(body), "application/json")
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("createToken status=%d body=%s", resp.StatusCode, string(b))
-	}
-	var out struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(readBody(t, resp), &out); err != nil {
-		t.Fatalf("token unmarshal: %v", err)
-	}
-	return out.Token
-}
-
-func (s *testServer) doAuth(t *testing.T, method, path, token string, body io.Reader, contentType string) *http.Response {
-	t.Helper()
-	req, err := http.NewRequest(method, s.url+path, body)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		t.Fatalf("do %s %s: %v", method, path, err)
-	}
-	return resp
 }
 
 func readBody(t *testing.T, resp *http.Response) []byte {
