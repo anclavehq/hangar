@@ -23,7 +23,8 @@ var ignoredEntries = map[string]bool{"lost+found": true, ".DS_Store": true}
 
 // Format is the identity a drive carries in <drive>/.hangar/format.json. Drives lists the drive
 // id expected at every index of the set; Generation grows each time a member is replaced, so the
-// highest generation found on the drives is the authoritative membership.
+// highest generation found on the drives is the authoritative membership. Refilling lists the
+// replacement drives not yet refilled, so a restart or an offline blip does not forget them.
 type Format struct {
 	Version    int      `json:"version"`
 	SetID      string   `json:"set_id"`
@@ -33,6 +34,7 @@ type Format struct {
 	Parity     int      `json:"parity_shards"`
 	Drives     []string `json:"drives"`
 	Generation uint64   `json:"generation"`
+	Refilling  []string `json:"refilling,omitempty"`
 }
 
 func (f Format) total() int {

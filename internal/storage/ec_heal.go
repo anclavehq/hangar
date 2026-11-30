@@ -2,13 +2,17 @@ package storage
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
+
+	"github.com/sowahq/hangar/internal/database"
 )
 
 var ErrNoDriveSet = errors.New("chunks are stored in a single directory: there is no drive set to heal")
@@ -54,23 +58,62 @@ type Healer struct {
 	store *LocalECChunkStore
 	cfg   HealerConfig
 
-	wake      chan struct{}
-	full      atomic.Bool
-	lastFull  time.Time
-	startedAt time.Time
+	wake     chan struct{}
+	full     atomic.Bool
+	lastFull time.Time
 
 	mu     sync.Mutex
 	status HealStatus
 }
 
 func NewHealer(store *LocalECChunkStore, cfg HealerConfig) *Healer {
-	h := &Healer{store: store, cfg: cfg, wake: make(chan struct{}, 1), startedAt: time.Now(), status: HealStatus{Phase: HealIdle}}
+	h := &Healer{store: store, cfg: cfg, wake: make(chan struct{}, 1), lastFull: fullPassBaseline(), status: HealStatus{Phase: HealIdle}}
 
 	store.set.OnReplace(func(int) { h.RequestFull() })
 	if len(store.set.ReplacementsPending()) > 0 || store.legacy.Load() {
 		h.full.Store(true)
 	}
 	return h
+}
+
+// fullPassKey holds when the last full pass finished, or when the healer first ran, so the daily
+// pass stays due across restarts.
+var fullPassKey = []byte("echeal:lastfull")
+
+func fullPassBaseline() time.Time {
+	now := time.Now()
+	db := database.LocalStore()
+	if db == nil {
+		return now
+	}
+
+	raw, err := db.Get(fullPassKey)
+	if err == nil && len(raw) == 8 {
+		return time.Unix(0, int64(binary.BigEndian.Uint64(raw)))
+	}
+	if err != nil && !errors.Is(err, pebble.ErrNotFound) {
+		log.Warn().Err(err).Msg("Could not read when the last full heal pass ran")
+		return now
+	}
+
+	if err := storeFullPassBaseline(now); err != nil {
+		log.Warn().Err(err).Msg("Could not record the full heal pass schedule")
+	}
+	return now
+}
+
+func storeFullPassBaseline(at time.Time) error {
+	db := database.LocalStore()
+	if db == nil {
+		return ErrDatabaseClosed
+	}
+
+	var raw [8]byte
+	binary.BigEndian.PutUint64(raw[:], uint64(at.UnixNano()))
+	if err := db.PutSilent(fullPassKey, raw[:]); err != nil {
+		return fmt.Errorf("store full heal pass time: %w", err)
+	}
+	return nil
 }
 
 var activeHealer atomic.Pointer[Healer]
@@ -172,8 +215,7 @@ func (h *Healer) Pass(ctx context.Context) error {
 		return err
 	}
 
-	due := h.lastFull.IsZero() && time.Since(h.startedAt) >= fullHealInterval || !h.lastFull.IsZero() && time.Since(h.lastFull) >= fullHealInterval
-	if h.full.Swap(false) || due {
+	if h.full.Swap(false) || time.Since(h.lastFull) >= fullHealInterval {
 		if err := h.fullPass(ctx); err != nil {
 			h.full.Store(true)
 			return err
@@ -342,6 +384,9 @@ func (h *Healer) fullPass(ctx context.Context) error {
 
 	finished := time.Now()
 	h.lastFull = finished
+	if err := storeFullPassBaseline(finished); err != nil {
+		log.Warn().Err(err).Msg("Could not record the end of the full heal pass")
+	}
 	h.update(func(st *HealStatus) { st.LastFullFinished = &finished })
 
 	if failures == 0 {

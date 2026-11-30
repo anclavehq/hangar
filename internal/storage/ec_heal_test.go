@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
@@ -397,5 +398,59 @@ func TestFailedMigrationRemovesThePiecesItWrote(t *testing.T) {
 	}
 	if _, err := os.Stat(legacy); err != nil {
 		t.Fatalf("legacy chunk lost: %v", err)
+	}
+}
+
+func TestHealerResumesARefillAfterARestart(t *testing.T) {
+	f := setupDriveSet(t, 4, 1)
+	ids := mustIngest(t, ecTestBody(3*ecTestChunkSize+100, 79))
+	UnpinChunks(ids)
+	defer PinChunks(ids)
+	want := pieceCounts(t, f, ids)
+
+	if err := os.RemoveAll(f.drives[2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.drives[2], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.store.set.Probe()
+	if _, err := ReplaceDrive(f.drives[2]); err != nil {
+		t.Fatalf("ReplaceDrive: %v", err)
+	}
+
+	f.reopen(t)
+	h := newTestHealer(t, f)
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+
+	assertAllPieces(t, f, ids, want)
+	if state := f.store.set.Drive(2).State(); state != driveset.StateOnline {
+		t.Fatalf("refilled drive state = %s, want online", state)
+	}
+}
+
+func TestHealerRunsTheDailyFullPassAcrossRestarts(t *testing.T) {
+	f := setupDriveSet(t, 4, 1)
+
+	first := newTestHealer(t, f)
+	if err := first.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	if st := first.Status(); st.LastFullStarted != nil {
+		t.Fatal("a full pass ran right after the first start")
+	}
+
+	if err := storeFullPassBaseline(time.Now().Add(-fullHealInterval - time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := newTestHealer(t, f)
+	if err := restarted.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	if st := restarted.Status(); st.LastFullStarted == nil {
+		t.Fatal("the full pass due since before the restart did not run")
 	}
 }

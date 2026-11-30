@@ -514,3 +514,70 @@ func TestReplaceRefusesAnUnmountedMountPoint(t *testing.T) {
 		t.Fatal("unmounted mount point was formatted")
 	}
 }
+
+func replaceAfterWipe(t *testing.T, paths []string, index int) *Set {
+	t.Helper()
+
+	if err := os.RemoveAll(paths[index]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths[index], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := mustOpen(t, paths, 1)
+	if _, err := s.Replace(paths[index]); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	return s
+}
+
+func TestRefillPendingSurvivesARestart(t *testing.T) {
+	paths := drivePaths(t, 4)
+	mustOpen(t, paths, 1)
+	replaceAfterWipe(t, paths, 1)
+
+	again := mustOpen(t, paths, 1)
+	if state := again.Drive(1).State(); state != StateHealing {
+		t.Fatalf("replacement state after restart = %s, want healing", state)
+	}
+	if got := again.ReplacementsPending(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("pending replacements after restart = %v, want [1]", got)
+	}
+
+	again.MarkHealed(1)
+	if state := mustOpen(t, paths, 1).Drive(1).State(); state != StateOnline {
+		t.Fatalf("refilled drive state after restart = %s, want online", state)
+	}
+}
+
+func TestRefillPendingSurvivesAnOfflineBlip(t *testing.T) {
+	paths := drivePaths(t, 4)
+	mustOpen(t, paths, 1)
+	s := replaceAfterWipe(t, paths, 1)
+
+	refills := make(chan int, 1)
+	s.OnReplace(func(index int) { refills <- index })
+
+	d := s.Drive(1)
+	for range offlineAfterErrors {
+		d.ReportError(errors.New("timeout"))
+	}
+	if d.State() != StateOffline {
+		t.Fatalf("state = %s, want offline", d.State())
+	}
+
+	if got := s.Probe(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("probe changed %v, want [1]", got)
+	}
+	if d.State() != StateHealing {
+		t.Fatalf("state after the blip = %s, want healing", d.State())
+	}
+	select {
+	case index := <-refills:
+		if index != 1 {
+			t.Fatalf("refill requested for drive %d, want 1", index)
+		}
+	default:
+		t.Fatal("the returning drive did not ask for its refill")
+	}
+}

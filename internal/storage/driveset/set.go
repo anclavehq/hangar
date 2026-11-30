@@ -139,6 +139,7 @@ type Set struct {
 	mu         sync.Mutex
 	generation uint64
 	members    []string
+	refilling  []string
 	drives     []*Drive
 
 	onReplace func(index int)
@@ -175,13 +176,28 @@ func (s *Set) WritableCount() int {
 	return n
 }
 
-// MarkHealed returns a refilled replacement drive to the online state.
+// MarkHealed returns a refilled replacement drive to the online state and records on the drives
+// that it no longer waits for a refill.
 func (s *Set) MarkHealed(index int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	d := s.drives[index]
-	if d.State() == StateHealing {
-		d.setState(StateOnline)
-		log.Info().Int("drive", index).Str("path", d.Path).Msg("Replacement drive refilled")
+	if d.State() != StateHealing {
+		return
 	}
+
+	s.refilling = slices.DeleteFunc(s.refilling, func(id string) bool { return id == d.ID() })
+	s.generation++
+	d.setState(StateOnline)
+	if err := s.publishFormats(); err != nil {
+		log.Warn().Err(err).Int("drive", index).Msg("Could not record the end of a refill on every drive")
+	}
+	log.Info().Int("drive", index).Str("path", d.Path).Msg("Replacement drive refilled")
+}
+
+func (s *Set) awaitsRefill(id string) bool {
+	return slices.Contains(s.refilling, id)
 }
 
 // Open recognises the drives listed in paths. On first use every drive must be empty and gets a
@@ -272,7 +288,7 @@ func reopen(paths []string, parity int, found []inspection) (*Set, error) {
 		return nil, fmt.Errorf("%w: the drive set was created with parity %d, the configuration asks for %d", ErrGeometryChange, ref.Parity, parity)
 	}
 
-	s := &Set{ID: ref.SetID, Data: ref.Data, Parity: ref.Parity, generation: ref.Generation, members: slices.Clone(ref.Drives), drives: make([]*Drive, len(paths))}
+	s := &Set{ID: ref.SetID, Data: ref.Data, Parity: ref.Parity, generation: ref.Generation, members: slices.Clone(ref.Drives), refilling: slices.Clone(ref.Refilling), drives: make([]*Drive, len(paths))}
 
 	var spare []inspection
 	for _, f := range found {
@@ -324,7 +340,11 @@ func (s *Set) admit(f inspection) error {
 		return fmt.Errorf("%w: %s and %s both claim drive %d", ErrForeignDrive, s.drives[format.Index].Path, f.path, format.Index)
 	}
 
-	s.drives[format.Index] = &Drive{Index: format.Index, Path: f.path, id: format.DriveID}
+	d := &Drive{Index: format.Index, Path: f.path, id: format.DriveID}
+	if s.awaitsRefill(format.DriveID) {
+		d.setState(StateHealing)
+	}
+	s.drives[format.Index] = d
 	return nil
 }
 
@@ -377,6 +397,8 @@ func (s *Set) claim(d *Drive) error {
 	d.id = id
 	d.mu.Unlock()
 
+	s.refilling = slices.DeleteFunc(s.refilling, func(old string) bool { return old == s.members[d.Index] })
+	s.refilling = append(s.refilling, id)
 	s.members[d.Index] = id
 	s.generation++
 	d.setState(StateHealing)
@@ -476,6 +498,7 @@ func (s *Set) formatFor(index int) Format {
 		Parity:     s.Parity,
 		Drives:     slices.Clone(s.members),
 		Generation: s.generation,
+		Refilling:  slices.Clone(s.refilling),
 	}
 }
 
@@ -511,9 +534,21 @@ func (s *Set) probe(d *Drive) bool {
 			return false
 		}
 		d.errors.Store(0)
-		d.setState(StateOnline)
+		refill := s.awaitsRefill(f.DriveID)
+		onReplace := s.onReplace
+		if !refill {
+			d.setState(StateOnline)
+			s.mu.Unlock()
+			log.Info().Int("drive", d.Index).Str("path", d.Path).Msg("Drive back online")
+			return true
+		}
+
+		d.setState(StateHealing)
 		s.mu.Unlock()
-		log.Info().Int("drive", d.Index).Str("path", d.Path).Msg("Drive back online")
+		log.Info().Int("drive", d.Index).Str("path", d.Path).Msg("Replacement drive back, its refill resumes")
+		if onReplace != nil {
+			onReplace(d.Index)
+		}
 		return true
 
 	case kindEmpty:
