@@ -226,7 +226,6 @@ func (s *LocalECChunkStore) readPiece(drive int, id string, kind pieceKind, inde
 		return piece{}, pieceUnreachable
 	}
 	defer f.Close()
-	readWhole(f)
 
 	info, err := f.Stat()
 	if err != nil {
@@ -235,7 +234,7 @@ func (s *LocalECChunkStore) readPiece(drive int, id string, kind pieceKind, inde
 	}
 
 	buf := getPieceBuf(int(info.Size()))
-	if _, err := io.ReadFull(f, *buf); err != nil {
+	if _, err := io.ReadFull(readAhead(f), *buf); err != nil {
 		putPieceBuf(buf)
 		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 			return piece{}, pieceCorrupt
@@ -479,8 +478,7 @@ func (s *LocalECChunkStore) openLegacy(id string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open chunk %s: %w", id, err)
 	}
-	readWhole(f)
-	return f, nil
+	return readAhead(f), nil
 }
 
 // presentPieces stats every piece of a chunk; it never reads them.

@@ -2,6 +2,11 @@
 
 package storage
 
-import "os"
+import (
+	"io"
+	"os"
+)
 
-func readWhole(*os.File) {}
+func readAhead(f *os.File) io.ReadCloser {
+	return f
+}
