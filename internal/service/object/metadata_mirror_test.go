@@ -99,6 +99,12 @@ func TestSingleDirectoryStoreMigratesOntoMirroredDrives(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateS3Key: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "secrets", "admin-token"), []byte(strings.Repeat("a", 64)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	before := dumpStore(t)
 	if err := database.Close(); err != nil {
@@ -142,6 +148,19 @@ func TestSingleDirectoryStoreMigratesOntoMirroredDrives(t *testing.T) {
 	}
 	if _, err := auth.GetS3Key(key.AccessKeyID); err != nil {
 		t.Fatalf("S3 key after the migration: %v", err)
+	}
+
+	for _, d := range drives {
+		info, err := os.Stat(filepath.Join(d, ".hangar", "secrets", "admin-token"))
+		if err != nil {
+			t.Fatalf("admin token not on drive %s: %v", d, err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("admin token on %s has mode %o", d, info.Mode().Perm())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "secrets", "admin-token")); err != nil {
+		t.Fatalf("data directory copy of the admin token, read by the CLI, is gone: %v", err)
 	}
 
 	if err := database.Close(); err != nil {

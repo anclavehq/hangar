@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/phuslu/log"
+
+	"github.com/sowahq/hangar/internal/storage/driveset"
 )
 
 const (
@@ -51,7 +56,7 @@ func (l *LoadedConfig) bootstrapSecrets() []bootstrapSecret {
 			target:   &l.cfg.Security.MasterKey,
 			generate: func() (string, error) { return randomSecret(base64.StdEncoding.EncodeToString) },
 			skip: func(cfg *serverConfig) bool {
-				return cfg.Cluster.Enabled || metadataExists(cfg)
+				return cfg.Cluster.Enabled || storeExists(cfg.DataDirectory)
 			},
 		},
 	}
@@ -61,19 +66,50 @@ func (l *LoadedConfig) SecretsDir() string {
 	return filepath.Join(l.cfg.DataDirectory, secretsDirName)
 }
 
+// secretDirs lists where generated secrets are read from: every drive of a drive set, then the
+// data directory they are moved from.
+func (l *LoadedConfig) secretDirs() []string {
+	if !usesDriveSet(l.cfg) {
+		return []string{l.SecretsDir()}
+	}
+
+	dirs := make([]string, 0, len(l.cfg.Storage.Drives)+1)
+	for _, drive := range l.cfg.Storage.Drives {
+		dirs = append(dirs, driveSecretsDir(drive))
+	}
+	return append(dirs, l.SecretsDir())
+}
+
+func driveSecretsDir(root string) string {
+	return filepath.Join(root, driveset.SystemDirName, secretsDirName)
+}
+
+func findSecret(dirs []string, fileName string) (string, fs.FileInfo, error) {
+	for _, dir := range dirs {
+		path := filepath.Join(dir, fileName)
+		info, err := os.Stat(path)
+		if err == nil {
+			return path, info, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return path, nil, err
+		}
+	}
+	return "", nil, nil
+}
+
 func (l *LoadedConfig) useStoredSecrets() error {
 	for _, s := range l.bootstrapSecrets() {
 		if *s.target != "" {
 			continue
 		}
 
-		path := filepath.Join(l.SecretsDir(), s.fileName)
-		info, err := os.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		path, info, err := findSecret(l.secretDirs(), s.fileName)
 		if err != nil {
 			return fmt.Errorf("read %s from %s: %w", s.path, path, err)
+		}
+		if info == nil {
+			continue
 		}
 
 		content, err := os.ReadFile(path)
@@ -91,7 +127,7 @@ func (l *LoadedConfig) useStoredSecrets() error {
 	return nil
 }
 
-func (l *LoadedConfig) generateMissingSecrets() ([]GeneratedSecret, error) {
+func (l *LoadedConfig) generateMissingSecrets(set *driveset.Set) ([]GeneratedSecret, error) {
 	var generated []GeneratedSecret
 
 	for _, s := range l.bootstrapSecrets() {
@@ -104,8 +140,8 @@ func (l *LoadedConfig) generateMissingSecrets() ([]GeneratedSecret, error) {
 			return generated, fmt.Errorf("generate %s: %w", s.path, err)
 		}
 
-		path := filepath.Join(l.SecretsDir(), s.fileName)
-		if err := writeSecretFile(path, value); err != nil {
+		path, err := storeSecret(l.SecretsDir(), set, s.fileName, value)
+		if err != nil {
 			return generated, fmt.Errorf("store generated %s: %w", s.path, err)
 		}
 
@@ -115,6 +151,90 @@ func (l *LoadedConfig) generateMissingSecrets() ([]GeneratedSecret, error) {
 	}
 
 	return generated, nil
+}
+
+// secretTargets lists where generated secrets are kept: every writable drive of a drive set,
+// then the data directory, where the CLI on the server host finds the admin token.
+func secretTargets(dataSecrets string, set *driveset.Set) []string {
+	if set == nil {
+		return []string{dataSecrets}
+	}
+
+	var dirs []string
+	for _, d := range set.Drives() {
+		if d.Writable() {
+			dirs = append(dirs, driveSecretsDir(d.Path()))
+		}
+	}
+	return append(dirs, dataSecrets)
+}
+
+// storeSecret writes a generated secret to every target and returns the first path written.
+func storeSecret(dataSecrets string, set *driveset.Set, fileName, value string) (string, error) {
+	first := ""
+	var errs []error
+	for _, dir := range secretTargets(dataSecrets, set) {
+		path := filepath.Join(dir, fileName)
+		if err := writeSecretFile(path, value); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if first == "" {
+			first = path
+		}
+	}
+	if first == "" {
+		return "", fmt.Errorf("no secrets directory took %s: %w", fileName, errors.Join(errs...))
+	}
+	if len(errs) > 0 {
+		log.Warn().Err(errors.Join(errs...)).Str("file", fileName).Msg("Generated secret not written everywhere")
+	}
+	return first, nil
+}
+
+// mirrorSecrets copies every stored secret to the targets that miss it, so losing a drive or the
+// data directory loses no secret.
+func mirrorSecrets(dataSecrets string, set *driveset.Set) error {
+	dirs := secretTargets(dataSecrets, set)
+	for _, fileName := range []string{adminTokenFileName, masterKeyFileName} {
+		if err := mirrorSecret(dirs, fileName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mirrorSecret(dirs []string, fileName string) error {
+	source, info, err := findSecret(dirs, fileName)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", source, err)
+	}
+	if info == nil {
+		return nil
+	}
+
+	content, err := os.ReadFile(source)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", source, err)
+	}
+
+	for _, dir := range dirs {
+		path := filepath.Join(dir, fileName)
+		existing, err := os.ReadFile(path)
+		if err == nil {
+			if !bytes.Equal(bytes.TrimSpace(existing), bytes.TrimSpace(content)) {
+				return fmt.Errorf("%s differs from %s: keep the right one in both places", path, source)
+			}
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		if err := writeSecretFile(path, string(bytes.TrimSpace(content))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeSecretFile(path, value string) error {
