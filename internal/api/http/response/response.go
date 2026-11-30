@@ -8,6 +8,7 @@ import (
 	"github.com/sowahq/hangar/internal/cluster"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/lifecycle"
 	"github.com/sowahq/hangar/internal/service/object"
 	"github.com/sowahq/hangar/internal/service/policy"
 	"github.com/sowahq/hangar/internal/service/replication"
@@ -62,6 +63,7 @@ var serviceErrorStatuses = []statusMapping{
 		sse.ErrKMSKeyExists,
 		sse.ErrKMSKeyDisabled,
 		object.ErrRewrapRunning,
+		lifecycle.ErrRunInProgress,
 		cluster.ErrLayoutStale,
 		cluster.ErrNoLayout,
 	}},
@@ -99,6 +101,7 @@ var serviceErrorStatuses = []statusMapping{
 		sse.ErrKeyringMasterMissing,
 		sse.ErrKMSUnavailable,
 		object.ErrRewrapNotStarted,
+		lifecycle.ErrRunnerStopped,
 		replication.ErrMasterKeyMissing,
 		replication.ErrSecretKMS,
 		replication.ErrServiceStopped,

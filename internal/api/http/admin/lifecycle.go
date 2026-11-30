@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"encoding/json"
 
 	"github.com/gofiber/fiber/v2"
@@ -10,15 +9,24 @@ import (
 	"github.com/sowahq/hangar/internal/service/lifecycle"
 )
 
-func RunLifecycle(c *fiber.Ctx) error {
-	stats, err := lifecycle.Run(context.Background())
-
+func StartLifecycleRun(c *fiber.Ctx) error {
+	status, err := lifecycle.StartRun()
 	recordAdmin(c, "lifecycle.run", "system", "", err)
 
 	if err != nil {
 		return response.ServiceError(c, err)
 	}
-	return response.JSON(c, stats)
+
+	c.Status(fiber.StatusAccepted)
+	return response.JSON(c, status)
+}
+
+func GetLifecycleRun(c *fiber.Ctx) error {
+	status, err := lifecycle.CurrentRun()
+	if err != nil {
+		return response.ServiceError(c, err)
+	}
+	return response.JSON(c, status)
 }
 
 func PutBucketLifecycleAdmin(c *fiber.Ctx) error {

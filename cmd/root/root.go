@@ -376,6 +376,8 @@ func Execute() {
 					jobs.Schedule(ctx, object.StartObjectHashBackfill)
 					jobs.Schedule(ctx, storage.StartIdleMemoryRelease)
 
+					lifecycleRunner := lifecycleService.StartRunner(ctx)
+
 					rewrapper, rewrapErr := object.StartKMSRewrapper(ctx)
 					if rewrapErr != nil {
 						log.Warn().Err(rewrapErr).Msg("Failed to resume the KMS rewrap job.")
@@ -474,6 +476,7 @@ func Execute() {
 							cancel()
 							return jobs.Wait(stepCtx)
 						}},
+						{name: "lifecycle run", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, lifecycleRunner.Wait) }},
 						{name: "kms rewrap", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, rewrapper.Wait) }},
 						{name: "replication", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, replicator.Wait) }},
 						{name: "cluster runtime", run: func(stepCtx context.Context) error { return waitWithin(stepCtx, clusterRuntime.Stop) }},

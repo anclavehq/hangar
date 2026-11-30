@@ -18,11 +18,11 @@ import (
 )
 
 type Stats struct {
-	BucketsScanned            int
-	ObjectsExpired            int
-	DeleteMarkersRemoved      int
-	NoncurrentVersionsExpired int
-	MultipartsAborted         int
+	BucketsScanned            int `json:"buckets_scanned"`
+	ObjectsExpired            int `json:"objects_expired"`
+	DeleteMarkersRemoved      int `json:"delete_markers_removed"`
+	NoncurrentVersionsExpired int `json:"noncurrent_versions_expired"`
+	MultipartsAborted         int `json:"multiparts_aborted"`
 }
 
 var (

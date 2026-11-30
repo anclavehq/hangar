@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/lifecycle"
 )
 
 func (c *Client) PutBucketLifecycle(name string, cfg *bucket.LifecycleConfiguration) (*bucket.LifecycleConfiguration, error) {
@@ -48,19 +49,28 @@ func (c *Client) DeleteBucketLifecycle(name string) error {
 	return c.handleErrorResponse(resp)
 }
 
-// RunLifecycle triggers an immediate lifecycle sweep across all buckets.
-func (c *Client) RunLifecycle() (map[string]any, error) {
-	resp, err := c.doRequest("POST", "/admin/lifecycle/run", nil)
+func (c *Client) StartLifecycleRun() (*lifecycle.RunStatus, error) {
+	return c.lifecycleRunRequest("POST")
+}
+
+func (c *Client) GetLifecycleRun() (*lifecycle.RunStatus, error) {
+	return c.lifecycleRunRequest("GET")
+}
+
+func (c *Client) lifecycleRunRequest(method string) (*lifecycle.RunStatus, error) {
+	resp, err := c.doRequest(method, "/admin/lifecycle/run", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+
 	if err := c.handleErrorResponse(resp); err != nil {
 		return nil, err
 	}
-	var out map[string]any
+
+	var out lifecycle.RunStatus
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("decode: %w", err)
+		return nil, fmt.Errorf("decode lifecycle run status: %w", err)
 	}
-	return out, nil
+	return &out, nil
 }

@@ -42,9 +42,17 @@ func lifecycleCommand() *cli.Command {
 			},
 			{
 				Name:   "run",
-				Usage:  "Trigger an immediate lifecycle sweep across all buckets",
+				Usage:  "Start a lifecycle sweep across all buckets in the background",
 				Flags:  []cli.Flag{common.ServerFlag()},
 				Action: runLifecycle,
+				Subcommands: []*cli.Command{
+					{
+						Name:   "status",
+						Usage:  "Show the state of the last lifecycle sweep",
+						Flags:  []cli.Flag{common.ServerFlag()},
+						Action: lifecycleRunStatus,
+					},
+				},
 			},
 		},
 	}
@@ -53,12 +61,25 @@ func lifecycleCommand() *cli.Command {
 func runLifecycle(c *cli.Context) error {
 	apiClient := client.NewClient(c.String("server"))
 
-	out, err := apiClient.RunLifecycle()
+	status, err := apiClient.StartLifecycleRun()
 	if err != nil {
-		return fmt.Errorf("failed to run lifecycle: %w", err)
+		return fmt.Errorf("failed to start lifecycle run: %w", err)
 	}
 
-	printJSON("Lifecycle run:", out)
+	printJSON("Lifecycle run started:", status)
+
+	return nil
+}
+
+func lifecycleRunStatus(c *cli.Context) error {
+	apiClient := client.NewClient(c.String("server"))
+
+	status, err := apiClient.GetLifecycleRun()
+	if err != nil {
+		return fmt.Errorf("failed to read lifecycle run status: %w", err)
+	}
+
+	printJSON("Lifecycle run:", status)
 
 	return nil
 }
