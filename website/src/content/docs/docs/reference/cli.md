@@ -900,7 +900,7 @@ hangar replication target list photos
 
 #### replication target add
 
-Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY or the first line of stdin, never from a flag.
+Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY, else asked on the terminal without echo, else read from the first line of stdin; never from a flag.
 
 ```sh
 hangar replication target add <bucket> [flags]

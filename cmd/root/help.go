@@ -130,7 +130,7 @@ var helpTexts = map[string]helpText{
 	"lifecycle run status":      {example: "hangar lifecycle run status -o json"},
 	"replication target list":   {example: "hangar replication target list photos"},
 	"replication target add": {
-		long:    "Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY or the first line of stdin, never from a flag.",
+		long:    "Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY, else asked on the terminal without echo, else read from the first line of stdin; never from a flag.",
 		example: "HANGAR_REMOTE_SECRET_KEY=... hangar replication target add photos --endpoint https://s3.backup.example --target-bucket photos-copy --access-key AKIA...",
 	},
 	"replication target delete": {example: "hangar replication target delete photos 3f2a9c --yes"},

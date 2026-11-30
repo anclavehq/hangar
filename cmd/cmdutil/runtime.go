@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
+	"golang.org/x/term"
 
 	"github.com/sowahq/hangar/internal/client"
 )
@@ -30,14 +31,16 @@ type Options struct {
 	NoColor bool
 }
 
-// IO is where a command reads and writes; tests swap it for buffers.
+// IO is where a command reads and writes; tests swap it for buffers. ReadPassword reads a line
+// from the terminal on In without echoing it.
 type IO struct {
-	In          io.Reader
-	Out         io.Writer
-	Err         io.Writer
-	InTerminal  bool
-	ErrTerminal bool
-	Getenv      func(string) string
+	In           io.Reader
+	Out          io.Writer
+	Err          io.Writer
+	InTerminal   bool
+	ErrTerminal  bool
+	Getenv       func(string) string
+	ReadPassword func() ([]byte, error)
 }
 
 func StdIO() IO {
@@ -48,6 +51,9 @@ func StdIO() IO {
 		InTerminal:  log.IsTerminal(os.Stdin.Fd()),
 		ErrTerminal: log.IsTerminal(os.Stderr.Fd()),
 		Getenv:      os.Getenv,
+		ReadPassword: func() ([]byte, error) {
+			return term.ReadPassword(int(os.Stdin.Fd()))
+		},
 	}
 }
 
