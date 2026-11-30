@@ -1374,7 +1374,7 @@ func serveFullObject(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseRe
 		return nil
 	})
 	if !inline {
-		return c.SendStream(ioutils.NewCancelableReader(c.Context(), reader), int(m.Size))
+		return c.SendStream(ioutils.NewCancelableResponse(c.Context(), reader, c.Context().Conn()), int(m.Size))
 	}
 	if err != nil {
 		if ok, r := sseErrorResponse(c, err, "/"+name+"/"+key); ok {
@@ -1407,7 +1407,7 @@ func serveByteRange(c *fiber.Ctx, name, key string, m *storage.Metadatas, sseReq
 	c.Status(fiber.StatusPartialContent)
 
 	ctx := c.Context()
-	return c.SendStream(ioutils.NewCancelableReader(ctx, readCloserWrap(limited, cr)), int(length))
+	return c.SendStream(ioutils.NewCancelableResponse(ctx, readCloserWrap(limited, cr), ctx.Conn()), int(length))
 }
 
 func handlePutObject(c *fiber.Ctx) error {

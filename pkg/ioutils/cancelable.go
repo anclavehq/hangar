@@ -3,6 +3,7 @@ package ioutils
 import (
 	"context"
 	"io"
+	"net"
 	"sync"
 )
 
@@ -16,10 +17,11 @@ var writeToBufferPool = sync.Pool{
 }
 
 type CancelableReader struct {
-	reader io.ReadCloser
-	ctx    context.Context
-	closed bool
-	mu     sync.Mutex
+	reader    io.ReadCloser
+	ctx       context.Context
+	closed    bool
+	mu        sync.Mutex
+	stopAbort func()
 }
 
 func NewCancelableReader(ctx context.Context, reader io.ReadCloser) *CancelableReader {
@@ -28,6 +30,32 @@ func NewCancelableReader(ctx context.Context, reader io.ReadCloser) *CancelableR
 		ctx:    ctx,
 		closed: false,
 	}
+}
+
+// NewCancelableResponse wraps a response body written to conn. Once ctx is cancelled it stops
+// reading and also fails the write in progress: a client that stopped reading would otherwise
+// hold that write, and a server shutdown with it, until the progress timeout.
+//
+// It watches the Done channel itself instead of using context.AfterFunc: a fasthttp request
+// context is recycled after the response, and AfterFunc would read it from another goroutine.
+func NewCancelableResponse(ctx context.Context, reader io.ReadCloser, conn net.Conn) *CancelableReader {
+	cr := NewCancelableReader(ctx, reader)
+
+	done := ctx.Done()
+	if done == nil {
+		return cr
+	}
+
+	stop := make(chan struct{})
+	cr.stopAbort = func() { close(stop) }
+	go func() {
+		select {
+		case <-done:
+			AbortWrites(conn)
+		case <-stop:
+		}
+	}()
+	return cr
 }
 
 func (cr *CancelableReader) Read(p []byte) (n int, err error) {
@@ -54,6 +82,9 @@ func (cr *CancelableReader) Close() error {
 
 	if !cr.closed {
 		cr.closed = true
+		if cr.stopAbort != nil {
+			cr.stopAbort()
+		}
 		return cr.reader.Close()
 	}
 	return nil

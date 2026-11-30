@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 )
@@ -81,6 +82,7 @@ type progressConn struct {
 	timeouts       ConnTimeouts
 	headerDeadline atomic.Int64
 	idleDeadline   atomic.Int64
+	writesAborted  atomic.Bool
 }
 
 func (c *progressConn) armHeaderDeadline() {
@@ -125,6 +127,10 @@ func (c *progressConn) Write(p []byte) (int, error) {
 		if err := c.Conn.SetWriteDeadline(time.Now().Add(c.timeouts.Progress)); err != nil {
 			return written, err
 		}
+		// Checked after the deadline is pushed back, so an abort racing this slice still wins.
+		if c.writesAborted.Load() {
+			return written, os.ErrDeadlineExceeded
+		}
 
 		n, err := c.Conn.Write(p[written:end])
 		written += n
@@ -153,6 +159,22 @@ func (c *progressConn) SetDeadline(t time.Time) error {
 	}
 
 	return c.Conn.SetWriteDeadline(t)
+}
+
+var abortedWriteDeadline = time.Unix(1, 0)
+
+// AbortWrites fails the write in progress on conn and every later one, even on a connection
+// whose writes keep pushing their deadline back while they make progress.
+func AbortWrites(conn net.Conn) {
+	if tc, ok := conn.(*tls.Conn); ok {
+		conn = tc.NetConn()
+	}
+	if pc, ok := conn.(*progressConn); ok {
+		pc.writesAborted.Store(true)
+	}
+
+	// A connection already closed has no write left to fail.
+	_ = conn.SetWriteDeadline(abortedWriteDeadline)
 }
 
 func ReleaseHeaderDeadline(conn net.Conn) {

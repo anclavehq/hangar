@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 type closingReader struct {
@@ -175,5 +177,31 @@ func TestCancelableReaderWriteTo(t *testing.T) {
 				t.Fatalf("largest write %d bytes, want writes larger than 32 KiB", w.largestWrite)
 			}
 		})
+	}
+}
+
+func TestCancelledResponseFailsAWriteStalledOnTheClient(t *testing.T) {
+	server, _ := acceptPair(t, DefaultConnTimeouts)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cr := NewCancelableResponse(ctx, &closingReader{r: strings.NewReader("body")}, server)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := server.Write(make([]byte, 64<<20))
+		done <- err
+	}()
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("stalled write err = %v, want deadline exceeded", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancelled response still blocked on the stalled client")
+	}
+	if err := cr.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 }
