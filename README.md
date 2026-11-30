@@ -35,4 +35,4 @@ Point any S3 client at `http://127.0.0.1:9000` with the printed keys. See the [q
 
 ## License
 
-[AGPL-3.0](LICENSE)
+[Apache-2.0](LICENSE)

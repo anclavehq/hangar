@@ -55,7 +55,7 @@ jobs:
         run: |
           mkdir -p out
           base="hangar_${VERSION}_${GOOS}_${GOARCH}"
-          cp README.md LICENSE dist/
+          cp README.md LICENSE NOTICE dist/
           if [ "$GOOS" = "windows" ]; then
             (cd dist && zip -r "../out/${base}.zip" .)
           else
