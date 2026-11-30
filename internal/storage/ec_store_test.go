@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,6 +397,35 @@ func TestDriveSetDedupCompletesMissingPieces(t *testing.T) {
 	}
 	if got := len(f.pieceFiles(t, ids[0])); got != 4 {
 		t.Fatalf("piece files = %d, want 4", got)
+	}
+}
+
+func TestDriveSetDedupCompletesAChunkStoredWithAnotherEncoding(t *testing.T) {
+	f := setupDriveSet(t, 4, 1)
+
+	body := make([]byte, ecTestChunkSize)
+	rand.NewChaCha8([32]byte{1}).Read(body[112<<10:])
+
+	config.SetCompressionForTest(true)
+	t.Cleanup(func() { config.SetCompressionForTest(false) })
+	ids := mustIngest(t, body)
+	removeFile(t, f.pieceOn(t, ids[0], pieceShard, 1))
+
+	config.SetCompressionForTest(false)
+	again := mustIngest(t, body)
+	if again[0] != ids[0] {
+		t.Fatalf("dedup produced a new chunk id %s, want %s", again[0], ids[0])
+	}
+
+	health, err := f.store.Verify(context.Background(), ids[0])
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if health.Damaged {
+		t.Fatalf("health after dedup = %+v, want a whole chunk", health)
+	}
+	if got := readObject(t, ids); !bytes.Equal(got, body) {
+		t.Fatal("object read back differs")
 	}
 }
 

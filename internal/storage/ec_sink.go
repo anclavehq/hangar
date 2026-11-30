@@ -71,9 +71,10 @@ func (s *ecChunkSink) put(id string, payload []byte, release func()) error {
 	return s.write(id, kind, payload, present, release)
 }
 
-// reuse completes an identical chunk that is already stored: pieces lost since it was written
-// are written again from the payload at hand, so the object is never acknowledged on a chunk
-// below its write quorum.
+// reuse completes an identical chunk that is already stored, so the object is never
+// acknowledged on a chunk below its write quorum. Lost pieces are rebuilt from the stored
+// payload, not the one at hand: the same plaintext may have been stored with another encoding,
+// compressed or not, and shards of two encodings never decode together.
 func (s *ecChunkSink) reuse(id string, payload []byte) error {
 	kind := kindForPayload(len(payload))
 	order := s.store.placement(id)
@@ -88,11 +89,32 @@ func (s *ecChunkSink) reuse(id string, payload []byte) error {
 		return nil
 	}
 
-	if err := s.write(id, kind, payload, present, func() {}); err != nil {
+	stored, err := s.store.readStored(id)
+	if err != nil {
+		return err
+	}
+	kind = kindForPayload(len(stored))
+	present = s.store.presentPieces(id, order, kind)
+
+	if err := s.write(id, kind, stored, present, func() {}); err != nil {
 		return err
 	}
 	s.pending.Wait()
 	return s.firstErr()
+}
+
+func (s *LocalECChunkStore) readStored(id string) ([]byte, error) {
+	rc, err := s.OpenRaw(id)
+	if err != nil {
+		return nil, fmt.Errorf("open stored chunk %s: %w", id, err)
+	}
+	defer rc.Close()
+
+	stored, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read stored chunk %s: %w", id, err)
+	}
+	return stored, nil
 }
 
 func (s *ecChunkSink) write(id string, kind pieceKind, payload []byte, present []bool, release func()) error {
