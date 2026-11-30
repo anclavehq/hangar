@@ -127,6 +127,7 @@ While rules exist, suspending versioning on the source bucket is refused with `4
 ### Encryption
 
 - SSE-S3 and SSE-KMS versions are decrypted on the source and sent over the connection to the target with `x-amz-server-side-encryption: AES256`, so the target encrypts them at rest with its own key. With `SseKmsEncryptedObjects` enabled, SSE-KMS versions are sent as `aws:kms` with the same key id, which the target must have.
+- The target must therefore support SSE-S3: MinIO and RustFS need a KMS or an SSE master key configured. A target that refuses server-side encryption leaves those versions `FAILED`, with its answer in `last_error`, and the other versions keep replicating.
 - SSE-C versions are not replicated: the source does not keep the customer key. They are marked `FAILED` and counted in `skipped_ssec`.
 - Use an `https` endpoint when the data must stay encrypted in transit.
 
@@ -151,8 +152,9 @@ Other S3 stores (AWS S3, MinIO, RustFS) ignore those headers and give each versi
 
 - Hangar records each change together with the write itself. An acknowledged write is never forgotten, even across a crash or restart; changes made while a target is unreachable wait on disk and are sent once it is back.
 - A version is marked `COMPLETED` only after the target acknowledged it. Sends are checked against the source at send time: a version deleted in the meantime is skipped.
-- Connection errors, `403`, `408`, `429` and `5xx` answers are retried with a backoff that doubles from 1 second up to 5 minutes. Other `4xx` answers will not change on retry: the version is marked `FAILED` and the next versions are sent.
-- A permanent version deletion that a rule replicates is recorded together with the deletion itself, and stays pending for the target until the target answers `2xx`, `404` or `400`. Failures are retried like versions: transient errors with the backoff above, other `4xx` answers by the heal pass.
+- Connection errors, `403`, `408`, `429` and `5xx` answers are retried with a backoff that doubles from 1 second up to 5 minutes. Other `4xx` answers, `501` and `505` will not change on retry: the version is marked `FAILED` and the next versions are sent.
+- A change that a target keeps failing while it accepts other changes is left to the heal pass after 5 attempts, so one object does not hold up the others: the version stays `FAILED`, or the deletion pending. While the target accepts nothing, as during an outage, every change stays queued and is sent in order once it is back.
+- A permanent version deletion that a rule replicates is recorded together with the deletion itself, and stays pending for the target until the target answers `2xx`, `404` or `400`. Failures are retried like versions: transient errors with the backoff above, other `4xx`, `501` and `505` answers by the heal pass.
 - Each target keeps up to `[replication] queue_limit` changes waiting (1,000,000 by default). During a long outage, the oldest changes past the limit are dropped from the queue; the versions they describe stay `PENDING`, the version deletions stay pending, and the heal pass sends them.
 - Replication pauses while the server is refusing uploads with `503 SlowDown`, and resumes when the load drops.
 - A bucket without replication rules records nothing and costs nothing: no queue, no heal pass.
