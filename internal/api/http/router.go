@@ -71,9 +71,10 @@ func Router() *fiber.App {
 		}))
 	}
 
+	adminAuth := middleware.NewAdminAuth()
 	router.Get("/status", handlers.Status)
 
-	adminGroup := router.Group("/admin", middleware.RequireAdminToken(), middleware.LimitBody(middleware.MaxJSONBodyBytes))
+	adminGroup := router.Group("/admin", adminAuth.Require(), middleware.LimitBody(middleware.MaxJSONBodyBytes))
 	adminGroup.Get("/buckets", admin.ListBuckets)
 	adminGroup.Put("/buckets/:bucket", admin.CreateBucket)
 	adminGroup.Get("/buckets/:bucket", admin.GetBucket)

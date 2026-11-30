@@ -3,38 +3,86 @@ package middleware
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/gofiber/fiber/v2"
 )
 
-// RequireAdminToken guards the admin API with a bearer token. When no token is
-// configured the admin API is denied, unless the operator explicitly opts into
-// an unauthenticated admin plane via allow_unauthenticated_admin.
-func RequireAdminToken() fiber.Handler {
+type adminCheck int
+
+const (
+	adminGranted adminCheck = iota
+	adminDisabled
+	adminMissingCredentials
+	adminDenied
+	adminThrottled
+)
+
+type AdminAuth struct {
+	failures *authFailureLimiter
+}
+
+func NewAdminAuth() *AdminAuth {
+	return &AdminAuth{failures: newAuthFailureLimiter(time.Now)}
+}
+
+func (a *AdminAuth) Require() fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		token := config.AdminToken()
-		if token == "" {
-			if config.AllowUnauthenticatedAdmin() {
-				return c.Next()
-			}
+		switch check, retryAfter := a.check(c); check {
+		case adminGranted:
+			return c.Next()
+		case adminDisabled:
 			return response.Error(c, fiber.StatusServiceUnavailable, "Admin API disabled: no admin token configured")
-		}
-
-		authHeader := c.Get("Authorization")
-		if !strings.HasPrefix(authHeader, "Bearer ") {
+		case adminMissingCredentials:
 			return response.Error(c, fiber.StatusUnauthorized, "Missing or invalid Authorization header")
-		}
-
-		raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		if !tokensEqual(raw, token) {
+		case adminThrottled:
+			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
+			return response.Error(c, fiber.StatusTooManyRequests, "Too many failed authentication attempts")
+		default:
 			return response.Error(c, fiber.StatusUnauthorized, "Unauthorized")
 		}
-
-		return c.Next()
 	}
+}
+
+func (a *AdminAuth) Granted(c *fiber.Ctx) bool {
+	check, _ := a.check(c)
+	return check == adminGranted
+}
+
+func (a *AdminAuth) check(c *fiber.Ctx) (adminCheck, time.Duration) {
+	token := config.AdminToken()
+	if token == "" {
+		if config.AllowUnauthenticatedAdmin() {
+			return adminGranted, 0
+		}
+		return adminDisabled, 0
+	}
+
+	authHeader := c.Get(fiber.HeaderAuthorization)
+	if authHeader == "" {
+		return adminMissingCredentials, 0
+	}
+
+	ip := c.IP()
+	if retryAfter := a.failures.blockedFor(ip); retryAfter > 0 {
+		return adminThrottled, retryAfter
+	}
+
+	raw, isBearer := strings.CutPrefix(authHeader, "Bearer ")
+	if isBearer && tokensEqual(strings.TrimSpace(raw), token) {
+		return adminGranted, 0
+	}
+
+	a.failures.recordFailure(ip)
+	if !isBearer {
+		return adminMissingCredentials, 0
+	}
+	return adminDenied, 0
 }
 
 func tokensEqual(got, want string) bool {

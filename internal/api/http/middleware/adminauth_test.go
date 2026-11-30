@@ -67,7 +67,7 @@ func TestRequireAdminToken(t *testing.T) {
 			})
 
 			app := fiber.New(fiber.Config{ErrorHandler: response.ErrorHandler})
-			app.Get("/admin/ping", RequireAdminToken(), func(c *fiber.Ctx) error {
+			app.Get("/admin/ping", NewAdminAuth().Require(), func(c *fiber.Ctx) error {
 				return c.SendStatus(fiber.StatusOK)
 			})
 
