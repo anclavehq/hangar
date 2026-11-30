@@ -494,6 +494,19 @@ func (s *LocalECChunkStore) presentPieces(id string, order []int, kind pieceKind
 	return present
 }
 
+// validPieces reads every piece of a chunk and reports the ones whose frame and checksum hold.
+func (s *LocalECChunkStore) validPieces(id string, order []int, kind pieceKind) []bool {
+	set := s.newPieceSet(kind)
+	s.readPieces(id, order, set, indexRange(0, s.pieceCount(kind)))
+	defer set.release()
+
+	valid := make([]bool, len(set.status))
+	for i, st := range set.status {
+		valid[i] = st == pieceValid
+	}
+	return valid
+}
+
 func countTrue(flags []bool) int {
 	n := 0
 	for _, f := range flags {

@@ -80,7 +80,7 @@ func (s *LocalECChunkStore) migrateChunk(id string) (bool, error) {
 
 	kind := kindForPayload(len(payload))
 	order := s.placement(id)
-	present := s.presentPieces(id, order, kind)
+	present := s.validPieces(id, order, kind)
 
 	sink := newECChunkSink(s)
 	if err := sink.write(id, kind, payload, slices.Clone(present), func() {}); err != nil {
@@ -89,7 +89,7 @@ func (s *LocalECChunkStore) migrateChunk(id string) (bool, error) {
 	if err := sink.flush(); err != nil {
 		return false, errors.Join(err, s.removeNewPieces(id, order, kind, present))
 	}
-	if countTrue(s.presentPieces(id, order, kind)) < s.pieceCount(kind) {
+	if countTrue(s.validPieces(id, order, kind)) < s.pieceCount(kind) {
 		return false, nil
 	}
 

@@ -705,3 +705,26 @@ func TestSpaceChecksFollowASingleConfiguredDrive(t *testing.T) {
 		t.Fatalf("Check with the drive gone = %v, want ErrDrivesUnavailable", err)
 	}
 }
+
+func TestDriveSetDedupDoesNotCountACorruptPieceAsDurable(t *testing.T) {
+	f := setupDriveSet(t, 4, 2)
+	body := ecTestBody(ecTestChunkSize, 83)
+	ids := mustIngest(t, body)
+	id := ids[0]
+	order := f.store.placement(id)
+
+	flipByte(t, f.pieceOn(t, id, pieceShard, 0), 100)
+	f.takeDriveAway(t, order[1])
+	f.store.set.Probe()
+
+	if _, err := ingestAll(t, body); err != nil {
+		t.Fatalf("ingest again: %v", err)
+	}
+
+	pc, status := f.store.readPiece(order[0], id, pieceShard, 0)
+	putPieceBuf(pc.buf)
+	if status != pieceValid {
+		t.Fatalf("corrupt piece status after dedup = %d, want it rewritten", status)
+	}
+	assertDegraded(t, 1)
+}

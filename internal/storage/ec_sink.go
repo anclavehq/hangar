@@ -72,13 +72,14 @@ func (s *ecChunkSink) put(id string, payload []byte, release func()) error {
 }
 
 // reuse completes an identical chunk that is already stored, so the object is never
-// acknowledged on a chunk below its write quorum. Lost pieces are rebuilt from the stored
+// acknowledged on a chunk below its write quorum. Only pieces whose checksum holds count as
+// durable; the others are written again. Lost pieces are rebuilt from the stored
 // payload, not the one at hand: the same plaintext may have been stored with another encoding,
 // compressed or not, and shards of two encodings never decode together.
 func (s *ecChunkSink) reuse(id string, payload []byte) error {
 	kind := kindForPayload(len(payload))
 	order := s.store.placement(id)
-	present := s.store.presentPieces(id, order, kind)
+	present := s.store.validPieces(id, order, kind)
 
 	if countTrue(present) == len(present) {
 		s.mu.Lock()
@@ -94,7 +95,7 @@ func (s *ecChunkSink) reuse(id string, payload []byte) error {
 		return err
 	}
 	kind = kindForPayload(len(stored))
-	present = s.store.presentPieces(id, order, kind)
+	present = s.store.validPieces(id, order, kind)
 
 	if err := s.write(id, kind, stored, present, func() {}); err != nil {
 		return err
