@@ -1,11 +1,15 @@
 package replication
 
 import (
+	"context"
 	"sync"
 	"time"
 )
 
-const giveUpAttempts = 5
+const (
+	giveUpAttempts = 5
+	probeTimeout   = 5 * time.Second
+)
 
 // recordedFailure is a transient send failure already recorded on the source, so the heal pass
 // resends the change if the stream gives up on it.
@@ -23,20 +27,31 @@ type failingRecord struct {
 	attempts     int
 }
 
+type retryVerdict int
+
+const (
+	keepRetrying retryVerdict = iota
+	leaveToHeal
+	probeTarget
+)
+
 // retryTracker tells a target that keeps failing one change from a target that is down: the
-// stream gives up on a change only once the target accepted another send after the change first
-// failed, so an outage keeps every change queued in order.
+// stream gives up on a change only when the target proved alive, by accepting another send or
+// answering a probe, after the change first failed and before its last attempt started. An outage
+// keeps every change queued in order.
 type retryTracker struct {
-	mu          sync.Mutex
-	limit       int
-	lastSuccess time.Time
-	failing     map[uint64]failingRecord
+	mu         sync.Mutex
+	limit      int
+	probeEvery time.Duration
+	aliveAt    time.Time
+	probedAt   time.Time
+	failing    map[uint64]failingRecord
 }
 
 func (r *retryTracker) succeeded(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.lastSuccess = now
+	r.aliveAt = now
 }
 
 func (r *retryTracker) settled(seq uint64) {
@@ -45,7 +60,7 @@ func (r *retryTracker) settled(seq uint64) {
 	delete(r.failing, seq)
 }
 
-func (r *retryTracker) giveUp(seq uint64, now time.Time) bool {
+func (r *retryTracker) failed(seq uint64, started, now time.Time) retryVerdict {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -56,13 +71,20 @@ func (r *retryTracker) giveUp(seq uint64, now time.Time) bool {
 	}
 	rec.attempts++
 	rec.lastFailure = now
-
-	if rec.attempts >= giveUpAttempts && r.lastSuccess.After(rec.firstFailure) {
-		delete(r.failing, seq)
-		return true
-	}
 	r.failing[seq] = rec
-	return false
+
+	switch {
+	case rec.attempts < giveUpAttempts:
+		return keepRetrying
+	case r.aliveAt.After(rec.firstFailure) && r.aliveAt.Before(started):
+		delete(r.failing, seq)
+		return leaveToHeal
+	case r.aliveAt.After(started), now.Sub(r.probedAt) < r.probeEvery:
+		return keepRetrying
+	default:
+		r.probedAt = now
+		return probeTarget
+	}
 }
 
 // makeRoomLocked bounds the map to one entry per delivery lane: a change the consumer stopped
@@ -89,5 +111,23 @@ func (r *retryTracker) reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.failing = nil
-	r.lastSuccess = time.Time{}
+	r.aliveAt, r.probedAt = time.Time{}, time.Time{}
+}
+
+func (st *stream) giveUp(ctx context.Context, seq uint64, started time.Time) bool {
+	switch st.retries.failed(seq, started, time.Now()) {
+	case leaveToHeal:
+		return true
+	case probeTarget:
+		if st.targetAnswers(ctx) {
+			st.retries.succeeded(time.Now())
+		}
+	}
+	return false
+}
+
+func (st *stream) targetAnswers(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	return st.conn().headBucket(ctx) == nil
 }

@@ -28,13 +28,14 @@ var (
 var errSSECSkipped = errors.New("objects encrypted with a customer key (SSE-C) cannot be replicated")
 
 func (st *stream) Deliver(ctx context.Context, rec events.Record) error {
+	started := time.Now()
 	err := st.deliver(ctx, rec)
 
 	var recorded *recordedFailure
 	switch {
 	case err == nil || errors.Is(err, events.ErrSkip):
 		st.retries.settled(rec.Sequence)
-	case errors.As(err, &recorded) && st.retries.giveUp(rec.Sequence, time.Now()):
+	case errors.As(err, &recorded) && st.giveUp(ctx, rec.Sequence, started):
 		log.Warn().Err(err).Str("consumer", st.name).Str("key", rec.Key).Str("version", rec.VersionID).Msg("replication target keeps failing this change, left for the heal pass")
 		return events.ErrSkip
 	}

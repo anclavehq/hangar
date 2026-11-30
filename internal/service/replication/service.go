@@ -363,6 +363,7 @@ func newStream(svc *Service, name, bucketName string, target bucket.RemoteTarget
 	st := &stream{svc: svc, name: name, bucket: bucketName, target: target, sub: sub}
 	st.resync.stream = st
 	st.retries.limit = svc.cfg.Concurrency
+	st.retries.probeEvery = svc.firstBackoff()
 	return st
 }
 

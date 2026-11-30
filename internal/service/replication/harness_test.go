@@ -72,6 +72,10 @@ func (p *targetProxy) headsOf(key string) int {
 	return p.heads[key]
 }
 
+func (p *targetProxy) bucketHeads() int {
+	return p.headsOf("")
+}
+
 func (p *targetProxy) deletesOf(key string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -169,8 +173,10 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.heads, key)
 		case key != "" && r.Method == http.MethodDelete:
 			proxy.count(proxy.deletes, key)
+		case key == "" && r.Method == http.MethodHead:
+			proxy.count(proxy.heads, "")
 		}
-		if key != "" && proxy.down.Load() {
+		if proxy.down.Load() {
 			http.Error(w, "target down", http.StatusServiceUnavailable)
 			return
 		}

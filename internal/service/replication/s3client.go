@@ -278,6 +278,15 @@ func (c *s3Client) bucketVersioning(ctx context.Context) (string, error) {
 	return out.Status, nil
 }
 
+func (c *s3Client) headBucket(ctx context.Context) error {
+	resp, err := c.do(ctx, objectRequest{method: http.MethodHead})
+	if err != nil {
+		return err
+	}
+	drain(resp)
+	return nil
+}
+
 func (c *s3Client) putObject(ctx context.Context, key string, body io.Reader, size int64, headers http.Header) (string, error) {
 	resp, err := c.do(ctx, objectRequest{method: http.MethodPut, key: key, headers: headers, body: body, size: size})
 	if err != nil {
