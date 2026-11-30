@@ -27,7 +27,10 @@ var (
 	ErrNotMounted      = errors.New("drive is not on a disk of its own")
 )
 
-var lookupDevice = deviceOf
+var (
+	lookupDevice = deviceOf
+	storeFormat  = writeFormat
+)
 
 type State int32
 
@@ -454,15 +457,26 @@ func (s *Set) Replace(path string) (int, error) {
 		return 0, err
 	}
 
-	previous := d.State()
+	before := s.snapshot(d)
 	if err := s.claim(d); err != nil {
 		s.mu.Unlock()
 		return 0, err
 	}
-	if err := s.publishFormats(); err != nil {
-		d.setState(previous)
+
+	if err := storeFormat(path, s.formatFor(d.Index)); err != nil {
+		s.restore(d, before)
+		err = fmt.Errorf("format replacement drive %d at %s: %w", d.Index, path, err)
+		if cleanErr := os.RemoveAll(filepath.Join(path, SystemDirName)); cleanErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove partial format of %s: %w", path, cleanErr))
+		}
 		s.mu.Unlock()
-		return 0, fmt.Errorf("format replacement drive %d at %s: %w", d.Index, path, err)
+		return 0, err
+	}
+
+	// The replacement carries the new membership from here on, so it is never undone: a drive
+	// that missed it gets it when the set is next opened.
+	if err := s.publishFormats(); err != nil {
+		log.Warn().Err(err).Int("drive", d.Index).Msg("Replacement recorded, but not on every drive yet")
 	}
 	d.errors.Store(0)
 	d.lastErr.Store(nil)
@@ -475,13 +489,36 @@ func (s *Set) Replace(path string) (int, error) {
 	return d.Index, nil
 }
 
+type membership struct {
+	id         string
+	members    []string
+	refilling  []string
+	generation uint64
+	state      State
+}
+
+func (s *Set) snapshot(d *Drive) membership {
+	return membership{id: d.ID(), members: slices.Clone(s.members), refilling: slices.Clone(s.refilling), generation: s.generation, state: d.State()}
+}
+
+func (s *Set) restore(d *Drive, m membership) {
+	d.mu.Lock()
+	d.id = m.id
+	d.mu.Unlock()
+
+	s.members = m.members
+	s.refilling = m.refilling
+	s.generation = m.generation
+	d.setState(m.state)
+}
+
 func (s *Set) publishFormats() error {
 	var errs []error
 	for _, d := range s.drives {
 		if !d.Writable() {
 			continue
 		}
-		if err := writeFormat(d.Path, s.formatFor(d.Index)); err != nil {
+		if err := storeFormat(d.Path, s.formatFor(d.Index)); err != nil {
 			errs = append(errs, fmt.Errorf("write format of drive %d (%s): %w", d.Index, d.Path, err))
 		}
 	}

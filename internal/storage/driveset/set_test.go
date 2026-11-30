@@ -581,3 +581,73 @@ func TestRefillPendingSurvivesAnOfflineBlip(t *testing.T) {
 		t.Fatal("the returning drive did not ask for its refill")
 	}
 }
+
+func failFormatWrites(t *testing.T, failing string) {
+	t.Helper()
+
+	original := storeFormat
+	storeFormat = func(root string, f Format) error {
+		if root != failing {
+			return original(root, f)
+		}
+		if err := os.MkdirAll(filepath.Join(root, SystemDirName), 0o755); err != nil {
+			return err
+		}
+		return syscall.ENOSPC
+	}
+	t.Cleanup(func() { storeFormat = original })
+}
+
+func TestReplaceRollsBackWhenTheNewDriveCannotBeFormatted(t *testing.T) {
+	paths := drivePaths(t, 4)
+	mustOpen(t, paths, 1)
+	wipeDrive(t, mustOpen(t, paths, 1), paths[1])
+
+	s := mustOpen(t, paths, 1)
+	oldID := s.Drive(1).ID()
+	oldGeneration := s.generation
+
+	failFormatWrites(t, paths[1])
+	if _, err := s.Replace(paths[1]); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("Replace err = %v, want ENOSPC", err)
+	}
+
+	if d := s.Drive(1); d.State() != StateMissing || d.ID() != oldID {
+		t.Fatalf("drive after failed replace = %s %s, want missing %s", d.State(), d.ID(), oldID)
+	}
+	if s.members[1] != oldID || s.generation != oldGeneration || len(s.refilling) != 0 {
+		t.Fatalf("membership after failed replace = %v gen %d refilling %v", s.members, s.generation, s.refilling)
+	}
+	if found := inspect(paths[1]); found.kind != kindEmpty {
+		t.Fatalf("new drive after failed replace is %v, want empty", found.kind)
+	}
+
+	storeFormat = writeFormat
+	if _, err := s.Replace(paths[1]); err != nil {
+		t.Fatalf("Replace after the failure cleared: %v", err)
+	}
+}
+
+func TestReplaceSucceedsWhenAnotherDriveMissesTheNewFormat(t *testing.T) {
+	paths := drivePaths(t, 4)
+	mustOpen(t, paths, 1)
+	wipeDrive(t, mustOpen(t, paths, 1), paths[1])
+
+	s := mustOpen(t, paths, 1)
+	failFormatWrites(t, paths[3])
+	if _, err := s.Replace(paths[1]); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	if state := s.Drive(1).State(); state != StateHealing {
+		t.Fatalf("replacement state = %s, want healing", state)
+	}
+
+	storeFormat = writeFormat
+	again := mustOpen(t, paths, 1)
+	if state := again.Drive(1).State(); state != StateHealing {
+		t.Fatalf("replacement state after restart = %s, want healing", state)
+	}
+	if again.Drive(1).ID() != s.Drive(1).ID() {
+		t.Fatal("restart lost the replacement's identity")
+	}
+}
