@@ -39,6 +39,11 @@ var (
 
 	multipartInflight prometheus.Gauge
 
+	driveOnline      *prometheus.GaugeVec
+	driveFreeBytes   *prometheus.GaugeVec
+	driveTotalBytes  *prometheus.GaugeVec
+	ecDegradedChunks prometheus.Gauge
+
 	notifyBacklog       *prometheus.GaugeVec
 	notifyOldestPending *prometheus.GaugeVec
 
@@ -162,6 +167,23 @@ func Init() {
 			Name: "node_max_bytes", Help: "Configured node max bytes (0 = unlimited).",
 		})
 
+		driveOnline = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Name: "drive_online",
+			Help: "1 when the drive of the drive set is online, 0 when it is offline or being refilled.",
+		}, []string{"drive"})
+		driveFreeBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Name: "drive_free_bytes",
+			Help: "Free bytes on the filesystem of a drive of the drive set.",
+		}, []string{"drive"})
+		driveTotalBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "hangar", Name: "drive_total_bytes",
+			Help: "Total bytes on the filesystem of a drive of the drive set.",
+		}, []string{"drive"})
+		ecDegradedChunks = prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "hangar", Subsystem: "ec",
+			Name: "degraded_chunks", Help: "Chunks stored with missing pieces, waiting for the healer.",
+		})
+
 		multipartInflight = prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "hangar",
 			Name:      "multipart_inflight",
@@ -246,6 +268,7 @@ func Init() {
 			scrubMissingFiles, scrubDanglingRefs, scrubBytesScanned,
 			diskFreeBytes, diskTotalBytes, nodeUsedBytes, nodeMaxBytesGauge,
 			multipartInflight,
+			driveOnline, driveFreeBytes, driveTotalBytes, ecDegradedChunks,
 			notifyBacklog, notifyOldestPending,
 			replicationBacklog, replicationOldestPending, replicationPendingDeletes, replicationCompleted, replicationFailed, replicationSkippedSSEC, replicationBytesSent,
 			clusterViewVersion, clusterLayoutVersion, clusterAlivePeers, clusterTotalPeers,
@@ -341,6 +364,34 @@ func ObserveDisk(free, total, nodeUsed, nodeMax int64) {
 		nodeUsedBytes.Set(float64(nodeUsed))
 	}
 	nodeMaxBytesGauge.Set(float64(nodeMax))
+}
+
+type DriveSample struct {
+	Index      int
+	Online     bool
+	FreeBytes  int64
+	TotalBytes int64
+}
+
+func ObserveDrives(drives []DriveSample, degraded int64) {
+	Init()
+	for _, d := range drives {
+		label := strconv.Itoa(d.Index)
+
+		online := 0.0
+		if d.Online {
+			online = 1
+		}
+		driveOnline.WithLabelValues(label).Set(online)
+
+		if d.FreeBytes >= 0 {
+			driveFreeBytes.WithLabelValues(label).Set(float64(d.FreeBytes))
+		}
+		if d.TotalBytes >= 0 {
+			driveTotalBytes.WithLabelValues(label).Set(float64(d.TotalBytes))
+		}
+	}
+	ecDegradedChunks.Set(float64(degraded))
 }
 
 func MultipartInflightInc() {

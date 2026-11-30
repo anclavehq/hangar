@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/gc"
+	"github.com/sowahq/hangar/internal/storage"
+	"github.com/sowahq/hangar/internal/storage/driveset"
 	"github.com/sowahq/hangar/internal/version"
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
@@ -81,9 +84,36 @@ func checkHealth() healthReport {
 		report.checks = append(report.checks, healthCheck{Name: "disk_free", OK: true})
 	}
 
+	if driveSet, ok := storage.ActiveChunkBackend().(*storage.LocalECChunkStore); ok {
+		report.checkDrives(driveSet)
+	}
+
 	report.checks = append(report.checks, healthCheck{Name: "gc", OK: true})
 
 	return report
+}
+
+// checkDrives flags any drive that is not online, but only degrades the node once too few drives
+// remain to acknowledge a write.
+func (r *healthReport) checkDrives(store *storage.LocalECChunkStore) {
+	set := store.DriveSet()
+
+	online := 0
+	for _, d := range set.Drives() {
+		if d.State() == driveset.StateOnline {
+			online++
+		}
+	}
+
+	check := healthCheck{Name: "drives", OK: online == set.Total()}
+	if !check.OK {
+		check.Detail = fmt.Sprintf("%d of %d drives online", online, set.Total())
+	}
+	if set.WritableCount() < set.Data+1 {
+		r.status = statusDegraded
+		check.Detail = fmt.Sprintf("%d of %d drives writable, %d needed to store data", set.WritableCount(), set.Total(), set.Data+1)
+	}
+	r.checks = append(r.checks, check)
 }
 
 func detailedStatus(c *fiber.Ctx, report healthReport) error {
@@ -100,6 +130,8 @@ func detailedStatus(c *fiber.Ctx, report healthReport) error {
 		"disk_free_bytes": report.diskFree,
 		"gc_last_tick":    gcStr,
 		"checks":          report.checks,
+		"drives":          storage.ActiveChunkBackend().Drives(),
+		"degraded_chunks": storage.DegradedChunks(),
 		"go_version":      runtime.Version(),
 		"version":         version.String(),
 	})
