@@ -69,6 +69,17 @@ Sampled every 30 seconds. See [Disk safeguards](/docs/operate/disk-safeguards/).
 | `hangar_disk_node_used_bytes` | gauge | Size of `data_directory`, when `node_max_bytes` is set. |
 | `hangar_disk_node_max_bytes` | gauge | Configured `node_max_bytes`. `0` means no cap. |
 
+### Drives
+
+Sampled every 30 seconds on a node with a [drive set](/docs/operate/drives/). `drive` is the drive index shown by `hangar storage status`.
+
+| Name | Type | Meaning |
+|---|---|---|
+| `hangar_drive_online{drive}` | gauge | `1` when the drive is online, `0` when it is offline or being refilled. |
+| `hangar_drive_free_bytes{drive}` | gauge | Free bytes on the drive's filesystem. |
+| `hangar_drive_total_bytes{drive}` | gauge | Size of the drive's filesystem. |
+| `hangar_ec_degraded_chunks` | gauge | Chunks stored with shards missing, waiting for the healer. |
+
 ### Notifications
 
 Published when at least one `[[notify.webhook]]` is configured, sampled every 15 seconds. See [Event notifications](/docs/s3/event-notifications/).
@@ -112,6 +123,8 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 
 - `increase(hangar_scrub_corrupted_total[1d]) > 0`: bit rot or a failing disk.
 - `hangar_scrub_missing_files > 0`: objects whose data is gone.
+- `min(hangar_drive_online) == 0`: a drive of the drive set is offline or being refilled. `hangar storage status` shows its last error.
+- `hangar_ec_degraded_chunks > 0` for more than an hour: shards wait for a drive that does not come back. Replace it.
 - `hangar_disk_free_bytes` projected to fall under your `min_free_bytes` within the hour, for example with `predict_linear(hangar_disk_free_bytes[6h], 3600) < 5368709120`.
 - `rate(hangar_requests_total{status=~"5.."}[5m]) > 0` sustained.
 - `histogram_quantile(0.99, sum(rate(hangar_request_duration_seconds_bucket[5m])) by (le, api))` above your latency objective.

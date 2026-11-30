@@ -34,7 +34,9 @@ Hangar checks the safeguards when an upload or copy starts, using its declared s
 - **`min_free_pct`**: free space after the write must stay at or above this share of the filesystem.
 - **`node_max_bytes`**: the size of `data_directory` after the write must stay at or below this value. Hangar measures the directory in the background, at most once an hour, and adds and subtracts the bytes it writes and deletes in between. Until the first measurement finishes after startup, this check lets uploads through.
 
-When a check fails, the S3 API answers `507 InsufficientStorage`. Data already written for the refused upload is released and reclaimed by the next garbage collection.
+On a node with a [drive set](/docs/operate/drives/), `min_free_bytes` and `min_free_pct` apply to each drive, against its share of the write: the write plus its parity, spread over every drive. The upload goes through when at least `k + 1` drives have room. The built-in reserve stays on the filesystem of `data_directory`, which holds the metadata store, and `node_max_bytes` caps the data directory and the drives together, parity included.
+
+When a check fails, the S3 API answers `507 InsufficientStorage`. When drives are missing rather than full, so that fewer than `k + 1` drives answer, it answers `503 ServiceUnavailable` instead. Data already written for the refused upload is released and reclaimed by the next garbage collection.
 
 ## Which one to use
 

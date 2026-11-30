@@ -31,6 +31,7 @@ The command prints a report, here with `-o json`:
   "BytesScanned": 9842710334,
   "Corrupted": 0,
   "Quarantined": 0,
+  "Repaired": 0,
   "MissingFiles": 0,
   "DanglingRefs": 0,
   "ShardsSkipped": 0,
@@ -45,6 +46,7 @@ The command prints a report, here with `-o json`:
 | `BytesScanned` | Bytes read from disk. |
 | `Corrupted` | Chunks whose content no longer matches their checksum. |
 | `Quarantined` | Corrupt chunks moved to quarantine. Stays `0` with `--dry-run`. |
+| `Repaired` | Damaged chunks of a [drive set](/docs/operate/drives/) rebuilt from their other shards. Stays `0` with `--dry-run`. |
 | `MissingFiles` | Chunks referenced by an object but absent from disk. |
 | `DanglingRefs` | Object references that are malformed. |
 | `ShardsSkipped` | Erasure-coded shards skipped. In cluster mode, check those with [deep-scrub](/docs/cluster/operations/#check-erasure-coded-data). |
@@ -52,9 +54,13 @@ The command prints a report, here with `-o json`:
 
 Chunks that an upload in progress is writing are skipped.
 
+## Drive sets
+
+On a node with [several drives](/docs/operate/drives/), the scrub reads every shard of every chunk and checks both its own checksum and the rebuilt chunk. A chunk with a missing or damaged shard counts as `Corrupted`; when enough valid shards are left, the scrub rewrites the bad ones in place and counts the chunk as `Repaired`. Only a chunk with fewer than `k` valid shards is quarantined. Shards on an offline drive are left to the healer.
+
 ## Quarantine
 
-A corrupt chunk is moved, not deleted, into a `.corrupted` directory under `data_directory`. Objects that use it fail to download until you restore it. Recover the data from a [backup](/docs/operate/backup-restore/), then delete the quarantine directory once you no longer need its content.
+A corrupt chunk is moved, not deleted, into a `.corrupted` directory under the chunks directory: `<data_directory>/chunks/.corrupted`, or `<drive>/chunks/.corrupted` on each drive of a drive set. Objects that use it fail to download until you restore it. Recover the data from a [backup](/docs/operate/backup-restore/), then delete the quarantine directory once you no longer need its content.
 
 ## Run on a schedule
 

@@ -36,7 +36,7 @@ Every error is JSON with the shape `{"error": "<message>", "code": "<code>"}`. T
 | `403` | `PublicAccessBlocked`, `Forbidden` |
 | `404` | `BucketNotFound`, `AccessKeyNotFound`, `KMSKeyNotFound`, `RemoteTargetNotFound`, `NoReplicationStream` (no enabled rule sends to the target), `LayoutNotFound`, `NodeNotInLayout`, `NoLayout`, `NotFound` (unknown route). An unset bucket setting answers `NoSuchBucketPolicy`, `NoSuchPublicAccessBlock`, `NoSuchCORSConfiguration`, `NoSuchEncryptionConfiguration`, `NoSuchLifecycleConfiguration`, `NoSuchLoggingConfiguration`, `NoSuchObjectLockConfiguration`, `NoSuchReplicationConfiguration`, `NoSuchTagSet` or `NoSuchWebsiteConfiguration` |
 | `405` | `MethodNotAllowed` |
-| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `Conflict` |
+| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `NoDriveSet` (the node keeps its chunks in a single directory), `Conflict` |
 | `413` | `EntityTooLarge` |
 | `429` | `TooManyRequests` |
 | `500` | `InternalError` |
@@ -59,7 +59,7 @@ Failed authentication is limited on its own, whatever `[rate_limit]` says: after
 
 `/healthz` is the liveness probe used by `hangar healthcheck` and the Docker image.
 
-`/status` runs the health checks for every caller. Without the admin token, it answers `200` with `{"status":"ok","version":"..."}`, or `503` with `{"status":"degraded","version":"..."}` when a check fails, without saying which one, so an unauthenticated monitor can alert on it. With `Authorization: Bearer <admin token>` (or when the admin API runs without a token, see below), it returns the health report: `status` is `ok`, or `degraded` when the database or the data directory is unavailable, with `db`, `data_dir_ok`, `disk_free_bytes`, `gc_last_tick`, `go_version`, `version` and a `checks` list, always with `200`.
+`/status` runs the health checks for every caller. Without the admin token, it answers `200` with `{"status":"ok","version":"..."}`, or `503` with `{"status":"degraded","version":"..."}` when a check fails, without saying which one, so an unauthenticated monitor can alert on it. With `Authorization: Bearer <admin token>` (or when the admin API runs without a token, see below), it returns the health report: `status` is `ok`, or `degraded` when the database or the data directory is unavailable, or when too few drives of a [drive set](/docs/operate/drives/) remain to accept writes, with `db`, `data_dir_ok`, `disk_free_bytes`, `gc_last_tick`, `drives`, `degraded_chunks`, `go_version`, `version` and a `checks` list, always with `200`. On a drive set, `checks` has a `drives` entry that fails while a drive is not online.
 
 ```sh
 curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/status
@@ -207,6 +207,18 @@ The lifecycle status has `state` (`idle`, `running`, `succeeded` or `failed`), `
 `/admin/notify/status` returns `{"targets": [...]}` with, per target, `id`, `backlog`, `oldest_pending_seconds`, `delivered`, `dropped`, and `last_error` and `last_error_at` once a delivery has failed. The list is empty when no `[[notify.webhook]]` is configured. See [Event notifications](/docs/s3/event-notifications/#watch-delivery).
 
 `/admin/audit` takes `?limit=` (default 100, capped at 1000; a non-positive or non-numeric value gets `400`). It answers `503` `Audit log disabled` when `[audit] enabled = false`. The response is `{"events": [...], "count": N}`.
+
+## Admin: storage
+
+| Method | Path                  | Purpose |
+|--------|-----------------------|---------|
+| `GET`  | `/admin/storage`      | Storage layout, drives and heal progress |
+| `GET`  | `/admin/storage/heal` | Heal progress of the drive set |
+| `POST` | `/admin/storage/heal` | Probe offline drives and request a full heal pass; `202` with the heal status |
+
+`/admin/storage` returns `layout` (`single_directory` or `drive_set`) and `drives`, a list with, per drive, `index`, `path`, `state` (`online`, `offline` or `healing`), `free_bytes`, `total_bytes`, and `id` and `last_error` when known. On a drive set it adds `set_id`, `data_shards`, `parity_shards`, `write_quorum`, `degraded_chunks` and `heal`.
+
+The heal status has `phase` (`idle`, `degraded`, `full` or `migrating`), `full_pass_requested`, `last_full_started` and `last_full_finished`, `chunks_checked`, `pieces_repaired`, `chunks_migrated`, `failures`, `degraded_chunks` and `legacy_chunks_remain`. Both heal routes answer `409` `NoDriveSet` on a node without a drive set. A heal request is recorded in the audit log. See [Multiple drives and erasure coding](/docs/operate/drives/#heal).
 
 ## Admin: cluster
 

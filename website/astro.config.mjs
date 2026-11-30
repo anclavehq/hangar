@@ -132,6 +132,7 @@ export default defineConfig({
         {
           label: "Operate",
           items: [
+            page("Multiple drives and erasure coding", "operate/drives"),
             page("Backup and restore", "operate/backup-restore"),
             page("Integrity scrub", "operate/scrub"),
             page("Disk safeguards", "operate/disk-safeguards"),

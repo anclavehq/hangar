@@ -22,13 +22,15 @@ The command copies the metadata store and every stored object into the destinati
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "created_at": "2026-11-29T10:23:00Z",
   "store_bytes": 12453421,
   "chunk_bytes": 9842710334,
   "chunk_files": 12483
 }
 ```
+
+On a node with a [drive set](/docs/operate/drives/), the backup also copies the chunks and the format of every drive under `drives/<n>/`, and the manifest gets `"drives": <n>`. Every drive must be available: the command refuses to back up a drive set with a drive missing, so heal it first. `chunk_bytes` then counts the shards, parity included.
 
 Every file is a real copy, never a hard link, so the backup stays independent of the live data even on the same filesystem. Plan free space for the full size of the data directory. Files and directories are synced to disk before the command returns. If the command fails, it removes the partial destination, so you can retry with the same destination.
 
@@ -44,6 +46,8 @@ hangar backup restore /backups/2026-11-29 -c config.toml
 |---|---|---|
 | `-c`, `--config` | `config.toml` | Optional configuration file. The restore writes into its `data_directory`. |
 | `<dir>` | required | Backup directory to restore. |
+
+A backup of a drive set restores onto a configuration that lists the same number of drives in `[storage] drives`, none of them holding a `chunks` or `.hangar` directory; each drive gets its chunks and format back, so the restored node recognises its drive set. A backup made before this release, with manifest version `1`, restores as before.
 
 The command asks for confirmation; pass `--yes` when it runs without a terminal, as in a script. The restore checks the manifest, refuses to overwrite existing data, then copies the backup into the data directory. The copies are synced to disk and independent of the backup, so the server never writes into the backup afterwards. If the restore fails, it removes what it had copied. Start the server once it reports success.
 

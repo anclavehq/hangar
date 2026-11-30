@@ -145,6 +145,12 @@ sync_writes = true
 # Size of the pieces objects are split into, 1 KiB to 64 MiB. Leave the default.
 chunk_size = 4194304
 
+# Drives to erasure-code chunks across, one directory per disk. Empty keeps chunks
+# in data_directory. See Multiple drives and erasure coding.
+drives = []
+# Parity shards per chunk, 1 to half the drives. 0 picks a quarter of the drives.
+parity = 0
+
 [gc]
 # Time between runs that reclaim space no object uses any more. At least 1m.
 interval = "24h"
@@ -250,6 +256,8 @@ See [TLS and reverse proxy](/docs/deploy/tls/).
 The disk safeguards refuse uploads on both APIs once a write would cross a threshold. Even with all three at `0`, Hangar keeps a reserve of 5% of the filesystem, capped at 1 GiB, free for its metadata database. See [Disk safeguards](/docs/operate/disk-safeguards/).
 
 `sync_writes = true` means an acknowledged write survives a power loss. With `false`, writes are acknowledged before they reach the disk: a crashed process loses nothing, but a power loss or kernel crash can lose writes from the last few seconds, and the [scrub](/docs/operate/scrub/) can then report missing or corrupted data. Turn it off only on a host with a UPS or for data you can recreate.
+
+`drives` lists one directory per disk. Two or more erasure-code every chunk across them with `parity` parity shards, so the node survives the loss of `parity` drives; the drive count and the parity cannot change once the drives are formatted. A single entry only moves the chunks to `<drive>/chunks`. `drives` cannot be combined with cluster mode. See [Multiple drives and erasure coding](/docs/operate/drives/).
 
 ### `[rate_limit]`
 
