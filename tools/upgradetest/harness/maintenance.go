@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	maintenanceArg   = "__offline-gc"
-	scrubReportLabel = "Scrub report:"
+	maintenanceArg = "__offline-gc"
+	scrubReportTop = "\n{\n"
 )
 
 type GCStats = gc.GCStats
@@ -104,21 +104,22 @@ func RunGC(configPath string, dryRun bool) (GCStats, error) {
 
 func RunScrub(binary, configPath string) (ScrubStats, error) {
 	var out bytes.Buffer
-	cmd := exec.Command(binary, "scrub", "run", "-c", configPath, "--dry-run")
+	cmd := exec.Command(binary, "scrub", "run", "-c", configPath, "--dry-run", "-o", "json")
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
 		return ScrubStats{}, fmt.Errorf("scrub run: %w: %s", err, lastLines(out.String(), 10))
 	}
 
-	text := out.String()
-	idx := strings.Index(text, scrubReportLabel)
+	// Log lines are one-line JSON objects on the same stream; the report is the indented one.
+	text := "\n" + out.String()
+	idx := strings.LastIndex(text, scrubReportTop)
 	if idx < 0 {
 		return ScrubStats{}, fmt.Errorf("scrub output has no report: %s", lastLines(text, 10))
 	}
 
 	var stats ScrubStats
-	if err := json.Unmarshal([]byte(text[idx+len(scrubReportLabel):]), &stats); err != nil {
+	if err := json.Unmarshal([]byte(text[idx:]), &stats); err != nil {
 		return ScrubStats{}, fmt.Errorf("decode scrub report: %w", err)
 	}
 	return stats, nil
