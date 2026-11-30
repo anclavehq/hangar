@@ -50,6 +50,21 @@ func (f *fakeDrives) DriveID(i int) string            { return f.drives[i].id }
 func (f *fakeDrives) DriveWritable(i int) bool        { return f.drives[i].writable.Load() }
 func (f *fakeDrives) ReportDriveError(i int, _ error) { f.drives[i].errors.Add(1) }
 
+// replace wipes drive i and gives it a new identity, as `storage drive replace` does.
+func (f *fakeDrives) replace(t *testing.T, i int) {
+	t.Helper()
+
+	d := f.drives[i]
+	if err := os.RemoveAll(d.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(d.root, systemDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.id += "-new"
+	d.writable.Store(true)
+}
+
 func openTestMirror(t *testing.T, drives *fakeDrives, copies int) *PebbleDB {
 	t.Helper()
 
@@ -237,6 +252,156 @@ func TestMirrorWritesReachEveryCopy(t *testing.T) {
 	}
 }
 
+func TestMirrorCopyFailureKeepsWritingAndResyncs(t *testing.T) {
+	drives := newFakeDrives(t, 4)
+	db := openTestMirror(t, drives, 3)
+	m := db.mirror
+
+	writeSome(t, db, "before", 20)
+
+	var failing atomic.Int32
+	failing.Store(-1)
+	m.beforeApply = func(drive int) error {
+		if int(failing.Load()) == drive {
+			return fmt.Errorf("drive %d: %w", drive, os.ErrPermission)
+		}
+		return nil
+	}
+
+	failing.Store(0)
+	writeSome(t, db, "during", 20)
+
+	if got := liveDrives(db); len(got) != 2 || got[0] != 1 {
+		t.Fatalf("live copies %v, want [1 2]", got)
+	}
+	if drives.drives[0].errors.Load() == 0 {
+		t.Fatal("failed copy's drive was not reported")
+	}
+	if db.primary.Load() != m.copies[1].cp {
+		t.Fatal("reads did not move to the next copy")
+	}
+	if v, err := db.Get([]byte("during/0019")); err != nil || string(v) != "v19" {
+		t.Fatalf("read after failover: %q %v", v, err)
+	}
+
+	state := newestState(drives)
+	if state.isCurrent("drive-0") {
+		t.Fatalf("state still trusts the failed copy: %+v", state)
+	}
+
+	failing.Store(-1)
+	m.resyncPending(context.Background())
+
+	if got := liveDrives(db); len(got) != 3 {
+		t.Fatalf("live copies after resync %v, want 3", got)
+	}
+	writeSome(t, db, "after", 10)
+	assertCopiesIdentical(t, db)
+	if !newestState(drives).isCurrent("drive-0") {
+		t.Fatal("rebuilt copy not recorded as current")
+	}
+}
+
+func TestMirrorOnlineResyncReplaysConcurrentWrites(t *testing.T) {
+	tests := []struct {
+		name        string
+		replayLimit int
+		background  bool
+	}{
+		{name: "replay with writes running", replayLimit: replayLimitBytes, background: true},
+		{name: "overflow then retry", replayLimit: 4 << 10},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			drives := newFakeDrives(t, 3)
+			db := openTestMirror(t, drives, 3)
+			m := db.mirror
+			m.replayLimit = tc.replayLimit
+
+			writeSome(t, db, "base", 50)
+
+			m.commitMu.Lock()
+			m.retire([]*mirrorCopy{m.copies[2]}, copyStale)
+			m.commitMu.Unlock()
+			writeSome(t, db, "missed", 30)
+
+			attempts := 0
+			m.afterCheckpoint = func() {
+				attempts++
+				if attempts == 1 {
+					writeSome(t, db, "racing", 200)
+				}
+			}
+
+			var wg sync.WaitGroup
+			stop := make(chan struct{})
+			if !tc.background {
+				close(stop)
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; tc.background; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if err := db.Put([]byte(fmt.Sprintf("bg/%06d", i)), []byte("x")); err != nil {
+						t.Errorf("background put: %v", err)
+						return
+					}
+				}
+			}()
+
+			err := m.resync(context.Background(), m.copies[2])
+			if tc.background {
+				close(stop)
+			}
+			wg.Wait()
+			if err != nil {
+				t.Fatalf("resync: %v", err)
+			}
+			if !tc.background && attempts != 2 {
+				t.Fatalf("rebuild attempts %d, want 2", attempts)
+			}
+
+			if got := liveDrives(db); len(got) != 3 {
+				t.Fatalf("live copies %v, want 3", got)
+			}
+			writeSome(t, db, "after", 5)
+			want := assertCopiesIdentical(t, db)
+			if _, ok := want["racing/0199"]; !ok {
+				t.Fatal("writes made during the checkpoint are missing")
+			}
+		})
+	}
+}
+
+func TestMirrorWipedCopyIsRebuilt(t *testing.T) {
+	drives := newFakeDrives(t, 3)
+	db := openTestMirror(t, drives, 2)
+	m := db.mirror
+
+	writeSome(t, db, "a", 30)
+
+	if err := os.RemoveAll(copyDir(drives.DriveRoot(0))); err != nil {
+		t.Fatal(err)
+	}
+	m.checkCopies()
+	if got := liveDrives(db); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("live copies %v, want [1]", got)
+	}
+
+	writeSome(t, db, "b", 30)
+	m.resyncPending(context.Background())
+	if got := liveDrives(db); len(got) != 2 {
+		t.Fatalf("live copies after rebuild %v, want 2", got)
+	}
+	assertCopiesIdentical(t, db)
+}
+
 func TestMirrorLastCopyFailureFailsWrites(t *testing.T) {
 	drives := newFakeDrives(t, 2)
 	db := openTestMirror(t, drives, 2)
@@ -313,6 +478,38 @@ func TestMirrorStartupRebuildsLaggingCopy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMirrorRestartWithDriveMissingThenReplaced(t *testing.T) {
+	drives := newFakeDrives(t, 4)
+	db := openTestMirror(t, drives, 3)
+	writeSome(t, db, "a", 20)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	drives.drives[0].writable.Store(false)
+	db = openTestMirror(t, drives, 3)
+	if got := liveDrives(db); len(got) != 2 || got[0] != 1 {
+		t.Fatalf("degraded live copies %v, want [1 2]", got)
+	}
+	writeSome(t, db, "b", 20)
+	if v, err := db.Get([]byte("a/0003")); err != nil || string(v) != "v3" {
+		t.Fatalf("degraded read: %q %v", v, err)
+	}
+	if st := db.MirrorStatus(); st.Live != 2 || st.Members[0].State != "missing" {
+		t.Fatalf("status %+v", st)
+	}
+
+	drives.replace(t, 0)
+	db.mirror.resyncPending(context.Background())
+	if got := liveDrives(db); len(got) != 3 || got[0] != 0 {
+		t.Fatalf("live copies after replace %v", got)
+	}
+	if db.primary.Load() != db.mirror.copies[0].cp {
+		t.Fatal("reads did not return to the lowest copy")
+	}
+	assertCopiesIdentical(t, db)
 }
 
 func TestMirrorNeverStartsFromAStaleCopy(t *testing.T) {
@@ -462,4 +659,25 @@ func TestMirrorCloseRejectsWrites(t *testing.T) {
 	if _, err := db.Get([]byte("x")); errors.Is(err, pebble.ErrNotFound) {
 		t.Fatal("closed mirror answered a read")
 	}
+}
+
+func TestMirrorNeverRecreatesAWipedDriveRoot(t *testing.T) {
+	drives := newFakeDrives(t, 3)
+	db := openTestMirror(t, drives, 2)
+	writeSome(t, db, "a", 5)
+
+	root := drives.DriveRoot(0)
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	db.mirror.checkCopies()
+	db.mirror.resyncPending(context.Background())
+
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("rebuild recreated the wiped drive root: %v", err)
+	}
+	if got := liveDrives(db); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("live copies %v, want [1]", got)
+	}
+	writeSome(t, db, "b", 5)
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
@@ -75,6 +76,7 @@ type mirrorCopy struct {
 	state   copyState
 	seq     uint64
 	lastErr string
+	retryAt time.Time
 
 	unreadable bool
 }
@@ -91,6 +93,7 @@ type mirror struct {
 	writeOpts  *pebble.WriteOptions
 	cacheBytes int64
 	owner      *PebbleDB
+	now        func() time.Time
 
 	closed  atomic.Bool
 	writers *closeGate
@@ -104,8 +107,15 @@ type mirror struct {
 	live     []*mirrorCopy
 	seq      uint64
 	stateGen uint64
+	capture  *replayCapture
 
-	beforeApply func(drive int) error
+	kick    chan struct{}
+	cancel  context.CancelFunc
+	stopped chan struct{}
+
+	replayLimit     int
+	beforeApply     func(drive int) error
+	afterCheckpoint func()
 }
 
 // CopyDirs lists where the metadata copies of a drive set live: on the first copies drives by
@@ -154,10 +164,14 @@ func readSetID(db *pebble.DB) (string, error) {
 
 func newMirror(opts MirrorOptions) *mirror {
 	m := &mirror{
-		drives:     opts.Drives,
-		writeOpts:  writeOptions(opts.SyncWrites),
-		cacheBytes: blockCacheSize(memlimit.Effective()),
-		writers:    newCloseGate(),
+		drives:      opts.Drives,
+		writeOpts:   writeOptions(opts.SyncWrites),
+		cacheBytes:  blockCacheSize(memlimit.Effective()),
+		now:         time.Now,
+		writers:     newCloseGate(),
+		replayLimit: replayLimitBytes,
+		kick:        make(chan struct{}, 1),
+		stopped:     make(chan struct{}),
 	}
 	for i := range opts.Copies {
 		m.copies = append(m.copies, &mirrorCopy{drive: i, state: copyMissing})
@@ -168,7 +182,15 @@ func newMirror(opts MirrorOptions) *mirror {
 // OpenMirror opens the metadata copies of a drive set, brings every reachable copy level with the
 // most recent one and returns a store that writes to all of them.
 func OpenMirror(ctx context.Context, opts MirrorOptions) (*PebbleDB, error) {
-	return openMirror(ctx, opts)
+	p, err := openMirror(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	p.mirror.cancel = cancel
+	go p.mirror.run(runCtx)
+	return p, nil
 }
 
 func openMirror(ctx context.Context, opts MirrorOptions) (*PebbleDB, error) {
@@ -275,6 +297,9 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 			return fmt.Errorf("copy metadata batch: %w", err)
 		}
 	}
+	if m.capture != nil {
+		m.capture.add(seq, slices.Clone(repr), m.replayLimit)
+	}
 
 	errs := m.applyAll(live, batches)
 
@@ -288,6 +313,9 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 		}
 	}
 	if len(failed) == len(live) {
+		if m.capture != nil {
+			m.capture.overflow = true
+		}
 		m.retire(failed, copyStale)
 		return fmt.Errorf("%w: every copy failed the write: %w", ErrNoMetadataCopy, errors.Join(errs...))
 	}
@@ -341,9 +369,11 @@ func (m *mirror) apply(c *mirrorCopy, b *pebble.Batch) error {
 func (m *mirror) retire(copies []*mirrorCopy, state copyState) {
 	for _, c := range copies {
 		c.state = state
+		c.retryAt = time.Time{}
 	}
 	m.live = slices.DeleteFunc(slices.Clone(m.live), func(c *mirrorCopy) bool { return slices.Contains(copies, c) })
 	m.publishPrimary()
+	m.wake()
 }
 
 func (m *mirror) publishPrimary() {
@@ -352,6 +382,13 @@ func (m *mirror) publishPrimary() {
 		return
 	}
 	m.owner.primary.Store(m.live[0].cp)
+}
+
+func (m *mirror) wake() {
+	select {
+	case m.kick <- struct{}{}:
+	default:
+	}
 }
 
 // failedRead retires the copy that failed a read with an error other than a missing key, and
@@ -400,6 +437,10 @@ func (m *mirror) close() error {
 	}
 
 	m.writers.shut()
+	if m.cancel != nil {
+		m.cancel()
+		<-m.stopped
+	}
 	return m.closeCopies()
 }
 

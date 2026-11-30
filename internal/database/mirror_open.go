@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -328,4 +329,10 @@ func removeLeftovers(root string) error {
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+func sortByDrive(copies []*mirrorCopy) []*mirrorCopy {
+	out := slices.Clone(copies)
+	slices.SortFunc(out, func(a, b *mirrorCopy) int { return a.drive - b.drive })
+	return out
 }
