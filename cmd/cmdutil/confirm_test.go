@@ -44,10 +44,10 @@ func TestConfirm(t *testing.T) {
 			}
 
 			if gotPrompt := strings.Contains(stderr.String(), "[y/N]"); gotPrompt != tt.wantPrompt {
-				t.Errorf("prompt shown = %v, want %v (stderr %q)", gotPrompt, tt.wantPrompt, stderr)
+				t.Errorf("prompt shown = %v, want %v (stderr %q)", gotPrompt, tt.wantPrompt, stderr.String())
 			}
 			if stdout.Len() != 0 {
-				t.Errorf("stdout = %q, want nothing", stdout)
+				t.Errorf("stdout = %q, want nothing", stdout.String())
 			}
 		})
 	}

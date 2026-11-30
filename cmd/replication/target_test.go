@@ -70,10 +70,10 @@ func TestReadRemoteSecret(t *testing.T) {
 				t.Errorf("password read = %v, want %v", passwordRead, tt.wantPassword)
 			}
 			if gotPrompt := strings.Contains(stderr.String(), "Target secret key:"); gotPrompt != tt.wantPrompt {
-				t.Errorf("prompt shown = %v, want %v (stderr %q)", gotPrompt, tt.wantPrompt, stderr)
+				t.Errorf("prompt shown = %v, want %v (stderr %q)", gotPrompt, tt.wantPrompt, stderr.String())
 			}
 			if tt.want != "" && strings.Contains(stdout.String()+stderr.String(), tt.want) {
-				t.Errorf("secret echoed: stdout %q stderr %q", stdout, stderr)
+				t.Errorf("secret echoed: stdout %q stderr %q", stdout.String(), stderr.String())
 			}
 		})
 	}
