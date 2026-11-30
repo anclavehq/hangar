@@ -12,6 +12,7 @@ Replication is one-way and asynchronous: a write is acknowledged on the source f
 - Hangar seals the target secret key through the [KMS backend](/docs/operate/kms-keys/) with its default key, bound to the bucket and the target. With the built-in backend this needs a master key (`[security] master_key_b64` or `HANGAR_MASTER_KEY`, see [Configuration](/docs/configure/configuration/)); Vault and KES need none. When the KMS cannot be reached, declaring a target or setting rules answers `503`, and replication waits and retries until the KMS is back: no change is lost.
 - Versioning must be enabled on the source bucket and on the target bucket. Hangar checks both when you set the rules.
 - On the target, create an access key that can write to the target bucket. On a Hangar target, give it the `read`, `write`, `delete` and `replication` permissions; `replication` lets the target keep the source version ids (see [Version ids](#version-ids)).
+- The key must also be allowed to run `HEAD` on the target bucket (`s3:ListBucket` on AWS S3 and MinIO): Hangar uses it to check that a target is up before it leaves a failing change to the heal pass (see [Delivery](#delivery)). Without it, a change a live target keeps failing is retried until another change goes through or the heal pass runs.
 
 ```sh
 # on the target server
@@ -50,6 +51,7 @@ Hangar checks that it can reach the target bucket with these credentials and tha
 - `--region` is the region used to sign requests, `us-east-1` by default.
 - The endpoint is a scheme and a host, with an optional port: no path. Requests use path-style addressing.
 - The secret key is never returned or logged. To change it, add a new target and point the rules at it.
+- When the target refuses `HEAD` on its bucket, the target is still added and the answer carries a `warnings` list that says so; the server logs it too.
 - `hangar bucket remote list photos` lists the targets. `hangar bucket remote remove photos <id>` removes one that no rule uses.
 
 ## Set the rules

@@ -163,7 +163,7 @@ An unknown id answers `404`. URL-encode an id that contains `/`. With the local 
 
 | Method   | Path                                       | Body | Purpose |
 |----------|--------------------------------------------|------|---------|
-| `POST`   | `/admin/buckets/:bucket/remote-targets`     | `{"endpoint", "target_bucket", "region"?, "access_key_id", "secret_key"}` | Declare a remote target; `201` with the target and its `arn` |
+| `POST`   | `/admin/buckets/:bucket/remote-targets`     | `{"endpoint", "target_bucket", "region"?, "access_key_id", "secret_key"}` | Declare a remote target; `201` with the target and its `arn`, plus `warnings` when the target refuses `HEAD` on its bucket |
 | `GET`    | `/admin/buckets/:bucket/remote-targets`     | | List the targets of a bucket, without secrets |
 | `DELETE` | `/admin/buckets/:bucket/remote-targets/:id` | | Remove a target; `409` while a rule uses it |
 | `PUT`    | `/admin/buckets/:bucket/replication`        | `{"rules": [...]}` | Set the replication rules |
