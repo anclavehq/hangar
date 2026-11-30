@@ -5,12 +5,6 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
-## v0.16.1 (2026-11-30)
-
-### Changes
-
-- Hangar is licensed under Apache-2.0 instead of AGPL-3.0, from this release on. v0.16.0 and earlier releases stay under AGPL-3.0. Release archives now ship a `NOTICE` file next to `LICENSE`.
-
 ## v0.16.0 (2026-11-30)
 
 This release reworks the CLI, the configuration and the admin API, and removes the native data plane and bucket tokens. Most changes need an action from you before or right after you upgrade: follow [Upgrading to 0.16](/docs/deploy/upgrade/) to move a 0.15 server, and read the Breaking list below for the details. Deprecated command and configuration names still work in this release, with a warning, and are removed in v0.17.

@@ -35,4 +35,8 @@ Point any S3 client at `http://127.0.0.1:9000` with the printed keys. See the [q
 
 ## License
 
-[Apache-2.0](LICENSE)
+Hangar is free software under the [AGPL-3.0](LICENSE).
+
+- Running Hangar unmodified, at home or in a company, asks nothing of you.
+- Changing it and running it inside your own organization asks nothing either.
+- Changing it and offering it as a service to others means publishing your changes under the AGPL-3.0.
