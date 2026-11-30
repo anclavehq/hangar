@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func initiateUpload(t *testing.T, s *s3TestServer, path string, headers map[string]string) string {

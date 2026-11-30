@@ -10,7 +10,7 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
 )
 
 // migrate moves chunks of the single-directory layout onto the drive set. A whole chunk is

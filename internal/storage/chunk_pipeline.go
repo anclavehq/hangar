@@ -12,7 +12,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 type SpaceReservation interface {

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 var ErrQuotaExceeded = errors.New("quota exceeded")

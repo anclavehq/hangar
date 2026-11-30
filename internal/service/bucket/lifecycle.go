@@ -9,8 +9,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 var ErrLifecycleNotFound = errors.New("lifecycle configuration not found")

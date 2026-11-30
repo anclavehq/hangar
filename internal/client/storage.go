@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func (c *Client) GetStorage() (*storage.StorageReport, error) {

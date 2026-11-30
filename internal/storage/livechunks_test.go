@@ -9,8 +9,8 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func liveTestHash(tag string) string {

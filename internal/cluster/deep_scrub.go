@@ -6,9 +6,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/storage/ec"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage/ec"
 )
 
 type DeepScrubStats struct {

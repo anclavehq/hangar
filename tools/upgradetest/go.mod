@@ -1,14 +1,14 @@
-module github.com/sowahq/hangar/tools/upgradetest
+module github.com/anclavehq/hangar/tools/upgradetest
 
 go 1.26.0
 
 toolchain go1.27.4
 
 require (
+	github.com/anclavehq/hangar v0.0.0
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
-	github.com/sowahq/hangar v0.0.0
 )
 
 require (
@@ -65,4 +65,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/sowahq/hangar => ../..
+replace github.com/anclavehq/hangar => ../..

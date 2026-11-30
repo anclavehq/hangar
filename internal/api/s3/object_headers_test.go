@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func doWithHeaders(t *testing.T, s *s3TestServer, method, path, query string, body []byte, headers map[string]string) *http.Response {

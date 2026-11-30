@@ -12,7 +12,7 @@ import (
 	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 var ErrNoDriveSet = errors.New("chunks are stored in a single directory: there is no drive set to heal")

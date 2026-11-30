@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/lifecycle"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/lifecycle"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func TestS3LifecyclePutGetDelete(t *testing.T) {

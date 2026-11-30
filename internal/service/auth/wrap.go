@@ -4,8 +4,8 @@ import (
 	"encoding/base64"
 	"errors"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 var ErrS3KeyMasterMissing = errors.New("s3 key: master key not configured, cannot decrypt secret at rest")

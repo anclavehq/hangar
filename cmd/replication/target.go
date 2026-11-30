@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/service/replication"
 )
 
 const remoteSecretEnv = "HANGAR_REMOTE_SECRET_KEY"

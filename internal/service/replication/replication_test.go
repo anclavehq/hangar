@@ -7,10 +7,10 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/service/replication"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func TestVersionsReplicateWithSourceIDsAndMetadata(t *testing.T) {

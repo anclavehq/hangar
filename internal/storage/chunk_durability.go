@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
 )
 
 type dirSyncSet map[string]struct{}

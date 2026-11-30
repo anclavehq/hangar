@@ -1,20 +1,21 @@
-module github.com/sowahq/hangar/tools/crashtest
+module github.com/anclavehq/hangar/tools/crashtest
 
 go 1.26.0
 
 toolchain go1.27.4
 
 require (
+	github.com/anclavehq/hangar/tools/upgradetest v0.0.0
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
-	github.com/sowahq/hangar/tools/upgradetest v0.0.0
 )
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/DataDog/zstd v1.4.5 // indirect
+	github.com/anclavehq/hangar v0.0.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.29 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.19.16 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.5 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.14 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.14 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14 // indirect
@@ -54,7 +55,6 @@ require (
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/rivo/uniseg v0.2.0 // indirect
 	github.com/rogpeppe/go-internal v1.10.0 // indirect
-	github.com/sowahq/hangar v0.0.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.81.0 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
@@ -67,6 +67,6 @@ require (
 )
 
 replace (
-	github.com/sowahq/hangar => ../..
-	github.com/sowahq/hangar/tools/upgradetest => ../upgradetest
+	github.com/anclavehq/hangar => ../..
+	github.com/anclavehq/hangar/tools/upgradetest => ../upgradetest
 )

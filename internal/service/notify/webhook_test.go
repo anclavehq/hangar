@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 type flakyWebhook struct {

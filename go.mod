@@ -1,4 +1,4 @@
-module github.com/sowahq/hangar
+module github.com/anclavehq/hangar
 
 go 1.26.0
 

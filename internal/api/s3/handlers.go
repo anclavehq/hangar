@@ -14,14 +14,14 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/phuslu/log"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/service/replication"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/pkg/ioutils"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/pkg/ioutils"
 )
 
 const xmlContentType = "application/xml"

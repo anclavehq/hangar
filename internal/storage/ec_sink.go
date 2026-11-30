@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/storage/ec"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/storage/ec"
 )
 
 type placedChunk struct {

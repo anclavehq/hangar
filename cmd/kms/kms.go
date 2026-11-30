@@ -6,9 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/client"
-	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/client"
+	"github.com/anclavehq/hangar/internal/service/sse"
 )
 
 // Command returns `hangar kms`, with the pre-rename verbs kept as hidden aliases.

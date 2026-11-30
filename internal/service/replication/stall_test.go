@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 func (h *harness) deleteMarker(key string) string {

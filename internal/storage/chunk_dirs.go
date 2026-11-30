@@ -3,7 +3,7 @@ package storage
 import (
 	"sync/atomic"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 const (

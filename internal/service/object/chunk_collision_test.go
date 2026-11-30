@@ -9,10 +9,10 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/scrub"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/scrub"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func putTestObject(t *testing.T, bucketName, key string, body []byte) {

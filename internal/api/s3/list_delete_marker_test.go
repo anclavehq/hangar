@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func TestS3ListHidesKeysWhoseLatestIsDeleteMarker(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/policy"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/policy"
 )
 
 var (

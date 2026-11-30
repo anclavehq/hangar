@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func TestS3UploadPartCopy(t *testing.T) {

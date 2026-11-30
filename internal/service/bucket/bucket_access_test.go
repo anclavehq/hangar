@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func storeObject(t *testing.T, bucket string) {

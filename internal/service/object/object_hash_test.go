@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 	"github.com/zeebo/blake3"
 )
 

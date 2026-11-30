@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 const (

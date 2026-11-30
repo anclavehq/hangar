@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func TestS3DeleteObjectIfMatch(t *testing.T) {

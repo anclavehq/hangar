@@ -11,9 +11,9 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 const (

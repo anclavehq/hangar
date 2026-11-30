@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/client"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/client"
 )
 
 type putDocument func(c *client.Client, bucket string, raw []byte) (any, error)

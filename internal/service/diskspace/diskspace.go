@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/pkg/sysinfo"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/pkg/sysinfo"
 )
 
 var (

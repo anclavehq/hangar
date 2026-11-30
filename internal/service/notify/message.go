@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/events"
 )
 
 const (

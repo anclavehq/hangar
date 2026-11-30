@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/sowahq/hangar/pkg/ioutils"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/pkg/ioutils"
 )
 
 var testNow = time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)

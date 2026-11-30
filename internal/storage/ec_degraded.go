@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 // A degraded entry names a chunk acknowledged with pieces missing. It is written before the

@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/audit"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/audit"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func enableAuditLog(t *testing.T) {

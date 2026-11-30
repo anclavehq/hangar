@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 type EncryptParams struct {

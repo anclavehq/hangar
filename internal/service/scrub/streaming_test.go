@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestRunVerifiesLargeChunkWithBoundedMemory(t *testing.T) {

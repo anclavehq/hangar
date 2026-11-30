@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/service/auth"
 )
 
 type createS3KeyRequest struct {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 func RevokeBucketAccess(bucket string, commit func([]database.BatchOp) error) error {

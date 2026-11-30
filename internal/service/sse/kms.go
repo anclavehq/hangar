@@ -12,9 +12,9 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 const (

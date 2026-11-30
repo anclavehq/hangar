@@ -4,8 +4,8 @@ import (
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/cluster"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/cluster"
 )
 
 type clusterNodeOut struct {

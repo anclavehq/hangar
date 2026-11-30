@@ -9,7 +9,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 const (

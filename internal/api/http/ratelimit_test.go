@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestRateLimitBurst(t *testing.T) {

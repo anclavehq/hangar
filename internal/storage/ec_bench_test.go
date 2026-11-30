@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
 )
 
 const benchChunkSize = 4 << 20

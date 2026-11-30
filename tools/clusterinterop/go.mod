@@ -1,4 +1,4 @@
-module github.com/sowahq/hangar/tools/clusterinterop
+module github.com/anclavehq/hangar/tools/clusterinterop
 
 go 1.25.0
 

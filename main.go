@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/sowahq/hangar/cmd/root"
+	"github.com/anclavehq/hangar/cmd/root"
 	"github.com/phuslu/log"
 )
 

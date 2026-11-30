@@ -3,7 +3,7 @@ package object
 import (
 	"testing"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const mib = 1 << 20

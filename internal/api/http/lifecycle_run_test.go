@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/lifecycle"
+	"github.com/anclavehq/hangar/internal/service/lifecycle"
 )
 
 func TestLifecycleRunIsStartedInTheBackground(t *testing.T) {

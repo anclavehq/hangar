@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 type GranteeXML struct {

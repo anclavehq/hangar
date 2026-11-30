@@ -9,7 +9,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 func setupStoresTest(t *testing.T) {

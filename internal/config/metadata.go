@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/storage/driveset"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/storage/driveset"
 )
 
 var openedDriveSet atomic.Pointer[driveset.Set]

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 const driveSetChunkSize = 512 << 10

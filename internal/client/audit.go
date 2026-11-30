@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sowahq/hangar/internal/service/audit"
+	"github.com/anclavehq/hangar/internal/service/audit"
 )
 
 // TailAudit returns the most recent audit events via API.

@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/metrics"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/pkg/pathutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/metrics"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/pkg/pathutil"
 )
 
 const (

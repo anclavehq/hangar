@@ -7,7 +7,7 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 const (

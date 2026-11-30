@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func writeMirrorConfig(t *testing.T, path, dataDir string, drives []string) {

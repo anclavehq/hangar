@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/api/s3"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/api/s3"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func startS3Target(t *testing.T) (string, *auth.S3Key) {

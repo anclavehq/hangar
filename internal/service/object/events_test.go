@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
-	bucketSvc "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	bucketSvc "github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 type fixedOrigin events.Origin

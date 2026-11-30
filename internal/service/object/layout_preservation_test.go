@@ -9,10 +9,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/sowahq/hangar/pkg/sysinfo"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/pkg/sysinfo"
 )
 
 func uploadUnevenMultipart(t *testing.T, bucketName, key string, sse *SSERequest) []byte {

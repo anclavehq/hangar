@@ -9,8 +9,8 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/events"
 )
 
 const consumerPrefix = "notify:"

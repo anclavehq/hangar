@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func (c *Client) PutBucketPolicy(name string, raw []byte) error {

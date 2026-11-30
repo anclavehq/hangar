@@ -10,7 +10,7 @@ import (
 	"storj.io/drpc/drpcmux"
 	"storj.io/drpc/drpcserver"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/api/rpc"
 )
 
 type clusterFixture struct {

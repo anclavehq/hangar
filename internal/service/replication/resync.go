@@ -15,10 +15,10 @@ import (
 	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 var resyncBatchVersions = 256

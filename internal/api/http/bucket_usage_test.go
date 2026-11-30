@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 func TestAdminGetBucketReportsUsage(t *testing.T) {

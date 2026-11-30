@@ -9,7 +9,7 @@ import (
 	"github.com/cockroachdb/pebble/bloom"
 	"github.com/cockroachdb/pebble/vfs"
 
-	"github.com/sowahq/hangar/internal/memlimit"
+	"github.com/anclavehq/hangar/internal/memlimit"
 )
 
 type nopLogger struct{}

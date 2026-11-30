@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func setupCatchupNode(t *testing.T, id NodeID, listen string, peers map[NodeID]string) (*Runtime, func()) {

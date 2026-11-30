@@ -13,7 +13,7 @@ import (
 	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/memlimit"
+	"github.com/anclavehq/hangar/internal/memlimit"
 )
 
 var (

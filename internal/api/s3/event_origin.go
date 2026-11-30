@@ -2,9 +2,9 @@ package s3
 
 import (
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/clientip"
+	"github.com/anclavehq/hangar/internal/api/clientip"
 
-	"github.com/sowahq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/events"
 )
 
 type requestOrigin struct {

@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/metrics"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/metrics"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const checkedRefsGeneration = 1 << 15

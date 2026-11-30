@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/service/sse/vault"
-	"github.com/sowahq/hangar/internal/service/sse/vault/vaulttest"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/sse/vault"
+	"github.com/anclavehq/hangar/internal/service/sse/vault/vaulttest"
 )
 
 func newBackend(t *testing.T, srv *vaulttest.Server, auth vault.Auth) *vault.Backend {

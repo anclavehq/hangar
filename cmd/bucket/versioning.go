@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 type versioningView struct {

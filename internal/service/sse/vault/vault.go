@@ -14,8 +14,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 const (

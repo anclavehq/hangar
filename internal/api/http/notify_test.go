@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/notify"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/notify"
 )
 
 func TestNotifyStatus(t *testing.T) {

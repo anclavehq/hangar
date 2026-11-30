@@ -23,7 +23,7 @@ No config file is needed. The S3 API listens on `:9000`, the admin API on `127.0
 Pre-built multi-arch image on GHCR:
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/sowahq/hangar:latest
+docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data ghcr.io/anclavehq/hangar:latest
 docker exec <container> hangar access-key create -p read,write
 ```
 
@@ -40,7 +40,7 @@ docker run --rm -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/data hangar:
 
 ### Pre-built binaries
 
-Linux / macOS / Windows binaries for tagged releases: [github.com/sowahq/hangar/releases](https://github.com/sowahq/hangar/releases).
+Linux / macOS / Windows binaries for tagged releases: [github.com/anclavehq/hangar/releases](https://github.com/anclavehq/hangar/releases).
 
 ## Development
 

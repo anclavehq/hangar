@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/cluster"
-	"github.com/sowahq/hangar/internal/service/audit"
+	"github.com/anclavehq/hangar/internal/cluster"
+	"github.com/anclavehq/hangar/internal/service/audit"
 )
 
 func TestClusterMutationsAreAudited(t *testing.T) {

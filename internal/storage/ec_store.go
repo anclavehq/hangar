@@ -15,9 +15,9 @@ import (
 	"github.com/phuslu/log"
 	"github.com/zeebo/xxh3"
 
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	"github.com/sowahq/hangar/internal/storage/driveset"
-	"github.com/sowahq/hangar/internal/storage/ec"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/storage/driveset"
+	"github.com/anclavehq/hangar/internal/storage/ec"
 )
 
 var (

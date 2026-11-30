@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 func resetConfigForTest(t *testing.T) {

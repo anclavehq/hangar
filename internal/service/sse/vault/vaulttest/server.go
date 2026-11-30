@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 const (

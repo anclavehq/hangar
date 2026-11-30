@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func versionPageLabels(p versionListPage) []string {

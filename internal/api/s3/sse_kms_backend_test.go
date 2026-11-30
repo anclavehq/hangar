@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 type unreachableKMS struct {

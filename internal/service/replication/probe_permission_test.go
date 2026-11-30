@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/service/replication"
 )
 
 func TestAddTargetWarnsWhenTheTargetRefusesTheProbe(t *testing.T) {

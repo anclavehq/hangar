@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func strPtr(s string) *string {

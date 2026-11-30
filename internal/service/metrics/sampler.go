@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const diskSampleInterval = 30 * time.Second

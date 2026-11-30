@@ -45,7 +45,7 @@ jobs:
           mkdir -p dist
           ext=""
           if [ "$GOOS" = "windows" ]; then ext=".exe"; fi
-          go build -trimpath -tags urfave_cli_no_docs -ldflags="-s -w -X github.com/sowahq/hangar/internal/version.stamped=${VERSION}" -o "dist/hangar${ext}" .
+          go build -trimpath -tags urfave_cli_no_docs -ldflags="-s -w -X github.com/anclavehq/hangar/internal/version.stamped=${VERSION}" -o "dist/hangar${ext}" .
 
       - name: package
         env:

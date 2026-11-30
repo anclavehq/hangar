@@ -1,6 +1,6 @@
 package object
 
-import "github.com/sowahq/hangar/internal/storage"
+import "github.com/anclavehq/hangar/internal/storage"
 
 type ChunkPosition struct {
 	Index  int

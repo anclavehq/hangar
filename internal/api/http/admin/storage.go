@@ -6,8 +6,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func StorageStatus(c *fiber.Ctx) error {

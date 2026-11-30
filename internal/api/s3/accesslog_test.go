@@ -8,7 +8,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestAccessLogKeepsResponseStreamed(t *testing.T) {

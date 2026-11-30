@@ -19,16 +19,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/api/s3"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/service/auth"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/service/replication"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/api/s3"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const (

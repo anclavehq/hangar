@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 func TestAdminTokenMiddleware(t *testing.T) {

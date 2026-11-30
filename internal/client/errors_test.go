@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/api/http/response"
 )
 
 func newTestClient(t *testing.T, server string) *Client {

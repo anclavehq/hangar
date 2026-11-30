@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
+	"github.com/anclavehq/hangar/cmd/cmdutil/cmdtest"
 )
 
 func TestLoadLayoutUsesServerDefaultsAndEnv(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
 )
 
 // CLIReferencePath is the docs page `hangar docs cli` renders, relative to the repository root.

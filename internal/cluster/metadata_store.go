@@ -8,8 +8,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const (

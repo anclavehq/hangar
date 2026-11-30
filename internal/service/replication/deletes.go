@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/events"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func (st *stream) replicateVersionDelete(ctx context.Context, cfg bucket.ReplicationConfiguration, key, versionID string) error {

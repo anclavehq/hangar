@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/client"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/client"
 )
 
 func TestFailMapsErrorsToExitCodesAndHints(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 const ManifestFile = "manifest.json"

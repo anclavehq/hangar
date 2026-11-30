@@ -20,7 +20,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -trimpath \
     -tags urfave_cli_no_docs \
-    -ldflags="-s -w -X github.com/sowahq/hangar/internal/version.stamped=${VERSION}" \
+    -ldflags="-s -w -X github.com/anclavehq/hangar/internal/version.stamped=${VERSION}" \
     -o /out/hangar .
 
 FROM scratch

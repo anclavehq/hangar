@@ -10,9 +10,9 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/replication"
-	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/service/sse"
 )
 
 func TestReplicationWriteErrorPrefersTheSecretFailure(t *testing.T) {

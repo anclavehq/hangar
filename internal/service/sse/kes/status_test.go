@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/sse"
 )
 
 func TestStatusErrorClassifiesRefusedCredentials(t *testing.T) {

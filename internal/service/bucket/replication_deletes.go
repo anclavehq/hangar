@@ -12,7 +12,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 // PendingVersionDelete is a permanent version deletion not yet acknowledged by a target. It is

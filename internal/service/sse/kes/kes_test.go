@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/service/sse/kes"
-	"github.com/sowahq/hangar/internal/service/sse/kes/kestest"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/sse/kes"
+	"github.com/anclavehq/hangar/internal/service/sse/kes/kestest"
 )
 
 func newBackend(t *testing.T, srv *kestest.Server, tlsConfig *tls.Config) *kes.Backend {

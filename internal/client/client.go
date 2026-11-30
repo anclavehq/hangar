@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/api/http/response"
 )
 
 const (

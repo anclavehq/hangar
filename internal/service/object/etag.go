@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func newMD5ETagReader(r io.Reader, precomputed func() []byte) (io.Reader, func() string) {

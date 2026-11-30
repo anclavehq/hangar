@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const benchListObjects = 1000

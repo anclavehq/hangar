@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 func BenchmarkChunkObjectNewChunksNoSync(b *testing.B) {

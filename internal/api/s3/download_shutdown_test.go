@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/sowahq/hangar/pkg/ioutils"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/pkg/ioutils"
 )
 
 const stalledDownloadSize = 8 << 20

@@ -12,7 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/pkg/crc64nvme"
+	"github.com/anclavehq/hangar/pkg/crc64nvme"
 )
 
 var checksumAlgorithms = []string{"crc32", "crc32c", "sha1", "sha256", "crc64nvme"}

@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/client"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/client"
 )
 
 const permissionsHelp = "permission: read, write, delete, admin or replication; repeat or separate with commas"

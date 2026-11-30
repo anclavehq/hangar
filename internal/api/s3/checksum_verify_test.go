@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func crc32Base64(b []byte) string {

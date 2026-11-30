@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/events"
 )
 
 func TestEventMessageShape(t *testing.T) {

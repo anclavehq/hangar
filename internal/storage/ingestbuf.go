@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/memlimit"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/memlimit"
 )
 
 const (

@@ -2,8 +2,8 @@ package admin
 
 import (
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/service/sse"
 )
 
 func ListSSEKeys(c *fiber.Ctx) error {

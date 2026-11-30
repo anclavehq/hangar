@@ -8,9 +8,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/storage/ec"
+	"github.com/anclavehq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage/ec"
 )
 
 const (

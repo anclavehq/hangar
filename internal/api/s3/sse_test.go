@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func randKey(t *testing.T) []byte {

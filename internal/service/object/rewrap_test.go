@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func putKMS(t *testing.T, bucketName, key string, body []byte) {

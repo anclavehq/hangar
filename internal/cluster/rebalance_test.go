@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 func TestEagerRebalanceTriggersOnLayoutApply(t *testing.T) {

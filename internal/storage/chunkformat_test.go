@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/pkg/crypto"
 	"github.com/zeebo/blake3"
 )
 

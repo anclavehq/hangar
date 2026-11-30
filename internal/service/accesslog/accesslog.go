@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/phuslu/log"
-	"github.com/sowahq/hangar/internal/idleticker"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/idleticker"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 type Record struct {

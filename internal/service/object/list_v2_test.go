@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func seedObjects(t *testing.T, bucket string, keys []string) {

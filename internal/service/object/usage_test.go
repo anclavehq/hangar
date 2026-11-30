@@ -7,10 +7,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/database"
-	bucketSvc "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	bucketSvc "github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func scannedUsage(t *testing.T, bucketName string) (int64, int64) {

@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/clientip"
+	"github.com/anclavehq/hangar/internal/api/clientip"
 
-	"github.com/sowahq/hangar/internal/service/audit"
+	"github.com/anclavehq/hangar/internal/service/audit"
 )
 
 var auditedBucketSubresources = []string{

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/pkg/sysinfo"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/pkg/sysinfo"
 )
 
 func setDataDir(t *testing.T) string {

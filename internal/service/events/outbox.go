@@ -10,7 +10,7 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 var ErrConsumerExists = errors.New("outbox consumer already subscribed")

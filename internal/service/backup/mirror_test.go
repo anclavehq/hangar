@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 type testDrives struct {

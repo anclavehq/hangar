@@ -3,8 +3,8 @@ package admin
 import (
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/service/notify"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/service/notify"
 )
 
 func NotifyStatus(c *fiber.Ctx) error {

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestBucketLoggingCRUD(t *testing.T) {

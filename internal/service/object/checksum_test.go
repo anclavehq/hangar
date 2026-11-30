@@ -7,7 +7,7 @@ import (
 	"hash/crc64"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 var crc64NVMETable = crc64.MakeTable(crc64NVMEReflectedPoly)

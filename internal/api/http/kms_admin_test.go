@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 type kmsKeyJSON struct {

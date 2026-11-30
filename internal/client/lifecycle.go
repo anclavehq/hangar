@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/lifecycle"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/lifecycle"
 )
 
 func (c *Client) PutBucketLifecycle(name string, cfg *bucket.LifecycleConfiguration) (*bucket.LifecycleConfiguration, error) {

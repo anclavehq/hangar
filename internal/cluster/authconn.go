@@ -4,7 +4,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/api/rpc"
 )
 
 type authListener struct {

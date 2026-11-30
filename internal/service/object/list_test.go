@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestListObjectsV2(t *testing.T) {

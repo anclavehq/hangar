@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 var errPointerWrite = errors.New("pointer write refused")

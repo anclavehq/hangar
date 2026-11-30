@@ -10,7 +10,7 @@ import (
 	"hash/crc64"
 	"strconv"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const (

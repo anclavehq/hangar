@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const slowDownBodySize = storage.InlineMaxBytes + 4096

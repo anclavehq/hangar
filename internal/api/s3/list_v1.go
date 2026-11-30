@@ -1,7 +1,7 @@
 package s3
 
 import (
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/gofiber/fiber/v2"
 )
 

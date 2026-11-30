@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/service/replication"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/service/sse/vault"
-	"github.com/sowahq/hangar/internal/service/sse/vault/vaulttest"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/replication"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/sse/vault"
+	"github.com/anclavehq/hangar/internal/service/sse/vault/vaulttest"
 )
 
 func vaultKMS(srv **vaulttest.Server) func(t *testing.T) sse.Backend {

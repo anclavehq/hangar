@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sowahq/hangar/tools/upgradetest/harness"
+	"github.com/anclavehq/hangar/tools/upgradetest/harness"
 )
 
 const (

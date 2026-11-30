@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	bucketSvc "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/internal/testutil"
+	bucketSvc "github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 func TestDeleteObjectIfMatch(t *testing.T) {

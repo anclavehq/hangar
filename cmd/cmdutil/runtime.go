@@ -12,7 +12,7 @@ import (
 	"github.com/phuslu/log"
 	"golang.org/x/term"
 
-	"github.com/sowahq/hangar/internal/client"
+	"github.com/anclavehq/hangar/internal/client"
 )
 
 const (

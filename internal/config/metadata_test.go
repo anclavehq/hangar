@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 func driveSetConfig(t *testing.T, n int, extra string) (string, string, []string) {

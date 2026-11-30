@@ -10,9 +10,9 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func (s *s3TestServer) signRawPath(t *testing.T, method, rawPath, query string, body []byte) *http.Request {

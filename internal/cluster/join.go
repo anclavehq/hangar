@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/api/rpc"
 )
 
 var joinMu sync.Mutex

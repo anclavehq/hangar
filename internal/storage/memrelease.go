@@ -9,7 +9,7 @@ import (
 
 	"github.com/phuslu/log"
 
-	"github.com/sowahq/hangar/internal/idleticker"
+	"github.com/anclavehq/hangar/internal/idleticker"
 )
 
 const memoryReleaseIdle = time.Second

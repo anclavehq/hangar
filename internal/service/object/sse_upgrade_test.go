@@ -5,10 +5,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 func legacyDerivedKey(t *testing.T, algo, keyID string, salt []byte) []byte {

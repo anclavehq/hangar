@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 func decodeJSON(t *testing.T, resp *http.Response, out any) {

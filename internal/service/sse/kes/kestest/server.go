@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 const ClientCommonName = "hangar"

@@ -8,7 +8,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/service/diskspace"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
 )
 
 var ErrDatabaseClosed = errors.New("database not initialized")

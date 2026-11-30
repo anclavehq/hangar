@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const chunkStreamFrameSize = 64 * 1024

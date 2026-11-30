@@ -6,7 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/api/http/response"
 )
 
 const (

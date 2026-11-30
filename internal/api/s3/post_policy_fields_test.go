@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 func (s *s3TestServer) postPolicy(t *testing.T, bucketName string, form postPolicyForm) (*http.Response, string) {

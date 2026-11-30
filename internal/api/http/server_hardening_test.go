@@ -11,9 +11,9 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/testutil"
-	"github.com/sowahq/hangar/pkg/ioutils"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/pkg/ioutils"
 )
 
 func startListeningServer(t *testing.T, app *fiber.App, timeouts ioutils.ConnTimeouts) string {

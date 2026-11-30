@@ -6,7 +6,7 @@ import (
 
 	"storj.io/drpc/drpcconn"
 
-	"github.com/sowahq/hangar/internal/api/rpc"
+	"github.com/anclavehq/hangar/internal/api/rpc"
 )
 
 const (

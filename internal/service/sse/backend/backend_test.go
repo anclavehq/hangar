@@ -5,10 +5,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/sse"
-	"github.com/sowahq/hangar/internal/service/sse/kes/kestest"
-	"github.com/sowahq/hangar/internal/service/sse/vault/vaulttest"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/service/sse/kes/kestest"
+	"github.com/anclavehq/hangar/internal/service/sse/vault/vaulttest"
 )
 
 func vaultConfig(endpoint, caFile, auth string) config.KMSConfig {

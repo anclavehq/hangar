@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sowahq/hangar/pkg/crypto"
+	"github.com/anclavehq/hangar/pkg/crypto"
 )
 
 func SetMultipartLimitsForTest(threshold, part int64) func() {

@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/diskspace"
-	dbutils "github.com/sowahq/hangar/pkg/database"
-	"github.com/sowahq/hangar/pkg/sysinfo"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/service/diskspace"
+	dbutils "github.com/anclavehq/hangar/pkg/database"
+	"github.com/anclavehq/hangar/pkg/sysinfo"
 )
 
 var ErrChunkNotRepairable = errors.New("chunk has no redundancy to repair from")

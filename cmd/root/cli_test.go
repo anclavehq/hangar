@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/api/http"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/api/http"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 const testToken = "cli-test-token"

@@ -5,11 +5,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sowahq/hangar/cmd/cmdutil"
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
-	scrubsvc "github.com/sowahq/hangar/internal/service/scrub"
-	"github.com/sowahq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/cmd/cmdutil"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
+	scrubsvc "github.com/anclavehq/hangar/internal/service/scrub"
+	"github.com/anclavehq/hangar/internal/storage"
 )
 
 // Command returns `hangar scrub`.

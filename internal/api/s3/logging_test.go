@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/accesslog"
-	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/object"
+	"github.com/anclavehq/hangar/internal/service/accesslog"
+	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 func TestS3BucketLoggingXML(t *testing.T) {

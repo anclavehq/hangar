@@ -10,8 +10,8 @@ import (
 
 	"github.com/cockroachdb/pebble"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/testutil"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/testutil"
 )
 
 var usageTestBuckets = []string{"ua", "ub", "uab"}

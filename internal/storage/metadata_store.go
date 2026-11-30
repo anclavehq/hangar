@@ -3,7 +3,7 @@ package storage
 import (
 	"sync"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 const metadataPrefix = "metadata:"

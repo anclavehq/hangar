@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sowahq/hangar/internal/database"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/pkg/pathutil"
+	"github.com/anclavehq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/pkg/pathutil"
 )
 
 type ObjectInfo struct {

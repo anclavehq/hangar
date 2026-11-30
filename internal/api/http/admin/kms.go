@@ -6,8 +6,8 @@ import (
 	"net/url"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/http/response"
-	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	"github.com/anclavehq/hangar/internal/service/sse"
 )
 
 // kmsKeyResponse is the admin view of a KMS key: sse.KMSKey is also part of the stored key record.

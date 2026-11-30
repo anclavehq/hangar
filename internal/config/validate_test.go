@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 func writeConfigFile(t *testing.T, dir, extra string) string {

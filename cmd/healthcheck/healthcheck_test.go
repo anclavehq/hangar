@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
-	"github.com/sowahq/hangar/internal/config"
+	"github.com/anclavehq/hangar/cmd/cmdutil/cmdtest"
+	"github.com/anclavehq/hangar/internal/config"
 )
 
 func TestHealthURL(t *testing.T) {

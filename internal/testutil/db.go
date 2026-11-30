@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/database"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/database"
 )
 
 // AllowUnauthenticatedAdmin is set by a package's TestMain to reach the admin API without a token.

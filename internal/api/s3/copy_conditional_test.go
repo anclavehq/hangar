@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
 func TestS3CopyObjectConditionalHeaders(t *testing.T) {

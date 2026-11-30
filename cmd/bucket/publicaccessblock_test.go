@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/sowahq/hangar/internal/client"
+	"github.com/anclavehq/hangar/internal/client"
 )
 
 func TestCurrentAccessBlockDecidesOnTheErrorCode(t *testing.T) {

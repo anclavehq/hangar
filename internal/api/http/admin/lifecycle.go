@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/sowahq/hangar/internal/api/http/response"
-	bucketService "github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/service/lifecycle"
+	"github.com/anclavehq/hangar/internal/api/http/response"
+	bucketService "github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/lifecycle"
 )
 
 func StartLifecycleRun(c *fiber.Ctx) error {

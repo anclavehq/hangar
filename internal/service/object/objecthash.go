@@ -14,10 +14,10 @@ import (
 	"github.com/phuslu/log"
 	"github.com/zeebo/blake3"
 
-	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/idleticker"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/sowahq/hangar/pkg/ioutils"
+	"github.com/anclavehq/hangar/internal/config"
+	"github.com/anclavehq/hangar/internal/idleticker"
+	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/anclavehq/hangar/pkg/ioutils"
 )
 
 const (
