@@ -80,7 +80,7 @@ func InstallHealer(h *Healer) {
 }
 
 // RequestFullHeal asks the healer for a full pass: offline drives are probed first, so a drive
-// that came back or an empty one put in place of a lost drive is picked up at once.
+// that came back is picked up at once.
 func RequestFullHeal() (HealStatus, error) {
 	h := activeHealer.Load()
 	if h == nil {
@@ -90,6 +90,21 @@ func RequestFullHeal() (HealStatus, error) {
 	h.store.set.Probe()
 	h.RequestFull()
 	return h.Status(), nil
+}
+
+// ReplaceDrive formats the empty directory at path in place of its missing drive; the healer
+// then refills it.
+func ReplaceDrive(path string) (DriveStatus, error) {
+	store, ok := ActiveChunkBackend().(*LocalECChunkStore)
+	if !ok {
+		return DriveStatus{}, ErrNoDriveSet
+	}
+
+	index, err := store.set.Replace(path)
+	if err != nil {
+		return DriveStatus{}, err
+	}
+	return store.Drives()[index], nil
 }
 
 func CurrentHeal() (HealStatus, error) {

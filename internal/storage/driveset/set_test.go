@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -155,7 +156,7 @@ func TestOpenRefusesNonEmptyDrivesOnFirstStart(t *testing.T) {
 	}
 }
 
-func TestEmptyDriveReplacesMissingMemberAtStartup(t *testing.T) {
+func TestReplaceTakesTheEmptyDirectoryOfAMissingMember(t *testing.T) {
 	paths := drivePaths(t, 4)
 	first := mustOpen(t, paths, 1)
 
@@ -167,11 +168,26 @@ func TestEmptyDriveReplacesMissingMemberAtStartup(t *testing.T) {
 	}
 
 	again := mustOpen(t, paths, 1)
-	replaced := again.Drive(1)
-	if replaced.State() != StateHealing {
-		t.Fatalf("replacement state = %s, want healing", replaced.State())
+	if state := again.Drive(1).State(); state != StateMissing {
+		t.Fatalf("empty directory state = %s, want missing", state)
 	}
-	if replaced.ID() == first.Drive(1).ID() {
+
+	replaced := make(chan int, 1)
+	again.OnReplace(func(index int) { replaced <- index })
+
+	index, err := again.Replace(paths[1])
+	if err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	if index != 1 || <-replaced != 1 {
+		t.Fatalf("replaced index = %d, want 1", index)
+	}
+
+	drive := again.Drive(1)
+	if drive.State() != StateHealing {
+		t.Fatalf("replacement state = %s, want healing", drive.State())
+	}
+	if drive.ID() == first.Drive(1).ID() {
 		t.Fatal("replacement kept the old drive id")
 	}
 	if got := again.ReplacementsPending(); len(got) != 1 || got[0] != 1 {
@@ -183,10 +199,96 @@ func TestEmptyDriveReplacesMissingMemberAtStartup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("drive %d format: %v", i, err)
 		}
-		if f.Drives[1] != replaced.ID() {
+		if f.Drives[1] != drive.ID() {
 			t.Fatalf("drive %d still lists the replaced member", i)
 		}
 	}
+
+	again.MarkHealed(1)
+	if drive.State() != StateOnline {
+		t.Fatalf("state after heal = %s, want online", drive.State())
+	}
+}
+
+func TestReplaceRefuses(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, s *Set, paths []string) string
+		want  error
+	}{
+		{
+			name:  "a path outside the set",
+			setup: func(t *testing.T, _ *Set, _ []string) string { return t.TempDir() },
+			want:  ErrUnknownDrive,
+		},
+		{
+			name:  "an online drive",
+			setup: func(*testing.T, *Set, []string) string { return "" },
+			want:  ErrDriveNotMissing,
+		},
+		{
+			name: "a directory that holds files",
+			setup: func(t *testing.T, s *Set, paths []string) string {
+				wipeDrive(t, s, paths[2])
+				if err := os.WriteFile(filepath.Join(paths[2], "notes.txt"), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return paths[2]
+			},
+			want: ErrUnformatted,
+		},
+		{
+			name: "a drive of another set",
+			setup: func(t *testing.T, s *Set, paths []string) string {
+				wipeDrive(t, s, paths[2])
+				other := drivePaths(t, 3)
+				mustOpen(t, other, 1)
+				if err := os.RemoveAll(paths[2]); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(other[0], paths[2]); err != nil {
+					t.Fatal(err)
+				}
+				return paths[2]
+			},
+			want: ErrForeignDrive,
+		},
+		{
+			name: "the missing drive itself, back with its format",
+			setup: func(t *testing.T, s *Set, paths []string) string {
+				s.Drive(2).ReportError(syscall.EIO)
+				return paths[2]
+			},
+			want: ErrDriveNotMissing,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := drivePaths(t, 4)
+			s := mustOpen(t, paths, 1)
+
+			path := tc.setup(t, s, paths)
+			if path == "" {
+				path = paths[0]
+			}
+			if _, err := s.Replace(path); !errors.Is(err, tc.want) {
+				t.Fatalf("Replace err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func wipeDrive(t *testing.T, s *Set, path string) {
+	t.Helper()
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.Probe()
 }
 
 func TestReplacedDriveIsRefusedWhenItComesBack(t *testing.T) {
@@ -200,7 +302,9 @@ func TestReplacedDriveIsRefusedWhenItComesBack(t *testing.T) {
 	if err := os.MkdirAll(paths[2], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mustOpen(t, paths, 1)
+	if _, err := mustOpen(t, paths, 1).Replace(paths[2]); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
 
 	back := []string{paths[0], paths[1], old, paths[3]}
 	if _, err := Open(back, 1); !errors.Is(err, ErrStaleDrive) {
@@ -236,36 +340,29 @@ func TestMissingDriveStartsOfflineAndProbeBringsItBack(t *testing.T) {
 	}
 }
 
-func TestProbeClaimsEmptyDirectoryAfterDriveWipe(t *testing.T) {
+func TestProbeReportsAWipedDriveMissing(t *testing.T) {
 	paths := drivePaths(t, 4)
 	s := mustOpen(t, paths, 1)
-
-	replaced := make(chan int, 1)
-	s.OnReplace(func(index int) { replaced <- index })
 
 	if err := os.RemoveAll(paths[0]); err != nil {
 		t.Fatal(err)
 	}
-	s.Drive(0).ReportError(os.ErrNotExist)
-	if s.Drive(0).State() != StateOffline {
-		t.Fatalf("wiped drive state = %s, want offline", s.Drive(0).State())
+	s.Probe()
+	if state := s.Drive(0).State(); state != StateOffline {
+		t.Fatalf("wiped drive state = %s, want offline", state)
 	}
 
 	if err := os.MkdirAll(paths[0], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.Probe()
-
-	if got := <-replaced; got != 0 {
-		t.Fatalf("replaced index = %d, want 0", got)
+	if changed := s.Probe(); len(changed) != 0 {
+		t.Fatalf("probe brought back %v from an empty directory", changed)
 	}
-	if s.Drive(0).State() != StateHealing {
-		t.Fatalf("state = %s, want healing", s.Drive(0).State())
+	if state := s.Drive(0).State(); state != StateMissing {
+		t.Fatalf("state = %s, want missing", state)
 	}
-
-	s.MarkHealed(0)
-	if s.Drive(0).State() != StateOnline {
-		t.Fatalf("state after heal = %s, want online", s.Drive(0).State())
+	if s.Drive(0).Writable() {
+		t.Fatal("a missing drive takes writes")
 	}
 }
 
@@ -293,5 +390,62 @@ func TestRepeatedErrorsTakeDriveOffline(t *testing.T) {
 	}
 	if d.State() != StateOffline {
 		t.Fatalf("state = %s, want offline", d.State())
+	}
+}
+
+func TestEmptyDirectoryIsNeverClaimedWithoutAnExplicitReplace(t *testing.T) {
+	tests := []struct {
+		name string
+		find func(t *testing.T, paths []string) *Set
+	}{
+		{
+			name: "at startup",
+			find: func(t *testing.T, paths []string) *Set {
+				return mustOpen(t, paths, 1)
+			},
+		},
+		{
+			name: "by a probe",
+			find: func(t *testing.T, paths []string) *Set {
+				s := mustOpen(t, paths, 1)
+				if err := os.MkdirAll(paths[1], 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.Probe()
+				return s
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := drivePaths(t, 4)
+			first := mustOpen(t, paths, 1)
+			oldID := first.Drive(1).ID()
+
+			if err := os.RemoveAll(paths[1]); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "at startup" {
+				if err := os.MkdirAll(paths[1], 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			s := tc.find(t, paths)
+			if state := s.Drive(1).State(); state == StateHealing || state == StateOnline {
+				t.Fatalf("empty directory state = %s, want it left out of the set", state)
+			}
+			if _, err := readFormat(paths[1]); err == nil {
+				t.Fatal("empty directory was formatted without a replace")
+			}
+			f, err := readFormat(paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Drives[1] != oldID {
+				t.Fatal("the other drives already forgot the missing member")
+			}
+		})
 	}
 }

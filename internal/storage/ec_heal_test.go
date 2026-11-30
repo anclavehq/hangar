@@ -123,6 +123,12 @@ func TestHealerRefillsAWipedDrive(t *testing.T) {
 	if _, err := RequestFullHeal(); err != nil {
 		t.Fatalf("RequestFullHeal: %v", err)
 	}
+	if state := f.store.set.Drive(1).State(); state != driveset.StateMissing {
+		t.Fatalf("empty directory state = %s before the replace, want missing", state)
+	}
+	if _, err := ReplaceDrive(f.drives[1]); err != nil {
+		t.Fatalf("ReplaceDrive: %v", err)
+	}
 	if state := f.store.set.Drive(1).State(); state != driveset.StateHealing {
 		t.Fatalf("replacement state = %s, want healing", state)
 	}
@@ -140,7 +146,7 @@ func TestHealerRefillsAWipedDrive(t *testing.T) {
 	}
 }
 
-func TestHealerRefillsAReplacementFoundAtStartup(t *testing.T) {
+func TestHealerRefillsADriveReplacedAfterARestart(t *testing.T) {
 	f := setupDriveSet(t, 4, 1)
 	ids := mustIngest(t, ecTestBody(2*ecTestChunkSize, 53))
 	UnpinChunks(ids)
@@ -156,8 +162,18 @@ func TestHealerRefillsAReplacementFoundAtStartup(t *testing.T) {
 	f.reopen(t)
 
 	h := newTestHealer(t, f)
-	if !h.Status().FullPassRequested && !h.full.Load() {
-		t.Fatal("a replacement at startup did not request a full pass")
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass before the replace: %v", err)
+	}
+	if got := len(f.pieceFiles(t, ids[0])); got != want[ids[0]]-1 {
+		t.Fatalf("pieces before the replace = %d, want %d: an empty directory was refilled unasked", got, want[ids[0]]-1)
+	}
+
+	if _, err := ReplaceDrive(f.drives[3]); err != nil {
+		t.Fatalf("ReplaceDrive: %v", err)
+	}
+	if !h.full.Load() {
+		t.Fatal("a replace did not request a full pass")
 	}
 	if err := h.Pass(context.Background()); err != nil {
 		t.Fatalf("Pass: %v", err)
@@ -168,6 +184,9 @@ func TestHealerRefillsAReplacementFoundAtStartup(t *testing.T) {
 func TestHealWithoutDriveSet(t *testing.T) {
 	InstallHealer(nil)
 
+	if _, err := ReplaceDrive(t.TempDir()); err != ErrNoDriveSet {
+		t.Fatalf("ReplaceDrive err = %v, want ErrNoDriveSet", err)
+	}
 	if _, err := RequestFullHeal(); err != ErrNoDriveSet {
 		t.Fatalf("RequestFullHeal err = %v, want ErrNoDriveSet", err)
 	}
@@ -287,6 +306,12 @@ func TestHealerRefillsADriveWipedAndReplacedBetweenProbes(t *testing.T) {
 
 	if _, err := RequestFullHeal(); err != nil {
 		t.Fatalf("RequestFullHeal: %v", err)
+	}
+	if state := f.store.set.Drive(2).State(); state != driveset.StateMissing {
+		t.Fatalf("empty directory state = %s, want missing", state)
+	}
+	if _, err := ReplaceDrive(f.drives[2]); err != nil {
+		t.Fatalf("ReplaceDrive: %v", err)
 	}
 	if err := h.Pass(context.Background()); err != nil {
 		t.Fatalf("Pass: %v", err)

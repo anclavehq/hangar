@@ -16,11 +16,13 @@ import (
 )
 
 var (
-	ErrForeignDrive   = errors.New("drive belongs to another drive set")
-	ErrStaleDrive     = errors.New("drive was replaced in this drive set")
-	ErrUnformatted    = errors.New("drive is not empty and carries no drive set format")
-	ErrGeometryChange = errors.New("drive set geometry cannot change")
-	ErrTooFewDrives   = errors.New("too few drives available")
+	ErrForeignDrive    = errors.New("drive belongs to another drive set")
+	ErrStaleDrive      = errors.New("drive was replaced in this drive set")
+	ErrUnformatted     = errors.New("drive is not empty and carries no drive set format")
+	ErrGeometryChange  = errors.New("drive set geometry cannot change")
+	ErrTooFewDrives    = errors.New("too few drives available")
+	ErrUnknownDrive    = errors.New("path is not a drive of the drive set")
+	ErrDriveNotMissing = errors.New("drive is not missing")
 )
 
 type State int32
@@ -29,6 +31,7 @@ const (
 	StateOnline State = iota
 	StateOffline
 	StateHealing
+	StateMissing
 )
 
 func (s State) String() string {
@@ -39,6 +42,8 @@ func (s State) String() string {
 		return "offline"
 	case StateHealing:
 		return "healing"
+	case StateMissing:
+		return "missing"
 	default:
 		return "unknown"
 	}
@@ -73,7 +78,8 @@ func (d *Drive) State() State {
 // Writable reports whether new shards may land on the drive. A healing drive takes writes so
 // it does not fall further behind while it is refilled.
 func (d *Drive) Writable() bool {
-	return d.State() != StateOffline
+	state := d.State()
+	return state == StateOnline || state == StateHealing
 }
 
 func (d *Drive) LastError() string {
@@ -97,7 +103,7 @@ func (d *Drive) ReportSuccess() {
 // ReportError records a failed I/O. The drive goes offline at once when its root is gone or the
 // device reports an I/O error, and after a few consecutive failures otherwise.
 func (d *Drive) ReportError(err error) {
-	if err == nil || d.State() == StateOffline {
+	if err == nil || !d.Writable() {
 		return
 	}
 
@@ -147,8 +153,8 @@ func (s *Set) Drive(index int) *Drive {
 	return s.drives[index]
 }
 
-// OnReplace registers the callback run after an empty drive took the place of a missing member,
-// so the caller can refill it.
+// OnReplace registers the callback run after Replace put an empty drive in place of a missing
+// member, so the caller can refill it.
 func (s *Set) OnReplace(fn func(index int)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -175,8 +181,8 @@ func (s *Set) MarkHealed(index int) {
 }
 
 // Open recognises the drives listed in paths. On first use every drive must be empty and gets a
-// fresh format; afterwards each drive is matched to its index by its own format, an empty drive
-// takes the place of a missing member, and any other mismatch is refused.
+// fresh format; afterwards each drive is matched to its index by its own format, and any other
+// mismatch is refused. An empty directory where a member is missing stays missing until Replace.
 func Open(paths []string, parity int) (*Set, error) {
 	if len(paths) < 2 || parity < 1 || parity >= len(paths) {
 		return nil, fmt.Errorf("%w: %d drives with %d parity", ErrGeometryChange, len(paths), parity)
@@ -280,14 +286,8 @@ func reopen(paths []string, parity int, found []inspection) (*Set, error) {
 		return nil, fmt.Errorf("%w: %d of %d drives carry this drive set, %d are needed to read the data", ErrTooFewDrives, online, len(paths), s.Data)
 	}
 
-	replaced, err := s.fillMissing(spare)
-	if err != nil {
+	if err := s.fillMissing(spare); err != nil {
 		return nil, err
-	}
-	if replaced {
-		if err := s.publishFormats(); err != nil {
-			return nil, err
-		}
 	}
 
 	for _, f := range found {
@@ -318,8 +318,7 @@ func (s *Set) admit(f inspection) error {
 	return nil
 }
 
-func (s *Set) fillMissing(spare []inspection) (bool, error) {
-	replaced := false
+func (s *Set) fillMissing(spare []inspection) error {
 	next := 0
 
 	for index, d := range s.drives {
@@ -335,20 +334,27 @@ func (s *Set) fillMissing(spare []inspection) (bool, error) {
 
 		switch spot.kind {
 		case kindForeignData:
-			return false, fmt.Errorf("%w: %v", ErrUnformatted, spot.err)
+			return fmt.Errorf("%w: %v", ErrUnformatted, spot.err)
 		case kindUnavailable:
 			drive.setState(StateOffline)
 			msg := spot.err.Error()
 			drive.lastErr.Store(&msg)
 			log.Warn().Err(spot.err).Int("drive", index).Str("path", spot.path).Msg("Drive unavailable at startup, running degraded")
 		case kindEmpty:
-			if err := s.claim(drive); err != nil {
-				return false, err
-			}
-			replaced = true
+			drive.markMissing()
 		}
 	}
-	return replaced, nil
+	return nil
+}
+
+func (d *Drive) markMissing() {
+	if d.State() == StateMissing {
+		return
+	}
+	d.setState(StateMissing)
+	msg := "empty directory in place of a missing drive: run `hangar storage drive replace " + d.Path + "` to rebuild it there"
+	d.lastErr.Store(&msg)
+	log.Warn().Int("drive", d.Index).Str("path", d.Path).Msg("Empty directory where a drive is missing; it is used only after `hangar storage drive replace`")
 }
 
 func (s *Set) claim(d *Drive) error {
@@ -367,6 +373,63 @@ func (s *Set) claim(d *Drive) error {
 
 	log.Warn().Int("drive", d.Index).Str("path", d.Path).Msg("Empty drive takes the place of a missing member and will be refilled")
 	return nil
+}
+
+// Replace formats the empty directory at path as the new member for its missing drive and starts
+// its refill. It is the only way an empty directory joins an existing drive set.
+func (s *Set) Replace(path string) (int, error) {
+	s.mu.Lock()
+
+	var d *Drive
+	for _, candidate := range s.drives {
+		if candidate.Path == path {
+			d = candidate
+		}
+	}
+	if d == nil {
+		s.mu.Unlock()
+		return 0, fmt.Errorf("%w: %s", ErrUnknownDrive, path)
+	}
+	if d.Writable() {
+		s.mu.Unlock()
+		return 0, fmt.Errorf("%w: drive %d at %s is %s", ErrDriveNotMissing, d.Index, path, d.State())
+	}
+
+	found := inspect(path)
+	switch found.kind {
+	case kindFormatted:
+		s.mu.Unlock()
+		if found.format.SetID == s.ID && found.format.DriveID == s.members[d.Index] {
+			return 0, fmt.Errorf("%w: %s still carries drive %d; it comes back online by itself", ErrDriveNotMissing, path, d.Index)
+		}
+		return 0, fmt.Errorf("%w: %s carries a drive set format; wipe it to use it as a replacement", ErrForeignDrive, path)
+	case kindForeignData:
+		s.mu.Unlock()
+		return 0, fmt.Errorf("%w: %v", ErrUnformatted, found.err)
+	case kindUnavailable:
+		s.mu.Unlock()
+		return 0, fmt.Errorf("replace drive %d at %s: %w", d.Index, path, found.err)
+	}
+
+	previous := d.State()
+	if err := s.claim(d); err != nil {
+		s.mu.Unlock()
+		return 0, err
+	}
+	if err := s.publishFormats(); err != nil {
+		d.setState(previous)
+		s.mu.Unlock()
+		return 0, fmt.Errorf("format replacement drive %d at %s: %w", d.Index, path, err)
+	}
+	d.errors.Store(0)
+	d.lastErr.Store(nil)
+	onReplace := s.onReplace
+	s.mu.Unlock()
+
+	if onReplace != nil {
+		onReplace(d.Index)
+	}
+	return d.Index, nil
 }
 
 func (s *Set) publishFormats() error {
@@ -396,15 +459,15 @@ func (s *Set) formatFor(index int) Format {
 }
 
 // Probe checks every drive once: a drive that lost its format goes offline, an offline drive
-// that answers with its own format comes back online and an empty one becomes a replacement. It
-// returns the indexes that came back.
+// that answers with its own format comes back online, and an empty directory in its place is
+// reported missing. It returns the indexes that came back.
 func (s *Set) Probe() []int {
 	var changed []int
 	for _, d := range s.drives {
-		if d.State() != StateOffline && d.RootPresent() {
+		if d.Writable() && d.RootPresent() {
 			continue
 		}
-		if d.State() != StateOffline {
+		if d.Writable() {
 			d.ReportError(fmt.Errorf("drive %s: %w", d.Path, fs.ErrNotExist))
 		}
 		if s.probe(d) {
@@ -433,25 +496,9 @@ func (s *Set) probe(d *Drive) bool {
 		return true
 
 	case kindEmpty:
-		if err := s.claim(d); err != nil {
-			s.mu.Unlock()
-			log.Error().Err(err).Int("drive", d.Index).Msg("Failed to claim replacement drive")
-			return false
-		}
-		if err := s.publishFormats(); err != nil {
-			d.setState(StateOffline)
-			s.mu.Unlock()
-			log.Error().Err(err).Int("drive", d.Index).Msg("Failed to format replacement drive")
-			return false
-		}
-		d.errors.Store(0)
-		onReplace := s.onReplace
+		d.markMissing()
 		s.mu.Unlock()
-
-		if onReplace != nil {
-			onReplace(d.Index)
-		}
-		return true
+		return false
 
 	default:
 		s.mu.Unlock()
