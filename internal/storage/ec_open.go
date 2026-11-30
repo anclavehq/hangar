@@ -22,7 +22,11 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 	drives := config.StorageDrives()
 	if len(drives) == 0 {
 		SetChunkBackend(nil)
-		diskspace.ConfigureDrives(nil, 0, 0)
+		if drive := config.SingleStorageDrive(); drive != "" {
+			diskspace.ConfigureDrives([]string{drive}, 1, 0)
+		} else {
+			diskspace.ConfigureDrives(nil, 0, 0)
+		}
 		return nil, openSingleDirectory()
 	}
 

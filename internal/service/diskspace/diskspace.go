@@ -116,8 +116,9 @@ type driveLayout struct {
 
 var drives atomic.Pointer[driveLayout]
 
-// ConfigureDrives makes space checks follow a drive set of data+parity drives instead of the
-// data directory alone; no paths restores the single-directory checks.
+// ConfigureDrives makes space checks follow the drives that hold the chunks instead of the data
+// directory alone: a drive set of data+parity drives, or one drive with no parity. No paths
+// restores the single-directory checks.
 func ConfigureDrives(paths []string, data, parity int) {
 	if len(paths) == 0 {
 		drives.Store(nil)
@@ -131,8 +132,13 @@ func (l *driveLayout) onDisk(logical int64) int64 {
 	return (logical*(k+int64(l.parity)) + k - 1) / k
 }
 
+// writeQuorum is how many drives must take a write: data+1 in a drive set, the drive itself alone.
+func (l *driveLayout) writeQuorum() int {
+	return l.data + min(l.parity, 1)
+}
+
 // check refuses a write unless enough drives can take their share of it: each drive receives
-// about onDisk/N bytes, and a write needs data+1 drives to be acknowledged.
+// about onDisk/N bytes, and a write needs the write quorum of drives to be acknowledged.
 func (l *driveLayout) check(pending int64) error {
 	n := int64(len(l.paths))
 	share := (l.onDisk(pending) + n - 1) / n
@@ -149,9 +155,9 @@ func (l *driveLayout) check(pending int64) error {
 	}
 
 	switch {
-	case reachable < l.data+1:
+	case reachable < l.writeQuorum():
 		return ErrDrivesUnavailable
-	case roomy < l.data+1:
+	case roomy < l.writeQuorum():
 		return ErrInsufficientStorage
 	default:
 		return nil

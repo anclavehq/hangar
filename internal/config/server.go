@@ -438,6 +438,17 @@ func chunkRootLocked() string {
 	return c.DataDirectory
 }
 
+// SingleStorageDrive is the one drive that holds the chunks when storage.drives lists exactly one.
+func SingleStorageDrive() string {
+	mu.RLock()
+	defer mu.RUnlock()
+
+	if len(c.Storage.Drives) != 1 {
+		return ""
+	}
+	return c.Storage.Drives[0]
+}
+
 // StorageDrives lists the drives of an erasure-coded drive set; it is empty unless at least two
 // drives are configured.
 func StorageDrives() []string {

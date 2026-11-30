@@ -689,3 +689,19 @@ func TestDriveSetSinkDoesNotKeepThePayload(t *testing.T) {
 		})
 	}
 }
+
+func TestSpaceChecksFollowASingleConfiguredDrive(t *testing.T) {
+	f := setupDriveSet(t, 1, 0)
+	if f.store != nil {
+		t.Fatal("one drive opened a drive set")
+	}
+
+	if err := diskspace.Check(0); err != nil {
+		t.Fatalf("Check with the drive in place: %v", err)
+	}
+
+	f.takeDriveAway(t, 0)
+	if err := diskspace.Check(0); !errors.Is(err, diskspace.ErrDrivesUnavailable) {
+		t.Fatalf("Check with the drive gone = %v, want ErrDrivesUnavailable", err)
+	}
+}
