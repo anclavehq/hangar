@@ -19,10 +19,10 @@ func UpdateQuota(c *fiber.Ctx) error {
 	var req quotaRequest
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	info, err := bucketService.UpdateQuota(bucketName, req.MaxBytes, req.MaxObjects)

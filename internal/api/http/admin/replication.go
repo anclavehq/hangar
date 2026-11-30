@@ -15,7 +15,7 @@ func AddRemoteTarget(c *fiber.Ctx) error {
 
 	var in replication.TargetInput
 	if err := json.Unmarshal(c.Body(), &in); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	target, err := replication.AddTarget(c.UserContext(), bucketName, in)
@@ -55,7 +55,7 @@ func PutBucketReplication(c *fiber.Ctx) error {
 
 	var cfg bucketService.ReplicationConfiguration
 	if err := json.Unmarshal(c.Body(), &cfg); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	err := replication.Configure(c.UserContext(), bucketName, cfg)
@@ -102,7 +102,7 @@ func ResyncBucketReplication(c *fiber.Ctx) error {
 	var req resyncRequest
 	if body := c.Body(); len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+			return response.InvalidBody(c, "Invalid JSON body")
 		}
 	}
 

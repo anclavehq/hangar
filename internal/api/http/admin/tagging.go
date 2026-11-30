@@ -13,12 +13,12 @@ func PutBucketTagging(c *fiber.Ctx) error {
 
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 
 	var tags []bucketService.Tag
 	if err := json.Unmarshal(body, &tags); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	err := bucketService.PutBucketTagging(bucketName, tags)

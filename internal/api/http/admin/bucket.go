@@ -40,7 +40,7 @@ func CreateBucket(c *fiber.Ctx) error {
 	if body := c.Body(); len(body) > 0 {
 		var opts publicRequest
 		if err := json.Unmarshal(body, &opts); err != nil {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+			return response.InvalidBody(c, "Invalid JSON body")
 		}
 		req.Public = opts.Public
 	}

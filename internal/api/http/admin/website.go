@@ -18,12 +18,12 @@ func PutBucketWebsite(c *fiber.Ctx) error {
 
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 
 	var req websiteRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	cfg := &bucketService.WebsiteConfig{IndexDocument: req.IndexDocument, ErrorDocument: req.ErrorDocument}

@@ -15,7 +15,7 @@ func TailAudit(c *fiber.Ctx) error {
 	if raw := c.Query("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid limit")
+			return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Invalid limit")
 		}
 		if n > 1000 {
 			n = 1000
@@ -26,7 +26,7 @@ func TailAudit(c *fiber.Ctx) error {
 	events, err := audit.Tail(limit)
 	if err != nil {
 		if errors.Is(err, audit.ErrDisabled) {
-			return response.Error(c, fiber.StatusServiceUnavailable, "Audit log disabled")
+			return response.Error(c, fiber.StatusServiceUnavailable, response.CodeAuditLogDisabled, "Audit log disabled")
 		}
 		return response.ServiceError(c, err)
 	}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/sowahq/hangar/internal/api/http/response"
 )
 
 type CreateS3KeyRequest struct {
@@ -77,7 +79,7 @@ func (c *Client) GetS3Key(id string) (*S3KeyResponse, error) {
 			return &key, nil
 		}
 	}
-	return nil, &APIError{Status: http.StatusNotFound, Message: "s3 key not found: " + id}
+	return nil, &APIError{Status: http.StatusNotFound, Code: response.CodeAccessKeyNotFound, Message: "s3 key not found: " + id}
 }
 
 func (c *Client) UpdateS3Key(id string, req *UpdateS3KeyRequest) (*S3KeyResponse, error) {

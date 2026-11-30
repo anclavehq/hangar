@@ -32,11 +32,11 @@ func CreateS3Key(c *fiber.Ctx) error {
 	body := c.Body()
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+			return response.InvalidBody(c, "Invalid JSON body")
 		}
 	}
 	if len(req.Permissions) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Permissions required")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Permissions required")
 	}
 
 	k, err := auth.CreateS3Key(req.Permissions, req.Buckets)
@@ -82,19 +82,19 @@ func ListS3Keys(c *fiber.Ctx) error {
 func UpdateS3Key(c *fiber.Ctx) error {
 	id := c.Params("id")
 	if id == "" {
-		return response.Error(c, fiber.StatusBadRequest, "Missing access key id")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Missing access key id")
 	}
 
 	var req updateS3KeyRequest
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 	if len(req.Permissions) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Permissions required")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Permissions required")
 	}
 
 	k, err := auth.UpdateS3Key(id, req.Permissions, req.Buckets)
@@ -116,7 +116,7 @@ func UpdateS3Key(c *fiber.Ctx) error {
 func DeleteS3Key(c *fiber.Ctx) error {
 	id := c.Params("id")
 	if id == "" {
-		return response.Error(c, fiber.StatusBadRequest, "Missing access key id")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Missing access key id")
 	}
 	err := auth.RevokeS3Key(id)
 

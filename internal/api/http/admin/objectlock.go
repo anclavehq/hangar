@@ -18,12 +18,12 @@ func PutBucketObjectLock(c *fiber.Ctx) error {
 
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 
 	var req objectLockRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	cfg := &bucketService.ObjectLockConfig{Enabled: req.Enabled, DefaultRetention: req.DefaultRetention}

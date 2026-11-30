@@ -71,7 +71,7 @@ func Router() *fiber.App {
 			Expiration:   config.RateLimitWindow(),
 			KeyGenerator: clientip.Of,
 			LimitReached: func(c *fiber.Ctx) error {
-				return response.Error(c, fiber.StatusTooManyRequests, "Rate limit exceeded")
+				return response.Error(c, fiber.StatusTooManyRequests, response.CodeTooManyRequests, "Rate limit exceeded")
 			},
 		}))
 	}

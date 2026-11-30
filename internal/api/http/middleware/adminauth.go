@@ -39,14 +39,14 @@ func (a *AdminAuth) Require() fiber.Handler {
 		case adminGranted:
 			return c.Next()
 		case adminDisabled:
-			return response.Error(c, fiber.StatusServiceUnavailable, "Admin API disabled: no admin token configured")
+			return response.Error(c, fiber.StatusServiceUnavailable, response.CodeAdminAPIDisabled, "Admin API disabled: no admin token configured")
 		case adminMissingCredentials, adminMalformedCredentials:
-			return response.Error(c, fiber.StatusUnauthorized, "Missing or invalid Authorization header")
+			return response.Error(c, fiber.StatusUnauthorized, response.CodeUnauthorized, "Missing or invalid Authorization header")
 		case adminThrottled:
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
-			return response.Error(c, fiber.StatusTooManyRequests, "Too many failed authentication attempts")
+			return response.Error(c, fiber.StatusTooManyRequests, response.CodeTooManyRequests, "Too many failed authentication attempts")
 		default:
-			return response.Error(c, fiber.StatusUnauthorized, "Unauthorized")
+			return response.Error(c, fiber.StatusUnauthorized, response.CodeUnauthorized, "Unauthorized")
 		}
 	}
 }

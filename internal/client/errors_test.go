@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/sowahq/hangar/internal/api/http/response"
 )
 
 func newTestClient(t *testing.T, server string) *Client {
@@ -25,9 +27,11 @@ func TestErrorResponsesBecomeAPIErrors(t *testing.T) {
 		body           string
 		retryAfter     string
 		wantMessage    string
+		wantCode       response.Code
 		wantRetryAfter string
 	}{
-		{name: "json error body", status: http.StatusNotFound, body: `{"error":"bucket not found: ghost"}`, wantMessage: "bucket not found: ghost"},
+		{name: "json error body", status: http.StatusNotFound, body: `{"error":"bucket not found: ghost","code":"BucketNotFound"}`, wantMessage: "bucket not found: ghost", wantCode: response.CodeBucketNotFound},
+		{name: "body without a code", status: http.StatusNotFound, body: `{"error":"bucket not found: ghost"}`, wantMessage: "bucket not found: ghost"},
 		{name: "empty body falls back to the status text", status: http.StatusBadGateway, wantMessage: "Bad Gateway"},
 		{name: "retry after is kept", status: http.StatusTooManyRequests, body: `{"error":"Too many failed authentication attempts"}`, retryAfter: "12", wantMessage: "Too many failed authentication attempts", wantRetryAfter: "12"},
 	}
@@ -49,8 +53,8 @@ func TestErrorResponsesBecomeAPIErrors(t *testing.T) {
 			if !errors.As(err, &apiErr) {
 				t.Fatalf("err = %v, want an *APIError", err)
 			}
-			if apiErr.Status != tt.status || apiErr.Message != tt.wantMessage || apiErr.RetryAfter != tt.wantRetryAfter {
-				t.Errorf("APIError = %+v, want status %d message %q retry after %q", apiErr, tt.status, tt.wantMessage, tt.wantRetryAfter)
+			if apiErr.Status != tt.status || apiErr.Code != tt.wantCode || apiErr.Message != tt.wantMessage || apiErr.RetryAfter != tt.wantRetryAfter {
+				t.Errorf("APIError = %+v, want status %d code %q message %q retry after %q", apiErr, tt.status, tt.wantCode, tt.wantMessage, tt.wantRetryAfter)
 			}
 		})
 	}

@@ -13,12 +13,12 @@ func PutBucketCORS(c *fiber.Ctx) error {
 
 	body := c.Body()
 	if len(body) == 0 {
-		return response.Error(c, fiber.StatusBadRequest, "Body required")
+		return response.InvalidBody(c, "Body required")
 	}
 
 	var cfg bucketService.CORSConfiguration
 	if err := json.Unmarshal(body, &cfg); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	err := bucketService.PutCORS(bucketName, &cfg)

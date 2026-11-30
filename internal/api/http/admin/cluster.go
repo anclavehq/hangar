@@ -22,7 +22,7 @@ type clusterNodeOut struct {
 func ClusterStatus(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 
 	v := cl.View()
@@ -59,11 +59,11 @@ func ClusterStatus(c *fiber.Ctx) error {
 func ClusterLayoutGet(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	l := cl.Layout()
 	if l == nil {
-		return response.Error(c, fiber.StatusNotFound, "no layout applied")
+		return response.Error(c, fiber.StatusNotFound, response.CodeNoLayout, "no layout applied")
 	}
 	return response.JSON(c, l)
 }
@@ -71,11 +71,11 @@ func ClusterLayoutGet(c *fiber.Ctx) error {
 func ClusterLayoutApply(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	var l cluster.Layout
 	if err := c.BodyParser(&l); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 	err := cl.ApplyLayout(&l)
 	recordAdmin(c, "cluster.layout.apply", "cluster_layout", strconv.FormatUint(l.Version, 10), err)
@@ -89,14 +89,14 @@ func ClusterLayoutApply(c *fiber.Ctx) error {
 func ClusterNodeRemove(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	id := cluster.NodeID(c.Params("id"))
 	if id == "" {
-		return response.Error(c, fiber.StatusBadRequest, "id required")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "id required")
 	}
 	if id == cl.Self() {
-		return response.Error(c, fiber.StatusBadRequest, "cannot remove self")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "cannot remove self")
 	}
 	err := cl.RemoveNodeFromLayout(id)
 	recordAdmin(c, "cluster.node.remove", "cluster_node", string(id), err)
@@ -110,7 +110,7 @@ func ClusterNodeRemove(c *fiber.Ctx) error {
 func ClusterAntiEntropyRun(c *fiber.Ctx) error {
 	rt := cluster.GlobalRuntime()
 	if rt == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	stats, err := rt.RunAntiEntropy(c.UserContext())
 	recordAdmin(c, "cluster.anti_entropy.run", "cluster", "", err)
@@ -131,11 +131,11 @@ func ClusterAntiEntropyRun(c *fiber.Ctx) error {
 func ClusterDeepScrubRun(c *fiber.Ctx) error {
 	rt := cluster.GlobalRuntime()
 	if rt == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	cl := cluster.Global()
 	if cl == nil || !cl.ECEnabled() {
-		return response.Error(c, fiber.StatusBadRequest, "deep-scrub requires erasure coding")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "deep-scrub requires erasure coding")
 	}
 	stats, err := rt.RunDeepScrub(c.UserContext())
 	recordAdmin(c, "cluster.deep_scrub.run", "cluster", "", err)
@@ -157,7 +157,7 @@ func ClusterDeepScrubRun(c *fiber.Ctx) error {
 func ClusterSecretStatus(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	out := fiber.Map{
 		"primary_fingerprint": cluster.SecretFingerprint(cl.Secret()),
@@ -172,11 +172,11 @@ func ClusterSecretStatus(c *fiber.Ctx) error {
 func ClusterNodeDrain(c *fiber.Ctx) error {
 	cl := cluster.Global()
 	if cl == nil {
-		return response.Error(c, fiber.StatusServiceUnavailable, "cluster mode disabled")
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
 	}
 	id := cluster.NodeID(c.Params("id"))
 	if id == "" {
-		return response.Error(c, fiber.StatusBadRequest, "id required")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "id required")
 	}
 	err := cl.DrainNodeInLayout(id)
 	recordAdmin(c, "cluster.node.drain", "cluster_node", string(id), err)

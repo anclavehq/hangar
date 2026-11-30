@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/sowahq/hangar/internal/api/http/response"
 )
 
 const (
@@ -48,13 +50,10 @@ type Client struct {
 	httpClient  *http.Client
 }
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
-// APIError is a non-2xx answer from the admin API.
+// APIError is a non-2xx answer from the admin API. Code is empty when the server sent none.
 type APIError struct {
 	Status     int
+	Code       response.Code
 	Message    string
 	RetryAfter string
 }
@@ -267,9 +266,12 @@ func (c *Client) handleErrorResponse(resp *http.Response) error {
 		RetryAfter: resp.Header.Get("Retry-After"),
 	}
 
-	var errResp ErrorResponse
-	if err := json.NewDecoder(resp.Body).Decode(&errResp); err == nil && errResp.Error != "" {
-		apiErr.Message = errResp.Error
+	var errResp response.ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&errResp); err == nil {
+		apiErr.Code = errResp.Code
+		if errResp.Error != "" {
+			apiErr.Message = errResp.Error
+		}
 	}
 
 	return apiErr

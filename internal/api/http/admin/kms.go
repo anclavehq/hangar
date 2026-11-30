@@ -19,7 +19,7 @@ func CreateKMSKey(c *fiber.Ctx) error {
 	var req createKMSKeyRequest
 	if body := c.Body(); len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+			return response.InvalidBody(c, "Invalid JSON body")
 		}
 	}
 
@@ -50,7 +50,7 @@ func ListKMSKeys(c *fiber.Ctx) error {
 func GetKMSKey(c *fiber.Ctx) error {
 	id, err := url.PathUnescape(c.Params("id"))
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid key id")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Invalid key id")
 	}
 
 	key, err := sse.KeyStatus(c.UserContext(), id)
@@ -75,7 +75,7 @@ func RotateKMSKey(c *fiber.Ctx) error {
 func updateKMSKey(c *fiber.Ctx, action string, update func(ctx context.Context, id string) (*sse.KMSKey, error)) error {
 	id, err := url.PathUnescape(c.Params("id"))
 	if err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid key id")
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Invalid key id")
 	}
 
 	key, err := update(c.UserContext(), id)

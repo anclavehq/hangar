@@ -49,7 +49,7 @@ func rejectOversizedBody(c *fiber.Ctx, stream io.Reader) error {
 	if !drainRejectedBody(stream) {
 		c.Context().SetConnectionClose()
 	}
-	return response.Error(c, fiber.StatusRequestEntityTooLarge, "Request body too large")
+	return response.Error(c, fiber.StatusRequestEntityTooLarge, response.CodeEntityTooLarge, "Request body too large")
 }
 
 func drainRejectedBody(stream io.Reader) bool {

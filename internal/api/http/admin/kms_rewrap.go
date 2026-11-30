@@ -16,7 +16,7 @@ func StartKMSRewrap(c *fiber.Ctx) error {
 	var req startRewrapRequest
 	if body := c.Body(); len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+			return response.InvalidBody(c, "Invalid JSON body")
 		}
 	}
 

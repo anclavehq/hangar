@@ -48,7 +48,7 @@ func PutPublicAccessBlock(c *fiber.Ctx) error {
 
 	var cfg bucketService.PublicAccessBlock
 	if err := json.Unmarshal(c.Body(), &cfg); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
+		return response.InvalidBody(c, "Invalid JSON body")
 	}
 
 	err := bucketService.PutPublicAccessBlock(bucketName, cfg)
