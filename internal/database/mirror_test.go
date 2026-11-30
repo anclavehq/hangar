@@ -797,3 +797,64 @@ func TestMirrorNeverRecreatesAWipedDriveRoot(t *testing.T) {
 	}
 	writeSome(t, db, "b", 5)
 }
+
+func TestMirrorReadFailureOfTheLastCopyKeepsItTrusted(t *testing.T) {
+	drives := newFakeDrives(t, 2)
+	db := openTestMirror(t, drives, 2, "")
+	m := db.mirror
+	writeSome(t, db, "a", 3)
+
+	m.commitMu.Lock()
+	m.retire([]*mirrorCopy{m.copies[1]}, copyStale)
+	if err := m.publishState(); err != nil {
+		t.Fatal(err)
+	}
+	m.commitMu.Unlock()
+
+	m.failedRead(m.copies[0].cp, os.ErrPermission)
+
+	if got := liveDrives(db); len(got) != 0 {
+		t.Fatalf("live copies %v, want none", got)
+	}
+	if !newestState(drives).isCurrent("drive-0") {
+		t.Fatal("losing the last copy to a read error made it untrusted for the next start")
+	}
+}
+
+func TestMirrorRetriesAFailedStateRecord(t *testing.T) {
+	drives := newFakeDrives(t, 3)
+	db := openTestMirror(t, drives, 3, "")
+	m := db.mirror
+	writeSome(t, db, "a", 3)
+
+	setSystemDirMode := func(mode os.FileMode) {
+		for _, d := range drives.drives {
+			if err := os.Chmod(filepath.Join(d.root, systemDirName), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setSystemDirMode(0o555)
+	t.Cleanup(func() { setSystemDirMode(0o755) })
+
+	m.beforeApply = func(drive int) error {
+		if drive == 0 {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	if err := db.Put([]byte("k1"), []byte("v")); err == nil {
+		t.Fatal("a write was acknowledged while the departure of a copy could not be recorded")
+	}
+	if err := db.Put([]byte("k2"), []byte("v")); err == nil {
+		t.Fatal("a later write was acknowledged while the mirror state still trusts the failed copy")
+	}
+
+	setSystemDirMode(0o755)
+	if err := db.Put([]byte("k3"), []byte("v")); err != nil {
+		t.Fatalf("put once the state can be recorded: %v", err)
+	}
+	if newestState(drives).isCurrent("drive-0") {
+		t.Fatal("state still trusts the failed copy")
+	}
+}

@@ -110,8 +110,10 @@ func (m *mirror) publishState() error {
 	}
 
 	if written == 0 {
+		m.stateDirty = true
 		return fmt.Errorf("record metadata mirror state on any drive: %w", errors.Join(errs...))
 	}
+	m.stateDirty = false
 	if len(errs) > 0 {
 		log.Warn().Err(errors.Join(errs...)).Msg("Metadata mirror state not recorded on every drive")
 	}

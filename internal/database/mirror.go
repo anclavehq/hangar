@@ -109,7 +109,9 @@ type mirror struct {
 	live     []*mirrorCopy
 	seq      uint64
 	stateGen uint64
-	capture  *replayCapture
+	// stateDirty holds acknowledgements back until a change of the live copies is recorded.
+	stateDirty bool
+	capture    *replayCapture
 
 	kick    chan struct{}
 	cancel  context.CancelFunc
@@ -323,13 +325,13 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 	}
 
 	m.seq = seq
+	m.retire(failed, copyStale)
 	for _, c := range m.live {
 		c.seq = seq
 	}
-	if len(failed) == 0 {
+	if len(failed) == 0 && !m.stateDirty {
 		return nil
 	}
-	m.retire(failed, copyStale)
 	return m.publishState()
 }
 
@@ -411,10 +413,13 @@ func (m *mirror) failedRead(c *metaCopy, err error) bool {
 		m.drives.ReportDriveError(mc.drive, err)
 		log.Error().Err(err).Int("drive", mc.drive).Msg("Metadata copy failed a read and leaves the mirror")
 		m.retire([]*mirrorCopy{mc}, copyStale)
+		if len(m.live) == 0 {
+			return false
+		}
 		if stateErr := m.publishState(); stateErr != nil {
 			log.Error().Err(stateErr).Msg("Could not record the metadata copy that left the mirror")
 		}
-		return len(m.live) > 0
+		return true
 	}
 	return m.owner.primary.Load() != c && m.owner.primary.Load() != nil
 }
