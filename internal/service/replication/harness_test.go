@@ -42,6 +42,7 @@ type targetProxy struct {
 	down          atomic.Bool
 	reject        atomic.Bool
 	rejectDeletes atomic.Bool
+	sseStatus     atomic.Int32
 	mu            sync.Mutex
 	puts          map[string]int
 	heads         map[string]int
@@ -170,6 +171,10 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.heads, key)
 		case key != "" && r.Method == http.MethodDelete:
 			proxy.count(proxy.deletes, key)
+		}
+		if status := proxy.sseStatus.Load(); status != 0 && r.Header.Get("X-Amz-Server-Side-Encryption") != "" {
+			http.Error(w, "server side encryption not supported", int(status))
+			return
 		}
 		if key != "" && r.Method == http.MethodDelete && proxy.rejectDeletes.Load() {
 			http.Error(w, "rejected", http.StatusConflict)

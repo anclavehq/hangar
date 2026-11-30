@@ -125,14 +125,13 @@ func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause er
 
 func isPermanent(err error) bool {
 	status := remoteStatus(err)
-	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
-		return false
-	}
 	switch status {
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		return true
 	case http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return false
 	}
-	return true
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
 }
 
 func (st *stream) markStatus(m *storage.Metadatas, status string) error {
