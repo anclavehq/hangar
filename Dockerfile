@@ -31,7 +31,12 @@ COPY --from=builder /out/hangar /usr/local/bin/hangar
 USER 10001:10001
 WORKDIR /data
 
-EXPOSE 8080
+# The admin API listens on all interfaces of the container's own network namespace only;
+# publish it on the host loopback (-p 127.0.0.1:8080:8080).
+ENV HANGAR_DATA_DIRECTORY=/data \
+    HANGAR_API_BIND_ADDR=0.0.0.0:8080
+
+EXPOSE 8080 9000
 
 VOLUME ["/data"]
 
