@@ -219,6 +219,6 @@ On a Hangar target, every version is checked by its id. On other stores, only th
 - An object sent as a multipart upload gets a different ETag on the target.
 - Changing a rule only starts an existing-object pass for a target the bucket did not replicate to before; run a resync to cover the others.
 - Targets declared before secrets were sealed through the KMS stay readable with the master key. Hangar re-seals each one through the KMS the first time it opens it, so keep the master key until every target has replicated once. Changing the KMS default key does not affect existing targets: the key that sealed them must stay available.
-- Deleting the bucket removes its targets, rules, pending deletions, resync and heal progress. Removing a target from the rules drops its pending deletions.
+- Deleting the bucket removes its targets, rules, pending deletions, resync and heal progress. Removing a target from the rules, or turning `DeleteReplication` off for it, drops its pending deletions.
 
 Next: watch your server with [Metrics](/docs/operate/metrics/).
