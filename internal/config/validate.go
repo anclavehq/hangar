@@ -49,6 +49,7 @@ const (
 	defaultNotifyQueueLimit = 100000
 
 	minDriveSetSize      = 2
+	minParityTwoDrives   = 4
 	defaultParityDivisor = 4
 )
 
@@ -381,7 +382,7 @@ func validateDrives(cfg *serverConfig) error {
 
 	n := len(cleaned)
 	if cfg.Storage.Parity == 0 {
-		cfg.Storage.Parity = max(1, n/defaultParityDivisor)
+		cfg.Storage.Parity = defaultParity(n)
 	}
 	if cfg.Storage.Parity < 1 || cfg.Storage.Parity > n/2 {
 		return fmt.Errorf("storage.parity must be between 1 and %d for %d drives (got %d)", max(1, n/2), n, cfg.Storage.Parity)
@@ -390,6 +391,24 @@ func validateDrives(cfg *serverConfig) error {
 		return fmt.Errorf("storage.drives lists %d drives, at most %d are supported", n, maxErasureShards)
 	}
 	return nil
+}
+
+// defaultParity keeps writes going with one drive lost from four drives up: the write quorum is
+// one shard more than the data shards.
+func defaultParity(drives int) int {
+	if drives < minParityTwoDrives {
+		return 1
+	}
+	return max(2, drives/defaultParityDivisor)
+}
+
+// driveWarnings flags a parity that leaves no drive to spare for writes.
+func driveWarnings(cfg *serverConfig) []string {
+	n := len(cfg.Storage.Drives)
+	if n < minParityTwoDrives || n-cfg.Storage.Parity+1 < n {
+		return nil
+	}
+	return []string{fmt.Sprintf("storage.parity = %d with %d drives: writes need all %d drives, so one dead drive stops uploads; set parity = 2 to keep writing with a drive down", cfg.Storage.Parity, n, n)}
 }
 
 func pathWithin(path, dir string) bool {

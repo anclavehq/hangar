@@ -56,6 +56,7 @@ func Check(path string) (*LoadedConfig, error) {
 	if _, err := validateServerConfig(loaded.cfg); err != nil {
 		return loaded, fmt.Errorf("invalid config: %w", err)
 	}
+	loaded.Warnings = append(loaded.Warnings, driveWarnings(loaded.cfg)...)
 
 	return loaded, nil
 }

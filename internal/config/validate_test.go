@@ -278,10 +278,13 @@ func TestStorageDrivesDefaultParity(t *testing.T) {
 		wantParity int
 	}{
 		{name: "two drives", drives: 2, wantParity: 1},
-		{name: "four drives", drives: 4, wantParity: 1},
+		{name: "three drives", drives: 3, wantParity: 1},
+		{name: "four drives", drives: 4, wantParity: 2},
 		{name: "eight drives", drives: 8, wantParity: 2},
 		{name: "twelve drives", drives: 12, wantParity: 3},
+		{name: "sixteen drives", drives: 16, wantParity: 4},
 		{name: "explicit parity", drives: 6, parity: "parity = 3\n", wantParity: 3},
+		{name: "explicit single parity", drives: 4, parity: "parity = 1\n", wantParity: 1},
 	}
 
 	for _, tt := range tests {
@@ -338,5 +341,48 @@ func TestSingleDriveMovesTheChunkRoot(t *testing.T) {
 	}
 	if StorageDrives() != nil {
 		t.Fatal("a single drive must not form a drive set")
+	}
+}
+
+func TestStorageParityThatBlocksWritesOnOneLostDriveWarns(t *testing.T) {
+	tests := []struct {
+		name     string
+		drives   int
+		parity   int
+		wantWarn bool
+	}{
+		{name: "four drives with parity 1", drives: 4, parity: 1, wantWarn: true},
+		{name: "four drives with parity 2", drives: 4, parity: 2},
+		{name: "three drives with parity 1", drives: 3, parity: 1},
+		{name: "two drives with parity 1", drives: 2, parity: 1},
+		{name: "eight drives with parity 1", drives: 8, parity: 1, wantWarn: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			dir := t.TempDir()
+			drives := make([]string, tt.drives)
+			for i := range drives {
+				drives[i] = fmt.Sprintf("%q", filepath.Join(dir, fmt.Sprintf("d%d", i)))
+			}
+			extra := fmt.Sprintf("\n[storage]\ndrives = [%s]\nparity = %d\n", strings.Join(drives, ", "), tt.parity)
+
+			loaded, err := Check(writeConfigFile(t, dir, extra))
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+
+			warned := false
+			for _, w := range loaded.Warnings {
+				if strings.Contains(w, "storage.parity") {
+					warned = true
+				}
+			}
+			if warned != tt.wantWarn {
+				t.Fatalf("warned = %v, want %v (warnings: %v)", warned, tt.wantWarn, loaded.Warnings)
+			}
+		})
 	}
 }
