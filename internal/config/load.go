@@ -76,30 +76,42 @@ var keptDefaults = []keptDefault{
 type deprecation struct {
 	old   string
 	new   string
-	apply func(legacy *legacyConfig, cfg *serverConfig)
+	apply func(legacy *legacyConfig, cfg *serverConfig) error
 }
 
 var deprecations = []deprecation{
-	{old: "garbage_collection.interval_hours", new: "gc.interval", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "garbage_collection.interval_hours", new: "gc.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
+		if l.GarbageCollection.IntervalHours < 1 {
+			return fmt.Errorf("garbage_collection.interval_hours must be at least 1 (got %d)", l.GarbageCollection.IntervalHours)
+		}
 		cfg.GC.Interval = Duration(time.Duration(l.GarbageCollection.IntervalHours) * time.Hour)
+		return nil
 	}},
-	{old: "scrub.interval_hours", new: "scrub.interval", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "scrub.interval_hours", new: "scrub.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
 		cfg.Scrub.Interval = Duration(time.Duration(l.Scrub.IntervalHours) * time.Hour)
+		return nil
 	}},
-	{old: "lifecycle.interval_hours", new: "lifecycle.interval", apply: func(l *legacyConfig, cfg *serverConfig) {
-		cfg.Lifecycle.Interval = Duration(time.Duration(l.Lifecycle.IntervalHours) * time.Hour)
+	{old: "lifecycle.interval_hours", new: "lifecycle.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
+		if l.Lifecycle.IntervalHours > 0 {
+			cfg.Lifecycle.Interval = Duration(time.Duration(l.Lifecycle.IntervalHours) * time.Hour)
+		}
+		return nil
 	}},
-	{old: "rate_limit.window_sec", new: "rate_limit.window", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "rate_limit.window_sec", new: "rate_limit.window", apply: func(l *legacyConfig, cfg *serverConfig) error {
 		cfg.RateLimit.Window = Duration(time.Duration(l.RateLimit.WindowSec) * time.Second)
+		return nil
 	}},
-	{old: "security.master_key_b64", new: "security.master_key", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "security.master_key_b64", new: "security.master_key", apply: func(l *legacyConfig, cfg *serverConfig) error {
 		cfg.Security.MasterKey = l.Security.MasterKeyB64
+		return nil
 	}},
-	{old: "cluster.listen", new: "cluster.bind_addr", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "cluster.listen", new: "cluster.bind_addr", apply: func(l *legacyConfig, cfg *serverConfig) error {
 		cfg.Cluster.BindAddr = l.Cluster.Listen
+		return nil
 	}},
-	{old: "cluster.heartbeat_ms", new: "cluster.heartbeat", apply: func(l *legacyConfig, cfg *serverConfig) {
+	{old: "cluster.heartbeat_ms", new: "cluster.heartbeat", apply: func(l *legacyConfig, cfg *serverConfig) error {
 		cfg.Cluster.Heartbeat = Duration(time.Duration(l.Cluster.HeartbeatMS) * time.Millisecond)
+		return nil
 	}},
 }
 
@@ -195,7 +207,9 @@ func (l *LoadedConfig) applyDeprecated(body []byte, md toml.MetaData) error {
 			return fmt.Errorf("config %q sets both %s and its deprecated name %s: keep only %s", l.Path, d.new, d.old, d.new)
 		}
 
-		d.apply(&legacy, l.cfg)
+		if err := d.apply(&legacy, l.cfg); err != nil {
+			return fmt.Errorf("config %q: %w", l.Path, err)
+		}
 		l.sources[d.new] = fmt.Sprintf("file (deprecated %s)", d.old)
 		l.Warnings = append(l.Warnings, fmt.Sprintf("%s is deprecated and will be removed in the next release: use %s", d.old, d.new))
 	}

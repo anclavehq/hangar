@@ -35,7 +35,7 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 	}{
 		{name: "trusted proxy not an address", extra: "trusted_proxies = [\"10.0.0.0/8\", \"proxy.local\"]\n", wantErr: "api.trusted_proxies"},
 		{name: "gc interval zero", extra: "\n[gc]\ninterval = \"0s\"\n", wantErr: "gc.interval"},
-		{name: "deprecated gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "gc.interval"},
+		{name: "deprecated gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "garbage_collection.interval_hours must be at least 1"},
 		{name: "gc interval bare number", extra: "\n[gc]\ninterval = 24\n", wantErr: "not a duration"},
 		{name: "chunk size above 64 MiB", extra: "\n[storage]\nchunk_size = 67108865\n", wantErr: "storage.chunk_size"},
 		{name: "chunk size below 1 KiB", extra: "\n[storage]\nchunk_size = 1023\n", wantErr: "storage.chunk_size"},
@@ -89,6 +89,8 @@ func TestLoadServerConfigAcceptsBoundaryValues(t *testing.T) {
 		{name: "min free pct at 100", extra: "\n[storage]\nmin_free_pct = 100\n"},
 		{name: "rate limit disabled with zeros", extra: "\n[rate_limit]\nenabled = false\nmax = 0\nwindow = \"0s\"\n"},
 		{name: "s3 bind any host", extra: "\n[s3]\nenabled = true\nbind_addr = \":9000\"\n"},
+		{name: "deprecated lifecycle interval zero with the scheduler on", extra: "\n[lifecycle]\nenabled = true\ninterval_hours = 0\n"},
+		{name: "deprecated scrub interval zero", extra: "\n[scrub]\ninterval_hours = 0\n"},
 	}
 
 	for _, tt := range tests {

@@ -328,6 +328,8 @@ These names still load, with a warning at startup, and will be removed in the ne
 | `[cluster] listen` | `[cluster] bind_addr` |
 | `[cluster] heartbeat_ms = 500` | `[cluster] heartbeat = "500ms"` |
 
+A `0` keeps its old meaning: `[lifecycle] interval_hours = 0` runs the scheduler every 24 hours, `[scrub] interval_hours = 0` leaves the scheduled scrub off, `[cluster] heartbeat_ms = 0` uses 500 ms, and `[garbage_collection] interval_hours = 0` is still refused.
+
 ## Validation
 
 The server checks the file and the environment before it opens the database or writes anything. Any of these stops it with an error naming the key:
