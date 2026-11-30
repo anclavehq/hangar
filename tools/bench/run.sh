@@ -15,6 +15,16 @@ ROUNDS="${ROUNDS:-3}"
 CPUS="${CPUS:-2}"
 MEMORY="${MEMORY:-2g}"
 TARGETS="${TARGETS:-hangar rustfs minio}"
+DISK_DEVICE="${DISK_DEVICE:-/dev/vdb}"
+DISK_BPS="${DISK_BPS:-}"
+DISK_IOPS="${DISK_IOPS:-}"
+THROTTLE_ARGS=()
+if [[ -n "$DISK_BPS" ]]; then
+  THROTTLE_ARGS+=(--device-read-bps "$DISK_DEVICE:$DISK_BPS" --device-write-bps "$DISK_DEVICE:$DISK_BPS")
+fi
+if [[ -n "$DISK_IOPS" ]]; then
+  THROTTLE_ARGS+=(--device-read-iops "$DISK_DEVICE:$DISK_IOPS" --device-write-iops "$DISK_DEVICE:$DISK_IOPS")
+fi
 ACCESS_KEY="benchaccesskey"
 SECRET_KEY="$(openssl rand -hex 20)"
 HANGAR_ADMIN_TOKEN="$(openssl rand -hex 24)"
@@ -54,6 +64,7 @@ record_host() {
       echo "low_power_mode: $(pmset -g | awk '$1 == "lowpowermode" { print $2 }')"
     fi
     echo "docker_cpus: $(docker info --format '{{.NCPU}}')"
+    echo "limits: cpus=$CPUS memory=$MEMORY disk_bps=${DISK_BPS:-none} disk_iops=${DISK_IOPS:-none}"
   } >"$OUT/host.txt"
 }
 
@@ -145,7 +156,7 @@ EOF
   docker run -i --rm -v bench-hangar-data:/data "$BUSYBOX_IMAGE" \
     sh -c "cat > /data/config.toml && chown 10001:10001 /data /data/config.toml" <<<"$config"
 
-  docker run -d --name bench-hangar --cpus "$CPUS" --memory "$MEMORY" \
+  docker run -d --name bench-hangar --cpus "$CPUS" --memory "$MEMORY" ${THROTTLE_ARGS[@]+"${THROTTLE_ARGS[@]}"} \
     ${HANGAR_GOMEMLIMIT:+-e GOMEMLIMIT="$HANGAR_GOMEMLIMIT"} \
     -p "127.0.0.1:${S3_PORTS[hangar]}:9000" -p "127.0.0.1:$API_PORT:8080" \
     -v bench-hangar-data:/data -v bench-tools:/bench-tools:ro "$HANGAR_IMAGE" server -c /data/config.toml >/dev/null
@@ -161,7 +172,7 @@ EOF
 
 start_rustfs() {
   docker volume create bench-rustfs-data >/dev/null
-  docker run -d --name bench-rustfs --cpus "$CPUS" --memory "$MEMORY" \
+  docker run -d --name bench-rustfs --cpus "$CPUS" --memory "$MEMORY" ${THROTTLE_ARGS[@]+"${THROTTLE_ARGS[@]}"} \
     -p "127.0.0.1:${S3_PORTS[rustfs]}:9000" \
     -e RUSTFS_ACCESS_KEY="$ACCESS_KEY" -e RUSTFS_SECRET_KEY="$SECRET_KEY" \
     -v bench-rustfs-data:/data -v bench-tools:/bench-tools:ro "$RUSTFS_IMAGE" >/dev/null
@@ -180,7 +191,7 @@ start_minio() {
     MINIO_IMAGE_BUILT=1
   fi
   docker volume create bench-minio-data >/dev/null
-  docker run -d --name bench-minio --cpus "$CPUS" --memory "$MEMORY" \
+  docker run -d --name bench-minio --cpus "$CPUS" --memory "$MEMORY" ${THROTTLE_ARGS[@]+"${THROTTLE_ARGS[@]}"} \
     -p "127.0.0.1:${S3_PORTS[minio]}:9000" \
     -e MINIO_ROOT_USER="$ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$SECRET_KEY" \
     -v bench-minio-data:/data -v bench-tools:/bench-tools:ro "$MINIO_IMAGE" >/dev/null
