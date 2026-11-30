@@ -32,6 +32,7 @@ type Config struct {
 
 	HealInterval time.Duration
 	HealGrace    time.Duration
+	Now          func() time.Time
 
 	MetricsInterval time.Duration
 	Observe         func(TargetStatus)
@@ -68,6 +69,9 @@ func New(outbox *events.Outbox, cfg Config) (*Service, error) {
 	}
 	if cfg.HealGrace <= 0 {
 		cfg.HealGrace = defaultHealGrace
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
 
 	s := &Service{outbox: outbox, cfg: cfg, http: newHTTPClient(cfg.Concurrency), streams: map[string]*stream{}}

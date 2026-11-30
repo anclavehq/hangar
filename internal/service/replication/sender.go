@@ -25,7 +25,13 @@ var (
 	minPartSize        int64 = 16 << 20
 )
 
-var errSSECSkipped = errors.New("objects encrypted with a customer key (SSE-C) cannot be replicated")
+var (
+	errSSECSkipped = errors.New("objects encrypted with a customer key (SSE-C) cannot be replicated")
+	errTargetDown  = errors.New("replication target does not answer")
+)
+
+// failureRecorder stores a failed send of a change on the source.
+type failureRecorder func(cause error) error
 
 func (st *stream) Deliver(ctx context.Context, rec events.Record) error {
 	started := time.Now()
@@ -96,7 +102,44 @@ func targetStatus(m *storage.Metadatas, target string) string {
 	return ""
 }
 
+// send delivers a version from the event stream. A transient failure only marks it FAILED: the
+// consumer keeps retrying it, and those retries must not push back the heal pass.
 func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *storage.Metadatas) error {
+	return st.transfer(ctx, rule, m, func(cause error) error {
+		if isPermanent(cause) {
+			return st.countFailure(m)
+		}
+		return st.markFailed(m)
+	})
+}
+
+// healSend resends a version from the heal pass. The attempt counts toward its retry delay only
+// when the target answers: a version must not be pushed back by an outage.
+func (st *stream) healSend(ctx context.Context, rule bucket.ReplicationRule, m *storage.Metadatas) error {
+	targetDown := false
+	err := st.transfer(ctx, rule, m, func(cause error) error {
+		if isPermanent(cause) || st.targetAnswers(ctx) {
+			return st.countFailure(m)
+		}
+		targetDown = true
+		return st.markFailed(m)
+	})
+
+	if targetDown && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", errTargetDown, err)
+	}
+	return err
+}
+
+func (st *stream) countFailure(m *storage.Metadatas) error {
+	return object.RecordReplicationFailure(st.bucket, m.Key, m.VersionID, st.target.ARN(), st.svc.healRetryAt)
+}
+
+func (st *stream) markFailed(m *storage.Metadatas) error {
+	return object.MarkReplicationFailed(st.bucket, m.Key, m.VersionID, st.target.ARN())
+}
+
+func (st *stream) transfer(ctx context.Context, rule bucket.ReplicationRule, m *storage.Metadatas, record failureRecorder) error {
 	if m.SSEAlgorithm == object.SSEAlgoC {
 		st.counters.skippedSSEC.Add(1)
 		st.recordError(fmt.Errorf("%s@%s: %w", m.Key, m.VersionID, errSSECSkipped))
@@ -114,7 +157,7 @@ func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *stor
 	}
 
 	if err != nil {
-		return st.sendFailed(ctx, m, err)
+		return st.sendFailed(ctx, m, err, record)
 	}
 
 	st.counters.completed.Add(1)
@@ -124,15 +167,14 @@ func (st *stream) send(ctx context.Context, rule bucket.ReplicationRule, m *stor
 
 // sendFailed retries transient failures through the consumer backoff and gives up on
 // answers that will not change, leaving the version FAILED for the heal pass to retry later.
-func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause error) error {
+func (st *stream) sendFailed(ctx context.Context, m *storage.Metadatas, cause error, record failureRecorder) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 
 	st.counters.failed.Add(1)
 	st.recordError(fmt.Errorf("%s@%s: %w", m.Key, m.VersionID, cause))
-	err := object.RecordReplicationFailure(st.bucket, m.Key, m.VersionID, st.target.ARN(), st.svc.healRetryAt)
-	if err != nil && !errors.Is(err, object.ErrObjectNotFound) {
+	if err := record(cause); err != nil && !errors.Is(err, object.ErrObjectNotFound) {
 		return errors.Join(cause, err)
 	}
 

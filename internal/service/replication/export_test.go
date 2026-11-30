@@ -48,6 +48,6 @@ func HealPassForTest(ctx context.Context, s *Service, bucketName string) error {
 }
 
 func HealRetryAtForTest(grace time.Duration, attempts int64) time.Duration {
-	s := &Service{cfg: Config{HealGrace: grace}}
+	s := &Service{cfg: Config{HealGrace: grace, Now: time.Now}}
 	return time.Until(s.healRetryAt(attempts))
 }

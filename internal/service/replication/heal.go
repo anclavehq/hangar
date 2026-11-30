@@ -72,7 +72,7 @@ func (s *Service) healRetryAt(attempts int64) time.Time {
 	for i := int64(1); i < attempts && delay < maxHealRetryDelay; i++ {
 		delay *= 2
 	}
-	return time.Now().Add(min(delay, maxHealRetryDelay))
+	return s.cfg.Now().Add(min(delay, maxHealRetryDelay))
 }
 
 func (st *stream) healLoop(ctx context.Context) {
@@ -114,7 +114,7 @@ func (st *stream) healPass(ctx context.Context) error {
 		return err
 	}
 
-	now := time.Now()
+	now := st.svc.cfg.Now()
 	var budget healBudget
 	if err := st.healVersionDeletes(ctx, cfg, now, &budget); err != nil {
 		return err
@@ -216,8 +216,12 @@ func (st *stream) healVersion(ctx context.Context, cfg bucket.ReplicationConfigu
 		return false, nil
 	}
 
-	if err := st.send(ctx, rule, m); err != nil && ctx.Err() != nil {
+	err = st.healSend(ctx, rule, m)
+	switch {
+	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.Is(err, errTargetDown):
+		return false, err
 	}
 	return true, nil
 }

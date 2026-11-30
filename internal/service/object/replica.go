@@ -152,6 +152,29 @@ func SetReplicationState(bucketName, key, versionID, target, status string) erro
 	return nil
 }
 
+// MarkReplicationFailed marks the version FAILED for target and keeps the attempt count and retry
+// time of the heal pass.
+func MarkReplicationFailed(bucketName, key, versionID, target string) error {
+	_, err := mutateMetadata(bucketName, key, versionID, func(m *storage.Metadatas) error {
+		state := storage.ReplicationState{Target: target}
+		for _, st := range m.ReplicationStates {
+			if st.Target == target {
+				state = st
+			}
+		}
+		state.Status = ReplicationFailed
+		setReplicationState(m, state)
+		return nil
+	})
+	if errors.Is(err, storage.ErrMetadataNotFound) || errors.Is(err, storage.ErrVersionNotFound) {
+		return ErrObjectNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("record replication failure of %s/%s@%s: %w", bucketName, key, versionID, err)
+	}
+	return nil
+}
+
 // RecordReplicationFailure marks the version FAILED for target, counts the attempt and stores the
 // earliest time, from retryAt and the attempt count, at which a heal pass sends it again.
 func RecordReplicationFailure(bucketName, key, versionID, target string, retryAt func(attempts int64) time.Time) error {

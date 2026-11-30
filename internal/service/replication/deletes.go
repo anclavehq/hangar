@@ -21,7 +21,34 @@ func (st *stream) replicateVersionDelete(ctx context.Context, cfg bucket.Replica
 	if !wanted {
 		return events.ErrSkip
 	}
-	return st.sendVersionDelete(ctx, key, versionID)
+	return st.sendVersionDelete(ctx, key, versionID, func(cause error) error {
+		if isPermanent(cause) {
+			return st.countDeleteFailure(key, versionID)
+		}
+		return nil
+	})
+}
+
+// healSendVersionDelete resends a deletion from the heal pass. Like healSend, the attempt counts
+// toward its retry delay only when the target answers.
+func (st *stream) healSendVersionDelete(ctx context.Context, key, versionID string) error {
+	targetDown := false
+	err := st.sendVersionDelete(ctx, key, versionID, func(cause error) error {
+		if isPermanent(cause) || st.targetAnswers(ctx) {
+			return st.countDeleteFailure(key, versionID)
+		}
+		targetDown = true
+		return nil
+	})
+
+	if targetDown && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", errTargetDown, err)
+	}
+	return err
+}
+
+func (st *stream) countDeleteFailure(key, versionID string) error {
+	return bucket.RecordPendingVersionDeleteFailure(st.bucket, st.target.ID, key, versionID, st.svc.healRetryAt)
 }
 
 // versionDeleteWanted re-checks a deletion against the source at send time and forgets it when the
@@ -42,10 +69,10 @@ func (st *stream) versionDeleteWanted(cfg bucket.ReplicationConfiguration, key, 
 	return true, nil
 }
 
-func (st *stream) sendVersionDelete(ctx context.Context, key, versionID string) error {
+func (st *stream) sendVersionDelete(ctx context.Context, key, versionID string, record failureRecorder) error {
 	_, err := st.conn().deleteObject(ctx, key, versionID, nil)
 	if status := remoteStatus(err); err != nil && status != http.StatusNotFound && status != http.StatusBadRequest {
-		return st.versionDeleteFailed(ctx, key, versionID, err)
+		return st.versionDeleteFailed(ctx, key, versionID, err, record)
 	}
 
 	if err := st.clearVersionDelete(key, versionID); err != nil {
@@ -57,15 +84,15 @@ func (st *stream) sendVersionDelete(ctx context.Context, key, versionID string) 
 }
 
 // versionDeleteFailed mirrors sendFailed: transient failures go back to the consumer backoff, the
-// others leave the deletion pending with a retry time for the heal pass.
-func (st *stream) versionDeleteFailed(ctx context.Context, key, versionID string, cause error) error {
+// others leave the deletion pending for the heal pass.
+func (st *stream) versionDeleteFailed(ctx context.Context, key, versionID string, cause error, record failureRecorder) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 
 	st.counters.failed.Add(1)
 	st.recordError(fmt.Errorf("delete %s@%s: %w", key, versionID, cause))
-	if err := bucket.RecordPendingVersionDeleteFailure(st.bucket, st.target.ID, key, versionID, st.svc.healRetryAt); err != nil {
+	if err := record(cause); err != nil {
 		return errors.Join(cause, err)
 	}
 
@@ -151,8 +178,12 @@ func (st *stream) healVersionDelete(ctx context.Context, cfg bucket.ReplicationC
 		return false, err
 	}
 
-	if err := st.sendVersionDelete(ctx, pending.Key, pending.VersionID); err != nil && ctx.Err() != nil {
+	err = st.healSendVersionDelete(ctx, pending.Key, pending.VersionID)
+	switch {
+	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.Is(err, errTargetDown):
+		return false, err
 	}
 	return true, nil
 }
