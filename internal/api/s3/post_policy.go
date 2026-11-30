@@ -182,7 +182,7 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		ObjectLockLegalHold: fields.legalHold,
 		Headers:             headers,
 		DeferObjectHash:     true,
-		Ctx:                 c.Context(),
+		Ctx:                 c.UserContext(),
 		Event:               events.ObjectCreatedPost,
 		Origin:              requestOrigin{c: c},
 	}

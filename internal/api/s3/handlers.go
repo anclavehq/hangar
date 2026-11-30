@@ -1469,7 +1469,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		Headers:             headers,
 		Conditions:          writeConditions(c),
 		DeferObjectHash:     true,
-		Ctx:                 c.Context(),
+		Ctx:                 c.UserContext(),
 		Origin:              requestOrigin{c: c},
 		Replica:             replica,
 	}
