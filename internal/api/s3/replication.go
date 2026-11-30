@@ -252,6 +252,10 @@ func handleDeleteBucketReplication(c *fiber.Ctx) error {
 
 func replicationWriteError(c *fiber.Ctx, name string, err error) error {
 	switch {
+	case errors.Is(err, replication.ErrMasterKeyMissing):
+		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The master key is not configured: remote target secrets sealed with it cannot be read", "/"+name)
+	case errors.Is(err, replication.ErrSecretKMS):
+		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The KMS could not open the remote target secret; retry later", "/"+name)
 	case errors.Is(err, bucket.ErrReplicationNeedsVersioning):
 		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", "Versioning must be 'Enabled' on the bucket to apply a replication configuration", "/"+name)
 	case errors.Is(err, replication.ErrTargetNotVersioned):
@@ -260,8 +264,6 @@ func replicationWriteError(c *fiber.Ctx, name string, err error) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+name)
 	case errors.Is(err, replication.ErrTargetUnreachable):
 		return writeError(c, fiber.StatusBadRequest, "InvalidRequest", err.Error(), "/"+name)
-	case errors.Is(err, replication.ErrMasterKeyMissing), errors.Is(err, replication.ErrSecretKMS):
-		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "The KMS could not open the remote target secret; retry later", "/"+name)
 	}
 	return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
 }

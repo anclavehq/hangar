@@ -12,6 +12,7 @@ import (
 	"github.com/sowahq/hangar/internal/cluster"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
+	"github.com/sowahq/hangar/internal/service/replication"
 	"github.com/sowahq/hangar/internal/service/sse"
 )
 
@@ -64,6 +65,8 @@ func TestServiceError(t *testing.T) {
 		{name: "invalid argument surfaces", err: fmt.Errorf("%w: too many tags", bucket.ErrInvalidArgument), wantStatus: 400, wantBody: "too many tags"},
 		{name: "lifecycle validation surfaces", err: fmt.Errorf("put lifecycle: %w", bucket.ValidateLifecycle(&bucket.LifecycleConfiguration{})), wantStatus: 400, wantBody: "at least one Rule required"},
 		{name: "unavailable dependency hides the cause", err: fmt.Errorf("%w: dial tcp 10.0.0.5:8200: connection refused", sse.ErrKMSUnavailable), wantStatus: 503, wantBody: `"kms backend unavailable"`},
+		{name: "target secret kms failure on a missing key is unavailable", err: fmt.Errorf("%w: open secret of target t1: %w", replication.ErrSecretKMS, sse.ErrKMSKeyNotFound), wantStatus: 503, wantBody: `"the KMS could not seal or open the target secret key"`},
+		{name: "target secret kms failure on a disabled key is unavailable", err: fmt.Errorf("%w: open secret of target t1: %w", replication.ErrSecretKMS, sse.ErrKMSKeyDisabled), wantStatus: 503, wantBody: `"the KMS could not seal or open the target secret key"`},
 		{name: "cluster stale layout is a conflict", err: cluster.ErrLayoutStale, wantStatus: 409, wantBody: "layout version stale"},
 		{name: "wrapped cause is hidden", err: fmt.Errorf("store s3 key: %w", errors.New("pebble: disk")), wantStatus: 500, wantBody: InternalErrorMessage},
 		{name: "unwrapped internal error is hidden", err: fmt.Errorf("database not initialized"), wantStatus: 500, wantBody: InternalErrorMessage},

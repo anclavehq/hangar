@@ -28,7 +28,18 @@ type statusMapping struct {
 	targets []error
 }
 
+// serviceErrorStatuses is matched in order. The unavailable dependencies come first: they wrap
+// the error of the dependency, such as a missing KMS key, which must not answer for them.
 var serviceErrorStatuses = []statusMapping{
+	{status: fiber.StatusServiceUnavailable, targets: []error{
+		sse.ErrKeyringMasterMissing,
+		sse.ErrKMSUnavailable,
+		object.ErrRewrapNotStarted,
+		lifecycle.ErrRunnerStopped,
+		replication.ErrMasterKeyMissing,
+		replication.ErrSecretKMS,
+		replication.ErrServiceStopped,
+	}},
 	{status: fiber.StatusNotFound, targets: []error{
 		bucket.ErrBucketNotFound,
 		bucket.ErrCORSNotFound,
@@ -96,15 +107,6 @@ var serviceErrorStatuses = []statusMapping{
 	}},
 	{status: fiber.StatusBadGateway, targets: []error{
 		replication.ErrTargetUnreachable,
-	}},
-	{status: fiber.StatusServiceUnavailable, targets: []error{
-		sse.ErrKeyringMasterMissing,
-		sse.ErrKMSUnavailable,
-		object.ErrRewrapNotStarted,
-		lifecycle.ErrRunnerStopped,
-		replication.ErrMasterKeyMissing,
-		replication.ErrSecretKMS,
-		replication.ErrServiceStopped,
 	}},
 }
 
