@@ -181,22 +181,22 @@ type CopyObjectResult struct {
 }
 
 type ObjectVersionXML struct {
-	Key          string   `xml:"Key"`
-	VersionID    string   `xml:"VersionId"`
-	IsLatest     bool     `xml:"IsLatest"`
-	LastModified string   `xml:"LastModified"`
-	ETag         string   `xml:"ETag"`
-	Size         int64    `xml:"Size"`
-	StorageClass string   `xml:"StorageClass"`
-	Owner        Owner    `xml:"Owner"`
+	Key          string `xml:"Key"`
+	VersionID    string `xml:"VersionId"`
+	IsLatest     bool   `xml:"IsLatest"`
+	LastModified string `xml:"LastModified"`
+	ETag         string `xml:"ETag"`
+	Size         int64  `xml:"Size"`
+	StorageClass string `xml:"StorageClass"`
+	Owner        Owner  `xml:"Owner"`
 }
 
 type DeleteMarkerXML struct {
-	Key          string   `xml:"Key"`
-	VersionID    string   `xml:"VersionId"`
-	IsLatest     bool     `xml:"IsLatest"`
-	LastModified string   `xml:"LastModified"`
-	Owner        Owner    `xml:"Owner"`
+	Key          string `xml:"Key"`
+	VersionID    string `xml:"VersionId"`
+	IsLatest     bool   `xml:"IsLatest"`
+	LastModified string `xml:"LastModified"`
+	Owner        Owner  `xml:"Owner"`
 }
 
 type ListVersionsResult struct {
@@ -230,13 +230,13 @@ type VersioningConfigurationXML struct {
 }
 
 type ChecksumXML struct {
-	XMLName       xml.Name `xml:"Checksum"`
-	ChecksumCRC32 string   `xml:"ChecksumCRC32,omitempty"`
-	ChecksumCRC32C string  `xml:"ChecksumCRC32C,omitempty"`
-	ChecksumSHA1   string  `xml:"ChecksumSHA1,omitempty"`
-	ChecksumSHA256 string  `xml:"ChecksumSHA256,omitempty"`
-	ChecksumCRC64NVME string `xml:"ChecksumCRC64NVME,omitempty"`
-	ChecksumType   string  `xml:"ChecksumType,omitempty"`
+	XMLName           xml.Name `xml:"Checksum"`
+	ChecksumCRC32     string   `xml:"ChecksumCRC32,omitempty"`
+	ChecksumCRC32C    string   `xml:"ChecksumCRC32C,omitempty"`
+	ChecksumSHA1      string   `xml:"ChecksumSHA1,omitempty"`
+	ChecksumSHA256    string   `xml:"ChecksumSHA256,omitempty"`
+	ChecksumCRC64NVME string   `xml:"ChecksumCRC64NVME,omitempty"`
+	ChecksumType      string   `xml:"ChecksumType,omitempty"`
 }
 
 type ObjectPartsXML struct {
@@ -255,11 +255,11 @@ type GetObjectAttributesOutput struct {
 }
 
 type ErrorXML struct {
-	XMLName   xml.Name `xml:"Error"`
-	Code      string   `xml:"Code"`
-	Message   string   `xml:"Message"`
-	Resource  string   `xml:"Resource,omitempty"`
-	RequestID string   `xml:"RequestId,omitempty"`
-	BucketName string  `xml:"BucketName,omitempty"`
-	Key        string  `xml:"Key,omitempty"`
+	XMLName    xml.Name `xml:"Error"`
+	Code       string   `xml:"Code"`
+	Message    string   `xml:"Message"`
+	Resource   string   `xml:"Resource,omitempty"`
+	RequestID  string   `xml:"RequestId,omitempty"`
+	BucketName string   `xml:"BucketName,omitempty"`
+	Key        string   `xml:"Key,omitempty"`
 }

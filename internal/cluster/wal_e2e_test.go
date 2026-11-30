@@ -103,4 +103,3 @@ func TestReplicaCatchupStreamsWALEntries(t *testing.T) {
 		}
 	}
 }
-

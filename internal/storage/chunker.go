@@ -8,9 +8,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/pkg/crypto"
+	"github.com/klauspost/compress/zstd"
 )
 
 type EncryptParams struct {

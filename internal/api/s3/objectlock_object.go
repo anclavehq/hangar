@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	hdrObjectLockMode             = "x-amz-object-lock-mode"
-	hdrObjectLockRetainUntilDate  = "x-amz-object-lock-retain-until-date"
-	hdrObjectLockLegalHold        = "x-amz-object-lock-legal-hold"
-	hdrBypassGovernanceRetention  = "x-amz-bypass-governance-retention"
+	hdrObjectLockMode            = "x-amz-object-lock-mode"
+	hdrObjectLockRetainUntilDate = "x-amz-object-lock-retain-until-date"
+	hdrObjectLockLegalHold       = "x-amz-object-lock-legal-hold"
+	hdrBypassGovernanceRetention = "x-amz-bypass-governance-retention"
 )
 
 type RetentionXML struct {

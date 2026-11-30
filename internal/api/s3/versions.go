@@ -5,11 +5,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 const nullVersionID = "null"

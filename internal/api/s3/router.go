@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/api/clientip"
 	"github.com/anclavehq/hangar/internal/api/objectkey"
 	"github.com/anclavehq/hangar/internal/config"
@@ -17,6 +15,8 @@ import (
 	"github.com/anclavehq/hangar/internal/service/metrics"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/pkg/ioutils"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 const readBufferBytes = 16 << 10

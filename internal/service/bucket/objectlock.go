@@ -17,11 +17,11 @@ const (
 )
 
 var (
-	ErrObjectLockNotConfigured  = errors.New("object lock not configured for this bucket")
-	ErrObjectLockNeedsVersion   = errors.New("object lock requires versioning to be enabled")
-	ErrObjectLockCannotDisable  = errors.New("object lock cannot be disabled once enabled")
-	ErrObjectLockInvalidMode    = errors.New("invalid object lock mode")
-	ErrObjectLockInvalidRetain  = errors.New("invalid object lock retention")
+	ErrObjectLockNotConfigured = errors.New("object lock not configured for this bucket")
+	ErrObjectLockNeedsVersion  = errors.New("object lock requires versioning to be enabled")
+	ErrObjectLockCannotDisable = errors.New("object lock cannot be disabled once enabled")
+	ErrObjectLockInvalidMode   = errors.New("invalid object lock mode")
+	ErrObjectLockInvalidRetain = errors.New("invalid object lock retention")
 )
 
 type DefaultRetention struct {

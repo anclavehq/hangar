@@ -3,12 +3,12 @@ package admin
 import (
 	"encoding/json"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	bucketService "github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/replication"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 type bucketUsage struct {

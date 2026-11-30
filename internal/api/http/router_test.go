@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/gofiber/fiber/v2"
 )
 
 type testServer struct {

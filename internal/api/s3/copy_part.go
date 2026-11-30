@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/gofiber/fiber/v2"
 )
 
 func parseCopySourceRange(h string) (start, end int64, ok bool, err error) {

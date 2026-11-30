@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/clientip"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/config"
+	"github.com/gofiber/fiber/v2"
 )
 
 type adminCheck int

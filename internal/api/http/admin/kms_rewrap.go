@@ -3,9 +3,9 @@ package admin
 import (
 	"encoding/json"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/gofiber/fiber/v2"
 )
 
 // rewrapResponse is the admin view of the rewrap job: object.RewrapStatus is also its stored state.

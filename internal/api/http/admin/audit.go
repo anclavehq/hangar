@@ -1,9 +1,9 @@
 package admin
 
 import (
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/clientip"
 	"github.com/anclavehq/hangar/internal/service/audit"
+	"github.com/gofiber/fiber/v2"
 )
 
 func recordAdmin(c *fiber.Ctx, action, targetType, target string, err error) {

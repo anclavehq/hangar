@@ -3,9 +3,9 @@ package admin
 import (
 	"strconv"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/cluster"
+	"github.com/gofiber/fiber/v2"
 )
 
 type clusterNodeOut struct {

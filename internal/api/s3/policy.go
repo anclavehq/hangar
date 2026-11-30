@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/clientip"
+	"github.com/gofiber/fiber/v2"
 
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"

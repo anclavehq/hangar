@@ -83,16 +83,6 @@ func (p *targetProxy) deletesOf(key string) int {
 	return p.deletes[key]
 }
 
-func (p *targetProxy) totalPuts() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	total := 0
-	for _, n := range p.puts {
-		total += n
-	}
-	return total
-}
-
 func objectKeyOf(r *http.Request) string {
 	path := strings.TrimPrefix(r.URL.Path, "/"+dstBucket)
 	return strings.TrimPrefix(path, "/")

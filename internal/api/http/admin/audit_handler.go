@@ -4,9 +4,9 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/service/audit"
+	"github.com/gofiber/fiber/v2"
 )
 
 func TailAudit(c *fiber.Ctx) error {

@@ -3,9 +3,9 @@ package admin
 import (
 	"encoding/json"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/gofiber/fiber/v2"
 )
 
 type createS3KeyRequest struct {

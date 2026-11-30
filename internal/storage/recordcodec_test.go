@@ -470,9 +470,11 @@ func TestReplicationStateRetryFieldsStayCompatible(t *testing.T) {
 			want:   ReplicationState{Target: target, Status: "FAILED"},
 		},
 		{
-			name:   "state with retry fields",
-			encode: func(w *recordWriter) { w.replicationState(ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99}) },
-			want:   ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99},
+			name: "state with retry fields",
+			encode: func(w *recordWriter) {
+				w.replicationState(ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99})
+			},
+			want: ReplicationState{Target: target, Status: "FAILED", Attempts: 2, RetryAt: 99},
 		},
 	}
 

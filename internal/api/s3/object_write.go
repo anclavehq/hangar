@@ -3,9 +3,9 @@ package s3
 import (
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/gofiber/fiber/v2"
 )
 
 type errorResponse func() error

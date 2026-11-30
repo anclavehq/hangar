@@ -141,13 +141,13 @@ func TestCollapseWhitespace(t *testing.T) {
 // Note: AWS suite uses service="service" not "s3". Tests use lower-level fns directly.
 func TestAWSGetVanillaVector(t *testing.T) {
 	const (
-		secret    = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
-		date      = "20150830"
-		region    = "us-east-1"
-		service   = "service"
-		amzDate   = "20150830T123600Z"
-		host      = "example.amazonaws.com"
-		wantSig   = "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+		secret  = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+		date    = "20150830"
+		region  = "us-east-1"
+		service = "service"
+		amzDate = "20150830T123600Z"
+		host    = "example.amazonaws.com"
+		wantSig = "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
 	)
 
 	r := &Request{
@@ -155,8 +155,8 @@ func TestAWSGetVanillaVector(t *testing.T) {
 		Path:     "/",
 		RawQuery: "",
 		Headers: http.Header{
-			"Host":         {host},
-			"X-Amz-Date":   {amzDate},
+			"Host":       {host},
+			"X-Amz-Date": {amzDate},
 		},
 	}
 	cr, signed, err := CanonicalRequest(r, []string{"host", "x-amz-date"}, emptyStringSHA256)

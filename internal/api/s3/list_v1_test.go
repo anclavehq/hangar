@@ -24,11 +24,11 @@ func TestS3ListObjectsV1(t *testing.T) {
 	}
 
 	tests := []struct {
-		name        string
-		query       string
-		wantKeys    []string
-		wantTrunc   bool
-		wantNext    string
+		name      string
+		query     string
+		wantKeys  []string
+		wantTrunc bool
+		wantNext  string
 	}{
 		{"all", "", []string{"a", "b", "c"}, false, ""},
 		{"with marker", "marker=a", []string{"b", "c"}, false, ""},

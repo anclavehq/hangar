@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/idleticker"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/object"
+	"github.com/phuslu/log"
 )
 
 type Record struct {

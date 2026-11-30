@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/gofiber/fiber/v2"
 )
 
 type s3TestServer struct {

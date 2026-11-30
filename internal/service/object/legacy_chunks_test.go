@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/service/scrub"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/internal/testutil"
 	"github.com/anclavehq/hangar/pkg/crypto"
+	"github.com/klauspost/compress/zstd"
 	"github.com/zeebo/blake3"
 )
 

@@ -38,7 +38,7 @@ func lockObjectKey(bucketName, key string) func() {
 func AwaitInflightCommits() {
 	for i := range objectKeyLocks {
 		objectKeyLocks[i].Lock()
-		objectKeyLocks[i].Unlock()
+		objectKeyLocks[i].Unlock() //nolint:staticcheck // the lock is a barrier: taking it waits for the commits that hold it
 	}
 }
 

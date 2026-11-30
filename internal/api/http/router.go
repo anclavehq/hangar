@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/limiter"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/api/clientip"
 	"github.com/anclavehq/hangar/internal/api/http/admin"
 	"github.com/anclavehq/hangar/internal/api/http/handlers"
@@ -15,6 +12,9 @@ import (
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/service/metrics"
 	"github.com/anclavehq/hangar/pkg/ioutils"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
+	"github.com/phuslu/log"
 )
 
 const readBufferBytes = 16 << 10

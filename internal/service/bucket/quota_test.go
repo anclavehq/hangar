@@ -24,14 +24,23 @@ func writeMeta(t *testing.T, bucket, key string, size int64) {
 
 func TestGetUsage(t *testing.T) {
 	tests := []struct {
-		name        string
-		objects     []struct{ key string; size int64 }
+		name    string
+		objects []struct {
+			key  string
+			size int64
+		}
 		wantBytes   int64
 		wantObjects int64
 	}{
 		{name: "empty", wantBytes: 0, wantObjects: 0},
-		{name: "single", objects: []struct{ key string; size int64 }{{"a", 100}}, wantBytes: 100, wantObjects: 1},
-		{name: "multiple", objects: []struct{ key string; size int64 }{{"a", 50}, {"b", 25}, {"c", 75}}, wantBytes: 150, wantObjects: 3},
+		{name: "single", objects: []struct {
+			key  string
+			size int64
+		}{{"a", 100}}, wantBytes: 100, wantObjects: 1},
+		{name: "multiple", objects: []struct {
+			key  string
+			size int64
+		}{{"a", 50}, {"b", 25}, {"c", 75}}, wantBytes: 150, wantObjects: 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -160,7 +160,7 @@ func visibleChildren(cmd *cobra.Command) []*cobra.Command {
 }
 
 // flagMention matches a flag named in running text, such as --force or --name=false.
-var flagMention = regexp.MustCompile("(^|[\\s(])(--[a-z][a-z0-9-]*(?:=[a-z0-9]+)?)")
+var flagMention = regexp.MustCompile(`(^|[\s(])(--[a-z][a-z0-9-]*(?:=[a-z0-9]+)?)`)
 
 // describe returns the command's description with the flags its prose names set as code, so
 // Markdown does not turn their leading dashes into a dash character. Indented lines are code

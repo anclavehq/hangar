@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/cluster"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/lifecycle"
 	"github.com/anclavehq/hangar/internal/service/replication"
 	"github.com/anclavehq/hangar/internal/service/sse"
+	"github.com/gofiber/fiber/v2"
 )
 
 func TestErrorHandlerDoesNotLeakInternalErrors(t *testing.T) {

@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/phuslu/log"
 )
 
 type Stats struct {

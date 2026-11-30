@@ -5,9 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/config"
+	"github.com/gofiber/fiber/v2"
 )
 
 func TestRequireAdminToken(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/cockroachdb/pebble"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/database"
+	"github.com/cockroachdb/pebble"
 )
 
 var (

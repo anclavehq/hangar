@@ -72,11 +72,11 @@ func TestBuildTLSConfigs(t *testing.T) {
 	cert, key, ca := writeSelfSignedTLS(t)
 
 	cases := []struct {
-		name      string
-		opt       TLSOptions
-		wantNil   bool
-		wantErr   bool
-		wantMTLS  bool
+		name     string
+		opt      TLSOptions
+		wantNil  bool
+		wantErr  bool
+		wantMTLS bool
 	}{
 		{name: "disabled", opt: TLSOptions{}, wantNil: true},
 		{name: "missing key", opt: TLSOptions{CertFile: cert}, wantErr: true},

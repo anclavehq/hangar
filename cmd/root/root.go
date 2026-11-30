@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/api/http"
 	metricsRouter "github.com/anclavehq/hangar/internal/api/metrics"
 	pprofServer "github.com/anclavehq/hangar/internal/api/pprof"
@@ -34,6 +32,8 @@ import (
 	"github.com/anclavehq/hangar/internal/service/sse"
 	ssebackend "github.com/anclavehq/hangar/internal/service/sse/backend"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 const (

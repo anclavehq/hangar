@@ -5,10 +5,10 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/testutil"
+	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
 )
 

@@ -3,8 +3,6 @@ package response
 import (
 	"errors"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/cluster"
 	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/auth"
@@ -16,6 +14,8 @@ import (
 	"github.com/anclavehq/hangar/internal/service/sse"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/internal/storage/driveset"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 const InternalErrorMessage = "Internal server error"

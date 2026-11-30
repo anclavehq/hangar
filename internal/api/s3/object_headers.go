@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/gofiber/fiber/v2"
 )
 
 const (

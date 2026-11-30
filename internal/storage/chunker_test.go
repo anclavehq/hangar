@@ -146,9 +146,9 @@ func TestChunkAndHashDistinctContent(t *testing.T) {
 
 func TestRoundtrip(t *testing.T) {
 	tests := []struct {
-		name       string
-		compress   bool
-		size       int
+		name     string
+		compress bool
+		size     int
 	}{
 		{"uncompressed small", false, 256},
 		{"uncompressed multi-chunk", false, 1024*2 + 128},

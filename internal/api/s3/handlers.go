@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/auth"
@@ -22,6 +20,8 @@ import (
 	"github.com/anclavehq/hangar/internal/service/replication"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/pkg/ioutils"
+	"github.com/gofiber/fiber/v2"
+	"github.com/phuslu/log"
 )
 
 const xmlContentType = "application/xml"

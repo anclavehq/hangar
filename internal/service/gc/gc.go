@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/phuslu/log"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/service/metrics"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/phuslu/log"
 )
 
 var (

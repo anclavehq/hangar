@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/events"
 	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/anclavehq/hangar/internal/storage"
+	"github.com/gofiber/fiber/v2"
 )
 
 const (
