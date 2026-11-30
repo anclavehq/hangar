@@ -173,6 +173,15 @@ func (s *Set) Drives() []*Drive {
 	return s.drives
 }
 
+// Paths lists the drive paths by format index, whatever order the configuration gave them in.
+func (s *Set) Paths() []string {
+	paths := make([]string, 0, len(s.drives))
+	for _, d := range s.drives {
+		paths = append(paths, d.Path())
+	}
+	return paths
+}
+
 func (s *Set) Drive(index int) *Drive {
 	return s.drives[index]
 }

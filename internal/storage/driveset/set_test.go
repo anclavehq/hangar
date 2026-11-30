@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 )
@@ -62,6 +63,9 @@ func TestReopenMatchesDrivesByFormatNotOrder(t *testing.T) {
 		if d.Path() != paths[i] || d.ID() != first.Drive(i).ID() {
 			t.Fatalf("drive %d = %s (%s), want %s", i, d.Path(), d.ID(), paths[i])
 		}
+	}
+	if got := again.Paths(); !slices.Equal(got, paths) {
+		t.Fatalf("paths %v, want them by format index %v", got, paths)
 	}
 }
 
