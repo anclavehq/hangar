@@ -31,8 +31,8 @@ const (
 	pendingDeleteStripes   = 64
 )
 
-// Every change to the pending deletes of a bucket runs under the stripe of that bucket, so a failure
-// recorded late cannot write back a pending delete that was cleared or swept.
+// Every change to the pending deletes of a bucket, and to their count, runs under the stripe of
+// that bucket, so the in-memory counts stay equal to what is stored.
 var pendingDeleteLocks [pendingDeleteStripes]sync.Mutex
 
 func lockPendingDeletes(bucket string) func() {
@@ -41,6 +41,62 @@ func lockPendingDeletes(bucket string) func() {
 	mu := &pendingDeleteLocks[h.Sum32()%pendingDeleteStripes]
 	mu.Lock()
 	return mu.Unlock
+}
+
+type pendingDeleteTarget struct {
+	bucket   string
+	targetID string
+}
+
+var (
+	pendingDeleteCountsMu sync.Mutex
+	pendingDeleteCounts   = map[pendingDeleteTarget]uint64{}
+)
+
+func adjustPendingDeleteCount(bucket, targetID string, delta int) {
+	pendingDeleteCountsMu.Lock()
+	defer pendingDeleteCountsMu.Unlock()
+
+	t := pendingDeleteTarget{bucket: bucket, targetID: targetID}
+	count, tracked := pendingDeleteCounts[t]
+	if !tracked {
+		return
+	}
+	pendingDeleteCounts[t] = uint64(max(int(count)+delta, 0))
+}
+
+func forgetPendingDeleteCounts(bucket string, targetIDs ...string) {
+	pendingDeleteCountsMu.Lock()
+	defer pendingDeleteCountsMu.Unlock()
+
+	for t := range pendingDeleteCounts {
+		if t.bucket == bucket && (len(targetIDs) == 0 || slices.Contains(targetIDs, t.targetID)) {
+			delete(pendingDeleteCounts, t)
+		}
+	}
+}
+
+// TrackPendingVersionDeletes counts the stored pending deletes of the target once, then keeps the
+// count up to date as they are written and cleared.
+func TrackPendingVersionDeletes(bucket, targetID string) error {
+	unlock := lockPendingDeletes(bucket)
+	defer unlock()
+
+	count, err := CountPendingVersionDeletes(bucket, targetID)
+	if err != nil {
+		return err
+	}
+
+	pendingDeleteCountsMu.Lock()
+	defer pendingDeleteCountsMu.Unlock()
+	pendingDeleteCounts[pendingDeleteTarget{bucket: bucket, targetID: targetID}] = count
+	return nil
+}
+
+func PendingVersionDeleteCount(bucket, targetID string) uint64 {
+	pendingDeleteCountsMu.Lock()
+	defer pendingDeleteCountsMu.Unlock()
+	return pendingDeleteCounts[pendingDeleteTarget{bucket: bucket, targetID: targetID}]
 }
 
 func pendingDeletesPrefix(bucket string) []byte {
@@ -90,7 +146,7 @@ func (r *VersionDeleteRecords) Ops() []database.BatchOp {
 	return r.ops
 }
 
-// Commit runs commit, which must write Ops, under the pending delete lock of the bucket.
+// Commit runs commit, which must write Ops, and counts the pending deletes it added.
 func (r *VersionDeleteRecords) Commit(commit func() error) error {
 	if r == nil {
 		return commit()
@@ -98,7 +154,30 @@ func (r *VersionDeleteRecords) Commit(commit func() error) error {
 
 	unlock := lockPendingDeletes(r.bucket)
 	defer unlock()
-	return commit()
+
+	db := database.LocalStore()
+	if db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+
+	var added []string
+	for _, id := range r.targetIDs {
+		exists, err := db.Exist(pendingDeleteKey(r.bucket, id, r.key, r.versionID))
+		if err != nil {
+			return fmt.Errorf("check pending delete of %s/%s@%s: %w", r.bucket, r.key, r.versionID, err)
+		}
+		if !exists {
+			added = append(added, id)
+		}
+	}
+
+	if err := commit(); err != nil {
+		return err
+	}
+	for _, id := range added {
+		adjustPendingDeleteCount(r.bucket, id, 1)
+	}
+	return nil
 }
 
 func parsePendingDelete(prefix, k, value []byte) (PendingVersionDelete, error) {
@@ -152,6 +231,7 @@ func ScanPendingVersionDeletes(bucket, targetID string, cursor []byte, limit int
 	return nil, iter.Error()
 }
 
+// CountPendingVersionDeletes counts the stored pending deletes of the target with a full scan.
 func CountPendingVersionDeletes(bucket, targetID string) (uint64, error) {
 	db := database.LocalStore()
 	if db == nil {
@@ -259,9 +339,20 @@ func clearPendingVersionDeleteLocked(bucket, targetID, key, versionID string) er
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-	if err := db.Delete(pendingDeleteKey(bucket, targetID, key, versionID)); err != nil {
+
+	k := pendingDeleteKey(bucket, targetID, key, versionID)
+	exists, err := db.Exist(k)
+	if err != nil {
+		return fmt.Errorf("check pending delete of %s/%s@%s to %s: %w", bucket, key, versionID, targetID, err)
+	}
+	if !exists {
+		return nil
+	}
+
+	if err := db.Delete(k); err != nil {
 		return fmt.Errorf("clear pending delete of %s/%s@%s to %s: %w", bucket, key, versionID, targetID, err)
 	}
+	adjustPendingDeleteCount(bucket, targetID, -1)
 	return nil
 }
 
@@ -284,7 +375,8 @@ func ClearPendingVersionDeletesOf(bucket, key, versionID string) error {
 	return nil
 }
 
-// ForgetPendingVersionDeletes drops every pending deletion of the bucket to the target.
+// ForgetPendingVersionDeletes drops every pending deletion of the bucket to the target and stops
+// counting them.
 func ForgetPendingVersionDeletes(bucket, targetID string) error {
 	unlock := lockPendingDeletes(bucket)
 	defer unlock()
@@ -292,6 +384,7 @@ func ForgetPendingVersionDeletes(bucket, targetID string) error {
 	if _, err := removePendingDeletes(bucket, func(id string) bool { return id == targetID }); err != nil {
 		return fmt.Errorf("drop pending deletes of %s to %s: %w", bucket, targetID, err)
 	}
+	forgetPendingDeleteCounts(bucket, targetID)
 	return nil
 }
 
@@ -300,8 +393,12 @@ func SweepPendingVersionDeletes(bucket string, kept []string) error {
 	unlock := lockPendingDeletes(bucket)
 	defer unlock()
 
-	if _, err := removePendingDeletes(bucket, func(id string) bool { return !slices.Contains(kept, id) }); err != nil {
+	removed, err := removePendingDeletes(bucket, func(id string) bool { return !slices.Contains(kept, id) })
+	if err != nil {
 		return fmt.Errorf("sweep pending deletes of %s: %w", bucket, err)
+	}
+	for id, n := range removed {
+		adjustPendingDeleteCount(bucket, id, -n)
 	}
 	return nil
 }

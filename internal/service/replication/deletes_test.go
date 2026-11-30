@@ -317,3 +317,65 @@ func TestStartupSweepsPendingDeletesLeftByACrash(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingDeleteCountMatchesTheStore(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.HealGrace = time.Nanosecond
+	h.restart()
+	h.configure(versionDeletes)
+
+	var versions []string
+	for i := range 4 {
+		versions = append(versions, h.putReplicated(fmt.Sprintf("k%d", i)))
+	}
+
+	steps := []struct {
+		name string
+		do   func()
+		want uint64
+	}{
+		{name: "rejected deletes", want: 2, do: func() {
+			h.proxy.rejectDeletes.Store(true)
+			h.deleteVersion("k0", versions[0])
+			h.deleteVersion("k1", versions[1])
+			h.drain()
+		}},
+		{name: "failed heal pass", want: 2, do: h.healPass},
+		{name: "deletes written while stopped", want: 3, do: func() {
+			h.stop()
+			h.deleteVersion("k2", versions[2])
+		}},
+		{name: "restart", want: 3, do: func() {
+			h.restart()
+			h.drain()
+		}},
+		{name: "acknowledged by a heal pass", want: 0, do: func() {
+			h.proxy.rejectDeletes.Store(false)
+			h.healPass()
+		}},
+		{name: "acknowledged live", want: 0, do: func() {
+			h.deleteVersion("k3", versions[3])
+			h.drain()
+		}},
+		{name: "rejected again", want: 1, do: func() {
+			h.proxy.rejectDeletes.Store(true)
+			h.deleteVersion("k4", h.putReplicated("k4"))
+			h.drain()
+		}},
+		{name: "cleaned up by a rule change", want: 0, do: func() {
+			h.configure(bucket.ReplicationRule{ID: "all"})
+		}},
+	}
+
+	for _, step := range steps {
+		step.do()
+
+		stored, err := bucket.CountPendingVersionDeletes(srcBucket, h.target.ID)
+		if err != nil {
+			t.Fatalf("%s: count stored pending deletes: %v", step.name, err)
+		}
+		if got := h.status().PendingDeletes; got != step.want || stored != step.want {
+			t.Fatalf("%s: pending_deletes = %d, stored = %d, want %d", step.name, got, stored, step.want)
+		}
+	}
+}

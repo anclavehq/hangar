@@ -71,14 +71,15 @@ func (st *stream) status(now time.Time) (TargetStatus, error) {
 	}
 
 	ts := TargetStatus{
-		Bucket:      st.bucket,
-		Target:      st.target.ARN(),
-		Backlog:     cs.Backlog,
-		Completed:   st.counters.completed.Load(),
-		Failed:      st.counters.failed.Load(),
-		SkippedSSEC: st.counters.skippedSSEC.Load(),
-		BytesSent:   st.counters.bytesSent.Load(),
-		Heal:        st.heal.status(),
+		Bucket:         st.bucket,
+		Target:         st.target.ARN(),
+		Backlog:        cs.Backlog,
+		PendingDeletes: bucket.PendingVersionDeleteCount(st.bucket, st.target.ID),
+		Completed:      st.counters.completed.Load(),
+		Failed:         st.counters.failed.Load(),
+		SkippedSSEC:    st.counters.skippedSSEC.Load(),
+		BytesSent:      st.counters.bytesSent.Load(),
+		Heal:           st.heal.status(),
 	}
 	if !cs.OldestPending.IsZero() {
 		ts.OldestPendingSeconds = max(now.Sub(cs.OldestPending).Seconds(), 0)
@@ -91,10 +92,6 @@ func (st *stream) status(now time.Time) (TargetStatus, error) {
 		ts.LastErrorAt = &at
 	}
 	st.errMu.Unlock()
-
-	if ts.PendingDeletes, err = bucket.CountPendingVersionDeletes(st.bucket, st.target.ID); err != nil {
-		return TargetStatus{}, fmt.Errorf("status of %s: %w", st.name, err)
-	}
 
 	state, ok, err := resyncStateOf(st.bucket, st.target.ID)
 	if err != nil {

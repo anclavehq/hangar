@@ -310,6 +310,7 @@ func deleteBucketRecords(db *database.PebbleDB, name string) error {
 	if err := auth.RevokeBucketAccess(name, deleteRecords); err != nil {
 		return fmt.Errorf("delete bucket %s, its configuration and its credentials: %w", name, err)
 	}
+	forgetPendingDeleteCounts(name)
 	return nil
 }
 

@@ -251,6 +251,9 @@ func (s *Service) ensureStream(bucketName, arn string) (*stream, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("subscribe replication of %s to %s: %w", bucketName, arn, err)
 	}
+	if err := bucket.TrackPendingVersionDeletes(bucketName, target.ID); err != nil {
+		return nil, false, fmt.Errorf("count pending deletes of %s to %s: %w", bucketName, arn, err)
+	}
 
 	st := newStream(s, name, bucketName, target, sub)
 	s.streams[name] = st
