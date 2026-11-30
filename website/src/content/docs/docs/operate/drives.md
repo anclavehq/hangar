@@ -26,9 +26,9 @@ parity = 2
 
 The environment takes a comma-separated list: `HANGAR_STORAGE_DRIVES=/mnt/disk1,/mnt/disk2,/mnt/disk3,/mnt/disk4` and `HANGAR_STORAGE_PARITY=2`.
 
-On the first start every drive must be empty, and each must sit on its own disk: a directory on the same filesystem as its parent while the other drives have disks of their own is refused, since it is most likely the mount point of a disk that did not mount. Hangar writes `<drive>/.hangar/format.json` on each one with the drive set id, the drive's own id and its index, then keeps chunks under `<drive>/chunks`. On later starts it recognises each drive by that file, so the order of the list does not matter and a disk mounted on another directory is still found. `data_directory` keeps the metadata store and the secrets.
+On the first start every drive must be empty, and each must sit on its own disk: a directory on the same filesystem as its parent while the other drives have disks of their own is refused, since it is most likely the mount point of a disk that did not mount. Hangar writes `<drive>/.hangar/format.json` on each one with the drive set id, the drive's own id and its index, then keeps chunks under `<drive>/chunks`. On later starts it recognises each drive by that file, so the order of the list does not matter and a disk mounted on another directory is still found; a drive unreachable at startup is matched to its own index by that file when it answers again. `data_directory` keeps the metadata store and the secrets. A drive cannot sit inside `data_directory`, nor `data_directory` inside a drive: the configuration is refused, keep them side by side.
 
-A single entry in `drives` keeps the single-directory layout and only moves it: chunks go to `<drive>/chunks` instead of `<data_directory>/chunks`, with no erasure coding. The server refuses to start if `<data_directory>/chunks` still holds chunks then; move that directory to the drive first.
+A single entry in `drives` keeps the single-directory layout and only moves it: chunks go to `<drive>/chunks` instead of `<data_directory>/chunks`, with no erasure coding, and the [disk safeguards](/docs/operate/disk-safeguards/) check that drive. The server refuses to start if `<data_directory>/chunks` still holds chunks then; move that directory to the drive first.
 
 Check the drive set with:
 
@@ -60,7 +60,7 @@ Reads survive the loss of any `parity` drives. Writes need `k + 1` drives, one m
 - **Small objects.** Objects up to 128 KiB live in the metadata store in `data_directory`, not on the drives. See [Limits](#limits).
 - **Checksums.** Every shard and copy starts with a header holding its geometry, its index, the chunk length and a CRC32C of its content. A shard whose checksum fails is treated as missing.
 - **Reads.** Hangar reads the `k` data shards in parallel and returns them without decoding. Only when one is missing or damaged does it read the parity shards and rebuild the chunk.
-- **Deduplication.** An identical chunk is still stored once. Checking for it reads the data shards, not a decode. A stored copy that lost shards gets them rewritten by the upload that matches it.
+- **Deduplication.** An identical chunk is still stored once. Checking for it reads the data shards, not a decode. A stored copy that lost shards, or holds shards whose checksum fails, gets them rewritten from what it stores by the upload that matches it.
 
 ## Write quorum
 
@@ -90,7 +90,7 @@ hangar storage drive replace /mnt/disk2
 hangar storage heal status
 ```
 
-The command asks for confirmation; pass `--yes` in a script. Hangar formats the directory with the missing drive's index and a new drive id, and records the change on every other drive. The drive turns `healing`: it takes new writes at once, and a full heal pass rebuilds its shards from the other drives. It turns `online` once the pass finishes without error.
+The command asks for confirmation; pass `--yes` in a script. Hangar formats the directory with the missing drive's index and a new drive id, and records the change on every other drive. The drive turns `healing`: it takes new writes at once, and a full heal pass rebuilds its shards from the other drives. It turns `online` once the pass finishes without error. The pending refill is recorded on the drives: after a restart, or when the drive drops offline and comes back during the refill, it is `healing` again and the refill resumes.
 
 The replace is refused when:
 
@@ -106,12 +106,12 @@ The old disk, if you plug it back in after its replacement, is refused at startu
 The healer runs in the background on a running server:
 
 - Every minute, it rewrites the shards the write path recorded as missing, skipping those whose drive is still offline.
-- After `hangar storage drive replace`, on `hangar storage heal start`, and once a day, it walks the chunk directories of every drive, without reading data, and rebuilds every missing shard from the others.
+- After `hangar storage drive replace`, on `hangar storage heal start`, and once a day, counted across restarts, it walks the chunk directories of every drive, without reading data, and rebuilds every missing shard from the others.
 - It yields to uploads in progress, and follows `[scrub] rate_bytes_per_sec` as its byte rate limit.
 
 `hangar storage heal status` shows the `phase` (`idle`, `degraded`, `full` or `migrating`), `full_pass_requested`, the start and end of the last full pass, `chunks_checked`, `pieces_repaired`, `chunks_migrated`, `failures`, `degraded_chunks` and `legacy_chunks_remain`.
 
-The heal restores shards that are missing. Damaged shards are found by the [integrity scrub](/docs/operate/scrub/), which reads every shard, rebuilds damaged ones from parity and quarantines a chunk only when too few valid shards are left.
+The heal restores shards that are missing. Damaged shards are found by the [integrity scrub](/docs/operate/scrub/), which reads every shard, rebuilds damaged ones from parity and quarantines a chunk only when too few valid shards are left, even counting those on offline drives.
 
 ## Move an existing node onto drives
 

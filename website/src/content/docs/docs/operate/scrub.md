@@ -56,7 +56,7 @@ Chunks that an upload in progress is writing are skipped.
 
 ## Drive sets
 
-On a node with [several drives](/docs/operate/drives/), the scrub reads every shard of every chunk and checks both its own checksum and the rebuilt chunk. A chunk with a missing or damaged shard counts as `Corrupted`; when enough valid shards are left, the scrub rewrites the bad ones in place and counts the chunk as `Repaired`. Only a chunk with fewer than `k` valid shards is quarantined. Shards on an offline drive are left to the healer.
+On a node with [several drives](/docs/operate/drives/), the scrub reads every shard of every chunk and checks both its own checksum and the rebuilt chunk. A chunk with a missing or damaged shard counts as `Corrupted`; when enough valid shards are left, the scrub rewrites the bad ones in place and counts the chunk as `Repaired`. Only a chunk with fewer than `k` valid shards is quarantined. Shards on an offline drive are left to the healer, and a chunk that might still be whole once that drive returns is not judged: the scrub skips it and checks it on a later run.
 
 ## Quarantine
 
