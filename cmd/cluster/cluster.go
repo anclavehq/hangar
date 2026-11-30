@@ -51,7 +51,7 @@ func Commands() []*cli.Command {
 			Name:  "init",
 			Usage: "Generate a fresh shared_secret_b64 and scaffold a cluster TOML block",
 			Flags: []cli.Flag{
-				&cli.StringFlag{Name: "listen", Value: ":7000", Usage: "Cluster RPC listen address"},
+				&cli.StringFlag{Name: "bind-addr", Aliases: []string{"listen"}, Value: ":7000", Usage: "Cluster RPC address, also advertised to peers"},
 				&cli.StringSliceFlag{Name: "seed", Usage: "Seed host:port (repeat for multiple). Omit on the bootstrap node."},
 				&cli.StringFlag{Name: "node-id", Usage: "Node id override (default: hostname)"},
 				&cli.StringFlag{Name: "zone", Usage: "Optional zone label"},
@@ -165,7 +165,7 @@ func initCmd(c *cli.Context) error {
 	var b strings.Builder
 	b.WriteString("[cluster]\n")
 	b.WriteString("enabled = true\n")
-	fmt.Fprintf(&b, "listen = %q\n", c.String("listen"))
+	fmt.Fprintf(&b, "bind_addr = %q\n", c.String("bind-addr"))
 	fmt.Fprintf(&b, "shared_secret_b64 = %q\n", secret)
 	if id := c.String("node-id"); id != "" {
 		fmt.Fprintf(&b, "node_id = %q\n", id)
