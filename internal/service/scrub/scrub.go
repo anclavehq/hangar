@@ -97,6 +97,10 @@ func Run(opts Opts) (*Stats, error) {
 		stats.TotalChunks++
 
 		health, verifyErr := backend.Verify(ctx, entry.ID)
+		if errors.Is(verifyErr, storage.ErrChunkUndecided) {
+			log.Info().Err(verifyErr).Str("chunk", entry.ID).Msg("Chunk left for a later scrub")
+			return nil
+		}
 		if verifyErr != nil {
 			log.Warn().Err(verifyErr).Str("chunk", entry.ID).Msg("Read failed during scrub")
 			return nil

@@ -19,7 +19,11 @@ import (
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
 
-var errPiecesPending = errors.New("pieces wait for an offline drive")
+var (
+	errPiecesPending = errors.New("pieces wait for an offline drive")
+
+	ErrChunkUndecided = errors.New("pieces of the chunk are on offline drives: its health is known once they return")
+)
 
 func (s *LocalECChunkStore) chunksRoot(drive int) string {
 	return filepath.Join(s.set.Drive(drive).Path, chunksDirName)
@@ -247,6 +251,11 @@ func (s *LocalECChunkStore) Verify(_ context.Context, id string) (ChunkHealth, e
 	if set.valid() >= s.needed(set.kind) {
 		parts, size, err := s.dataSlices(set)
 		intact = err == nil && VerifyStoredChunk(id, joinParts(parts, size))
+	}
+
+	unreachable := len(set.indexesWith(pieceUnreachable, false))
+	if !intact && unreachable > 0 && set.valid()+unreachable >= s.needed(set.kind) {
+		return ChunkHealth{}, fmt.Errorf("chunk %s: %w: %d valid, %d unreachable", id, ErrChunkUndecided, set.valid(), unreachable)
 	}
 
 	health.Damaged = len(health.Missing) > 0 || len(health.Corrupt) > 0 || !intact

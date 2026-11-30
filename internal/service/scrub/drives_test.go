@@ -17,10 +17,10 @@ import (
 
 const driveSetChunkSize = 512 << 10
 
-func setupDriveSetScrub(t *testing.T) []string {
+func setupDriveSetScrub(t *testing.T, n, parity int) []string {
 	t.Helper()
 
-	_, drives := testutil.SetupDriveSetServer(t, 5, 2, driveSetChunkSize)
+	_, drives := testutil.SetupDriveSetServer(t, n, parity, driveSetChunkSize)
 	if _, err := storage.OpenChunkBackend(); err != nil {
 		t.Fatalf("OpenChunkBackend: %v", err)
 	}
@@ -72,7 +72,7 @@ func storeObject(t *testing.T, key string, body []byte) []string {
 }
 
 func TestScrubRepairsDriveSetShardsAndQuarantinesTheLost(t *testing.T) {
-	drives := setupDriveSetScrub(t)
+	drives := setupDriveSetScrub(t, 5, 2)
 
 	repairable := storeObject(t, "repairable", bytes.Repeat([]byte("r"), driveSetChunkSize))[0]
 	lost := storeObject(t, "lost", bytes.Repeat([]byte("l"), driveSetChunkSize))[0]
@@ -115,5 +115,58 @@ func TestScrubRepairsDriveSetShardsAndQuarantinesTheLost(t *testing.T) {
 	}
 	if again.Corrupted != 0 || again.TotalChunks != 2 {
 		t.Fatalf("second run = %+v, want 2 clean chunks", again)
+	}
+}
+
+func TestScrubLeavesAChunkWithOfflinePiecesUntilItsDrivesReturn(t *testing.T) {
+	drives := setupDriveSetScrub(t, 6, 2)
+	set := storage.ActiveChunkBackend().(*storage.LocalECChunkStore).DriveSet()
+
+	id := storeObject(t, "rotted", bytes.Repeat([]byte("x"), driveSetChunkSize))[0]
+	files := shardFiles(t, drives, id)
+	rotted := files[0]
+	if err := os.WriteFile(rotted, []byte("garbage"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var parked []string
+	for _, drive := range drives {
+		if len(parked) == 2 {
+			break
+		}
+		if strings.HasPrefix(rotted, drive+string(filepath.Separator)) {
+			continue
+		}
+		if err := os.Rename(drive, drive+".away"); err != nil {
+			t.Fatal(err)
+		}
+		parked = append(parked, drive)
+	}
+	set.Probe()
+
+	stats, err := Run(Opts{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if stats.Quarantined != 0 {
+		t.Fatalf("stats = %+v, want nothing quarantined while drives are offline", stats)
+	}
+
+	for _, drive := range parked {
+		if err := os.Rename(drive+".away", drive); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set.Probe()
+
+	stats, err = Run(Opts{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if stats.Repaired != 1 || stats.Quarantined != 0 {
+		t.Fatalf("second run = %+v, want the chunk repaired", stats)
+	}
+	if got := shardFiles(t, drives, id); len(got) != 6 {
+		t.Fatalf("chunk has %d shards after repair, want 6", len(got))
 	}
 }
