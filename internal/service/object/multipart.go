@@ -184,7 +184,7 @@ func UploadPart(req *UploadPartRequest) (*UploadPartResponse, error) {
 	}
 
 	if err := diskspace.Check(req.ContentLength); err != nil {
-		return nil, ErrInsufficientStorage
+		return nil, spaceError(err)
 	}
 
 	header, err := multipartHeaderFor(req.Bucket, req.Key, req.UploadID)

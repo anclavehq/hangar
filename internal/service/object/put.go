@@ -121,7 +121,7 @@ func BucketExists(name string) (bool, error) {
 func PutObject(req *PutObjectRequest) (*PutObjectResponse, error) {
 	reservation, err := diskspace.Reserve(req.ContentLength)
 	if err != nil {
-		return nil, ErrInsufficientStorage
+		return nil, spaceError(err)
 	}
 	defer reservation.Release()
 
@@ -245,4 +245,12 @@ func requestContext(ctx context.Context) context.Context {
 		return context.Background()
 	}
 	return ctx
+}
+
+// spaceError tells a node short of free space apart from a drive set with too few drives online.
+func spaceError(err error) error {
+	if errors.Is(err, diskspace.ErrDrivesUnavailable) {
+		return ErrDrivesUnavailable
+	}
+	return ErrInsufficientStorage
 }

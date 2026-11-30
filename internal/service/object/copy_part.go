@@ -70,7 +70,7 @@ func UploadPartCopy(req *UploadPartCopyRequest) (*UploadPartCopyResponse, error)
 	}
 
 	if err := diskspace.Check(length); err != nil {
-		return nil, ErrInsufficientStorage
+		return nil, spaceError(err)
 	}
 
 	pos := LocateChunk(src, start, int64(config.ChunkSize()))

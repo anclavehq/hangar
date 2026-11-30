@@ -445,3 +445,52 @@ func TestConcurrentReservationsBalance(t *testing.T) {
 		t.Fatalf("inflight=%d after every reservation was released", got)
 	}
 }
+
+func TestCheckFollowsTheDriveSet(t *testing.T) {
+	dir := setDataDir(t)
+
+	drives := make([]string, 4)
+	for i := range drives {
+		drives[i] = filepath.Join(dir, "drive", string(rune('a'+i)))
+		if err := os.MkdirAll(drives[i], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free := sysinfo.DiskFreeBytes(drives[0])
+	if free < 0 {
+		t.Skip("disk statistics unavailable on this platform")
+	}
+
+	cases := []struct {
+		name    string
+		parity  int
+		missing int
+		minFree int64
+		extra   int64
+		want    error
+	}{
+		{name: "every drive has room", parity: 1},
+		{name: "one drive gone with parity 2", parity: 2, missing: 1},
+		{name: "one drive gone with parity 1", parity: 1, missing: 1, want: ErrDrivesUnavailable},
+		{name: "two drives gone with parity 2", parity: 2, missing: 2, want: ErrDrivesUnavailable},
+		{name: "drives too full", parity: 1, minFree: free + 1<<30, want: ErrInsufficientStorage},
+		{name: "write larger than a drive share", parity: 1, extra: 8 * free, want: ErrInsufficientStorage},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := append([]string(nil), drives...)
+			for i := 0; i < tc.missing; i++ {
+				paths[i] = filepath.Join(dir, "gone", string(rune('a'+i)))
+			}
+
+			ConfigureDrives(paths, len(paths)-tc.parity, tc.parity)
+			t.Cleanup(func() { ConfigureDrives(nil, 0, 0) })
+			config.SetDiskSafeguardForTest(tc.minFree, 0, 0)
+
+			if err := Check(tc.extra); !errors.Is(err, tc.want) {
+				t.Fatalf("Check err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

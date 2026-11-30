@@ -12,7 +12,10 @@ import (
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
 
-var ErrInsufficientStorage = errors.New("insufficient storage")
+var (
+	ErrInsufficientStorage = errors.New("insufficient storage")
+	ErrDrivesUnavailable   = errors.New("not enough drives online to store the chunk")
+)
 
 const (
 	reconcileInterval  = time.Hour
@@ -134,23 +137,37 @@ func (l *driveLayout) check(pending int64) error {
 	n := int64(len(l.paths))
 	share := (l.onDisk(pending) + n - 1) / n
 
-	roomy := 0
+	reachable, roomy := 0, 0
 	for _, path := range l.paths {
-		if driveHasRoom(path, share) {
+		reached, room := driveHasRoom(path, share)
+		if reached {
+			reachable++
+		}
+		if room {
 			roomy++
 		}
 	}
-	if roomy < l.data+1 {
+
+	switch {
+	case reachable < l.data+1:
+		return ErrDrivesUnavailable
+	case roomy < l.data+1:
 		return ErrInsufficientStorage
+	default:
+		return nil
 	}
-	return nil
 }
 
-func driveHasRoom(path string, extra int64) bool {
+func driveHasRoom(path string, extra int64) (reachable, room bool) {
 	free := sysinfo.DiskFreeBytes(path)
 	if free < 0 {
-		return !diskStatsSupported()
+		supported := diskStatsSupported()
+		return !supported, !supported
 	}
+	return true, freeAbove(path, free, extra)
+}
+
+func freeAbove(path string, free, extra int64) bool {
 
 	total := sysinfo.DiskTotalBytes(path)
 	projected := free - extra

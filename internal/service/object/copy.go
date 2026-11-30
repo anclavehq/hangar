@@ -82,7 +82,7 @@ func CopyObject(req *CopyObjectRequest) (*PutObjectResponse, error) {
 	if srcEncrypted || dstWantsEncryption {
 		reserved, dsErr := diskspace.Reserve(src.Size)
 		if dsErr != nil {
-			return nil, ErrInsufficientStorage
+			return nil, spaceError(dsErr)
 		}
 		defer reserved.Release()
 		reservation = reserved

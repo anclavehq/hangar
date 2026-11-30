@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	ErrDrivesUnavailable = errors.New("not enough drives online to store the chunk")
+	ErrDrivesUnavailable = diskspace.ErrDrivesUnavailable
 	ErrChunkUnreadable   = errors.New("not enough valid shards to read the chunk")
 )
 
