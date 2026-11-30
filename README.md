@@ -1,12 +1,27 @@
-# Hangar
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+    <img src=".github/assets/logo.svg" width="124" alt="Hangar">
+  </picture>
+</p>
 
-S3-compatible object storage in a single Go binary, with inline deduplication. Identical data is written to disk once, so repeated uploads and near-copies cost a fraction of their size. Hangar runs on modest hardware, from a Raspberry Pi with one disk to a server with several drives.
+<h1 align="center">Hangar</h1>
 
-> Full documentation: **[hangar.mth.lc](https://hangar.mth.lc)**
+<p align="center">
+  S3-compatible object storage in a single Go binary, with inline deduplication.<br>
+  <a href="https://hangar.mth.lc">Documentation</a> ·
+  <a href="https://github.com/anclavehq/hangar/releases">Releases</a> ·
+  <a href="https://hangar.mth.lc/docs/project/benchmarks/">Benchmarks</a>
+</p>
+
+Identical data is written to disk once, so repeated uploads and near-copies cost a fraction of their size. Hangar runs on modest hardware, from a Raspberry Pi with one disk to a server with several drives.
+
+## Features
 
 - **S3 API:** SigV4 and presigned URLs, multipart uploads, versioning, Object Lock, lifecycle rules, CORS, bucket policies, static website hosting, event notifications to webhooks and bucket replication to any S3-compatible store.
 - **Encryption:** SSE-S3, SSE-KMS and SSE-C with AES-256-GCM, through the built-in KMS, HashiCorp Vault Transit or MinIO KES.
 - **Several drives on one node:** list them in `[storage] drives` and Hangar spreads every chunk over them with erasure coding, and mirrors the metadata store on them, so the node keeps serving its data when drives fail.
+- **Small footprint:** a 10 MB image and about 5 MiB of memory when idle.
 - **Operations:** one static binary, an admin API on loopback by default, a CLI for humans and scripts, backup and restore, integrity scrub, disk safeguards, an audit log and Prometheus metrics.
 
 Cluster mode, across several nodes, is in Beta: see [Cluster mode](https://hangar.mth.lc/docs/cluster/overview/).
