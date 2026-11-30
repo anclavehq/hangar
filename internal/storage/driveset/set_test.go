@@ -449,3 +449,68 @@ func TestEmptyDirectoryIsNeverClaimedWithoutAnExplicitReplace(t *testing.T) {
 		})
 	}
 }
+
+func fakeDevices(t *testing.T, devices map[string]uint64) {
+	t.Helper()
+
+	previous := lookupDevice
+	lookupDevice = func(path string) (uint64, bool) {
+		dev, ok := devices[path]
+		if !ok {
+			return previous(path)
+		}
+		return dev, true
+	}
+	t.Cleanup(func() { lookupDevice = previous })
+}
+
+func TestDriveOnTheParentDeviceIsRefusedWhenTheOthersAreMounted(t *testing.T) {
+	tests := []struct {
+		name      string
+		candidate uint64
+		others    []uint64
+		wantErr   bool
+	}{
+		{name: "unmounted mount point next to mounted drives", candidate: 1, others: []uint64{11, 12, 13}, wantErr: true},
+		{name: "mounted drive next to mounted drives", candidate: 14, others: []uint64{11, 12, 13}},
+		{name: "every drive on the root filesystem", candidate: 1, others: []uint64{1, 1, 1}},
+		{name: "two drives sharing a device", candidate: 1, others: []uint64{11, 11, 13}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := drivePaths(t, 4)
+			for _, p := range paths {
+				if err := os.MkdirAll(p, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			devices := map[string]uint64{"/": 1, filepath.Dir(paths[0]): 1, paths[3]: tc.candidate}
+			for i, dev := range tc.others {
+				devices[paths[i]] = dev
+			}
+			fakeDevices(t, devices)
+
+			_, err := Open(paths, 1)
+			if tc.wantErr != errors.Is(err, ErrNotMounted) {
+				t.Fatalf("Open err = %v, want ErrNotMounted: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestReplaceRefusesAnUnmountedMountPoint(t *testing.T) {
+	paths := drivePaths(t, 4)
+	s := mustOpen(t, paths, 1)
+	wipeDrive(t, s, paths[1])
+
+	fakeDevices(t, map[string]uint64{"/": 1, filepath.Dir(paths[0]): 1, paths[0]: 10, paths[1]: 1, paths[2]: 12, paths[3]: 13})
+
+	if _, err := s.Replace(paths[1]); !errors.Is(err, ErrNotMounted) {
+		t.Fatalf("Replace err = %v, want ErrNotMounted", err)
+	}
+	if _, err := readFormat(paths[1]); err == nil {
+		t.Fatal("unmounted mount point was formatted")
+	}
+}

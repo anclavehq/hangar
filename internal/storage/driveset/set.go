@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -23,7 +24,10 @@ var (
 	ErrTooFewDrives    = errors.New("too few drives available")
 	ErrUnknownDrive    = errors.New("path is not a drive of the drive set")
 	ErrDriveNotMissing = errors.New("drive is not missing")
+	ErrNotMounted      = errors.New("drive is not on a disk of its own")
 )
+
+var lookupDevice = deviceOf
 
 type State int32
 
@@ -215,6 +219,12 @@ func create(paths []string, parity int, found []inspection) (*Set, error) {
 			if err := os.MkdirAll(f.path, 0o755); err != nil {
 				return nil, fmt.Errorf("create drive %s: %w", f.path, err)
 			}
+		}
+	}
+
+	for i, p := range paths {
+		if err := checkMounted(p, slices.Delete(slices.Clone(paths), i, i+1)); err != nil {
+			return nil, err
 		}
 	}
 
@@ -411,6 +421,17 @@ func (s *Set) Replace(path string) (int, error) {
 		return 0, fmt.Errorf("replace drive %d at %s: %w", d.Index, path, found.err)
 	}
 
+	var others []string
+	for _, other := range s.drives {
+		if other != d && other.Writable() {
+			others = append(others, other.Path)
+		}
+	}
+	if err := checkMounted(path, others); err != nil {
+		s.mu.Unlock()
+		return 0, err
+	}
+
 	previous := d.State()
 	if err := s.claim(d); err != nil {
 		s.mu.Unlock()
@@ -532,4 +553,40 @@ func (s *Set) ReplacementsPending() []int {
 		}
 	}
 	return out
+}
+
+// checkMounted refuses a drive that shares the filesystem of its parent directory or of / while
+// every other drive sits on a disk of its own: that is the empty mount point of a disk that did not
+// mount, and filling it would fill the system disk.
+func checkMounted(path string, others []string) error {
+	root, ok := lookupDevice("/")
+	if !ok {
+		return nil
+	}
+
+	own := map[uint64]bool{}
+	for _, other := range others {
+		dev, ok := lookupDevice(other)
+		if !ok {
+			continue
+		}
+		parent, ok := lookupDevice(filepath.Dir(other))
+		if !ok || dev == parent || dev == root || own[dev] {
+			return nil
+		}
+		own[dev] = true
+	}
+	if len(own) == 0 {
+		return nil
+	}
+
+	dev, ok := lookupDevice(path)
+	if !ok {
+		return nil
+	}
+	parent, parentOK := lookupDevice(filepath.Dir(path))
+	if dev == root || parentOK && dev == parent {
+		return fmt.Errorf("%w: %s is on the same filesystem as its parent directory while the other drives each have their own disk; mount the disk there first", ErrNotMounted, path)
+	}
+	return nil
 }
