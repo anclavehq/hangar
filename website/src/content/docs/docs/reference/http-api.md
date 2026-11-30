@@ -9,7 +9,7 @@ Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY
 
 ## Errors
 
-Every error is JSON with the shape `{"error": "<message>"}`. The status tells what went wrong:
+Every error is JSON with the shape `{"error": "<message>", "code": "<code>"}`. The message is for people and may change between releases; branch on `code`, which is stable. The status tells what went wrong:
 
 | Status | Meaning |
 |--------|---------|
@@ -24,6 +24,25 @@ Every error is JSON with the shape `{"error": "<message>"}`. The status tells wh
 | `501` | The KMS backend does not offer this operation |
 | `502` | A replication target could not be reached |
 | `503` | A dependency is unavailable (KMS, master key, replication), or the admin API is disabled |
+
+```json
+{"error": "bucket not found: photos", "code": "BucketNotFound"}
+```
+
+| Status | Codes |
+|--------|-------|
+| `400` | `InvalidArgument` (a value fails validation), `InvalidRequestBody` (missing body or malformed JSON), `InvalidBucketName`, `MalformedPolicy`, `PolicyTooLarge`, `VersioningRequired` (replication rules on an unversioned bucket), `TargetNotVersioned` (the replication target bucket) |
+| `401` | `Unauthorized` |
+| `403` | `PublicAccessBlocked`, `Forbidden` |
+| `404` | `BucketNotFound`, `AccessKeyNotFound`, `KMSKeyNotFound`, `RemoteTargetNotFound`, `NoReplicationStream` (no enabled rule sends to the target), `LayoutNotFound`, `NodeNotInLayout`, `NoLayout`, `NotFound` (unknown route). An unset bucket setting answers `NoSuchBucketPolicy`, `NoSuchPublicAccessBlock`, `NoSuchCORSConfiguration`, `NoSuchEncryptionConfiguration`, `NoSuchLifecycleConfiguration`, `NoSuchLoggingConfiguration`, `NoSuchObjectLockConfiguration`, `NoSuchReplicationConfiguration`, `NoSuchTagSet` or `NoSuchWebsiteConfiguration` |
+| `405` | `MethodNotAllowed` |
+| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `Conflict` |
+| `413` | `EntityTooLarge` |
+| `429` | `TooManyRequests` |
+| `500` | `InternalError` |
+| `501` | `NotImplemented` |
+| `502` | `TargetUnreachable` |
+| `503` | `KMSUnavailable`, `MasterKeyMissing`, `ServiceNotRunning` (the lifecycle, replication or rewrap worker is stopped), `AdminAPIDisabled`, `ClusterModeDisabled`, `AuditLogDisabled`, `ServiceUnavailable` |
 
 ## Rate limits
 
