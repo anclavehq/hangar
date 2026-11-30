@@ -16,6 +16,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 - Breaking: CLI exit codes say what failed: `1` error, `2` usage, `3` not found, `4` conflict, `5` authentication or permission, `6` server unavailable. Every failure used to exit `1`.
 - Breaking: deletes, `kms key disable`, `cluster node remove` and `backup restore` ask for confirmation on a terminal and, without one, refuse with exit code `2` unless you pass `--yes`. Add `--yes` to scripts that run them.
 - Breaking: the CLI's default server is `http://127.0.0.1:8080` instead of `http://localhost:8080`.
+- Fix: `hangar replication target add` no longer echoes the secret key typed at its terminal prompt.
 - Fix: CLI flags placed after the arguments are applied: `hangar bucket delete photos --force` used to delete without `--force`, and `hangar bucket create assets --public` created a private bucket.
 - Feature: global CLI flags `--server`, `-s`, `--token`, `--output`, `-o` (`table` or `json`), `--yes`, `-y`, `--timeout`, `--ca-file` for an https admin API signed by a private CA, and `--no-color` (or `NO_COLOR`).
 - Feature: `hangar version`, `hangar completion bash|zsh|fish|powershell`, a usage line and examples in every command's `--help`, and a [CLI reference](/docs/reference/cli/) generated from the commands.

@@ -23,7 +23,7 @@ hangar access-key create -p read,write,delete,replication -b photos-copy
 
 ## Declare a remote target
 
-A remote target belongs to a source bucket. Pass the secret key in `HANGAR_REMOTE_SECRET_KEY`, or on the first line of standard input (the CLI asks for it on a terminal), so it stays out of your shell history:
+A remote target belongs to a source bucket. Pass the secret key in `HANGAR_REMOTE_SECRET_KEY`, or type it when the CLI asks on a terminal, where it is not echoed, or pass it on the first line of standard input, so it stays out of your shell history:
 
 ```sh
 export HANGAR_REMOTE_SECRET_KEY='...'
