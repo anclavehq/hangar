@@ -84,16 +84,30 @@ func driveSecretsDir(root string) string {
 	return filepath.Join(root, driveset.SystemDirName, secretsDirName)
 }
 
+// findSecret returns the first copy of a secret it can read. A directory it cannot look into is
+// skipped while another holds the secret, so one failing drive does not stop a start; with no
+// copy found, that failure is returned, since generating a new secret could replace a lost one.
 func findSecret(dirs []string, fileName string) (string, fs.FileInfo, error) {
+	var unreadable []error
+	firstUnreadable := ""
 	for _, dir := range dirs {
 		path := filepath.Join(dir, fileName)
 		info, err := os.Stat(path)
 		if err == nil {
+			if len(unreadable) > 0 {
+				log.Warn().Err(errors.Join(unreadable...)).Str("file", fileName).Str("using", path).Msg("Secret unreadable on some drives")
+			}
 			return path, info, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return path, nil, err
+			if firstUnreadable == "" {
+				firstUnreadable = path
+			}
+			unreadable = append(unreadable, err)
 		}
+	}
+	if len(unreadable) > 0 {
+		return firstUnreadable, nil, errors.Join(unreadable...)
 	}
 	return "", nil, nil
 }
@@ -228,7 +242,8 @@ func mirrorSecret(dirs []string, fileName string) error {
 			continue
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("read %s: %w", path, err)
+			log.Warn().Err(err).Str("path", path).Msg("Secret copy unreadable; left as it is")
+			continue
 		}
 		if err := writeSecretFile(path, string(bytes.TrimSpace(content))); err != nil {
 			return err
