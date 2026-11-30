@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/phuslu/log"
@@ -12,6 +13,8 @@ import (
 var (
 	ErrRunInProgress = errors.New("a lifecycle run is already in progress")
 	ErrRunnerStopped = errors.New("lifecycle runs are not accepted while the server is not running")
+
+	ErrScheduledRunInProgress = errors.New("the scheduled lifecycle pass is running: start a manual run once it finishes")
 )
 
 type RunState string
@@ -44,6 +47,10 @@ var (
 	activeRunnerMu sync.RWMutex
 	activeRunner   *Runner
 )
+
+// passRunning is held by the lifecycle pass in progress, manual or scheduled, so two passes never
+// expire the same objects at the same time.
+var passRunning atomic.Bool
 
 func StartRunner(ctx context.Context) *Runner {
 	r := newRunner(ctx, Run)
@@ -95,6 +102,9 @@ func (r *Runner) Start() (RunStatus, error) {
 	if r.status.State == RunRunning {
 		return r.status, ErrRunInProgress
 	}
+	if !passRunning.CompareAndSwap(false, true) {
+		return r.status, ErrScheduledRunInProgress
+	}
 
 	startedAt := time.Now().UTC()
 	r.status = RunStatus{State: RunRunning, StartedAt: &startedAt}
@@ -109,6 +119,7 @@ func (r *Runner) execute() {
 	defer r.wg.Done()
 
 	stats, err := r.run(r.ctx)
+	passRunning.Store(false)
 	finishedAt := time.Now().UTC()
 
 	r.mu.Lock()

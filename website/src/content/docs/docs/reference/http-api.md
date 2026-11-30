@@ -148,7 +148,7 @@ See [KMS keys](/docs/operate/kms-keys/) for the workflow.
 | `POST` | `/admin/kms/keys/:id/rotate`     | | Add a key version |
 | `POST` | `/admin/kms/keys/:id/enable`     | | Enable a key |
 | `POST` | `/admin/kms/keys/:id/disable`    | | Disable a key: reads and writes that need it fail |
-| `POST` | `/admin/kms/rewrap`              | `{"bucket"?}` | Start or resume the rewrap job; `202` with its status, `409` if one runs |
+| `POST` | `/admin/kms/rewrap`              | `{"bucket"?}` | Start or resume the rewrap job; `202` with its status, `409` while a manual or scheduled pass runs |
 | `GET`  | `/admin/kms/rewrap`              | | Rewrap job status: `state`, `scanned`, `rewrapped`, `failed`, `last_error` |
 
 An unknown id answers `404`. URL-encode an id that contains `/`. With the local backend and no master key, creating a key answers `503`, and so does any call while Vault or KES is unreachable. An operation the backend does not offer (enable and disable on Vault and KES, rotate and rewrap on KES) answers `501`.

@@ -75,6 +75,7 @@ var serviceErrorStatuses = []statusMapping{
 		sse.ErrKMSKeyDisabled,
 		object.ErrRewrapRunning,
 		lifecycle.ErrRunInProgress,
+		lifecycle.ErrScheduledRunInProgress,
 		cluster.ErrLayoutStale,
 		cluster.ErrNoLayout,
 	}},

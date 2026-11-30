@@ -483,14 +483,27 @@ func StartScheduled(ctx context.Context, done chan<- struct{}) {
 				log.Debug().Msg("Skipping lifecycle: not cluster GC leader")
 				continue
 			}
-			stats, err := Run(ctx)
-			if err != nil {
-				log.Error().Err(err).Msg("Lifecycle run failed")
-				continue
-			}
-			log.Info().Int("expired", stats.ObjectsExpired).Int("aborted_mpu", stats.MultipartsAborted).Msg("Lifecycle run completed")
+			_ = runScheduledPass(ctx, Run)
 		}
 	}
+}
+
+// runScheduledPass runs one scheduled pass and reports whether it ran: a tick that comes during a
+// manual run is skipped.
+func runScheduledPass(ctx context.Context, run func(context.Context) (*Stats, error)) bool {
+	if !passRunning.CompareAndSwap(false, true) {
+		log.Info().Msg("Skipping scheduled lifecycle pass: a manual run is in progress")
+		return false
+	}
+	defer passRunning.Store(false)
+
+	stats, err := run(ctx)
+	if err != nil {
+		log.Error().Err(err).Msg("Lifecycle run failed")
+		return true
+	}
+	log.Info().Int("expired", stats.ObjectsExpired).Int("aborted_mpu", stats.MultipartsAborted).Msg("Lifecycle run completed")
+	return true
 }
 
 func LastTick() time.Time {

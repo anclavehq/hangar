@@ -142,7 +142,7 @@ curl -X POST "http://127.0.0.1:8080/admin/lifecycle/run" \
   -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN"
 ```
 
-The pass runs in the background: the request answers `202` at once, and `409` while a pass started this way is still running. Follow it with `hangar lifecycle run status -o json` or `GET /admin/lifecycle/run`:
+The pass runs in the background: the request answers `202` at once, and `409` while a pass started this way or a scheduled pass is still running. A scheduled pass that comes while a manual run is in progress is skipped until the next interval. Follow it with `hangar lifecycle run status -o json` or `GET /admin/lifecycle/run`:
 
 ```json
 {
