@@ -2,6 +2,7 @@ package admin
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 	"github.com/sowahq/hangar/internal/service/audit"
 )
 
@@ -12,7 +13,7 @@ func recordAdmin(c *fiber.Ctx, action, targetType, target string, err error) {
 		Action:     action,
 		TargetType: targetType,
 		Target:     target,
-		IP:         c.IP(),
+		IP:         clientip.Of(c),
 		UserAgent:  string(c.Request().Header.UserAgent()),
 		RequestID:  c.Get(fiber.HeaderXRequestID),
 	}

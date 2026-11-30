@@ -347,3 +347,42 @@ func TestS3AccessControlManagementRequiresAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicySourceIPUsesTheTrustedClientAddress(t *testing.T) {
+	const allowDocumentationNet = `{"Version":"2012-10-17","Statement":{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::polip/*","Condition":{"IpAddress":{"aws:SourceIp":"203.0.113.0/24"}}}}`
+
+	tests := []struct {
+		name           string
+		trustedProxies string
+		wantStatus     int
+	}{
+		{name: "a spoofed X-Forwarded-For from an untrusted peer is ignored", wantStatus: http.StatusForbidden},
+		{name: "X-Forwarded-For from a trusted peer is the source address", trustedProxies: "127.0.0.1/32", wantStatus: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HANGAR_API_TRUSTED_PROXIES", tt.trustedProxies)
+			s := newS3TestServer(t)
+			seedPolicyBucket(t, s, "polip")
+
+			if status, body := statusOf(t, s.putPolicy(t, "polip", allowDocumentationNet)); status != http.StatusNoContent {
+				t.Fatalf("put policy status=%d body=%s", status, body)
+			}
+
+			req, err := http.NewRequest(http.MethodGet, s.url+"/polip/doc.txt", nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("anonymous get: %v", err)
+			}
+			if status, body := statusOf(t, resp); status != tt.wantStatus {
+				t.Fatalf("status=%d want=%d body=%s", status, tt.wantStatus, body)
+			}
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 	"github.com/sowahq/hangar/internal/service/accesslog"
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -61,7 +62,7 @@ func accessLogMiddleware(c *fiber.Ctx) error {
 	accesslog.Enqueue(accesslog.Record{
 		When:         start,
 		SourceBucket: strings.Clone(bucketName),
-		RemoteIP:     strings.Clone(c.IP()),
+		RemoteIP:     clientip.Of(c),
 		AccessKey:    accessKey,
 		RequestID:    reqID,
 		Method:       strings.Clone(c.Method()),

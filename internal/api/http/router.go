@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	"github.com/phuslu/log"
+	"github.com/sowahq/hangar/internal/api/clientip"
 	"github.com/sowahq/hangar/internal/api/http/admin"
 	"github.com/sowahq/hangar/internal/api/http/handlers"
 	"github.com/sowahq/hangar/internal/api/http/middleware"
@@ -38,7 +39,7 @@ func listenWithTimeouts(app *fiber.App, addr string, timeouts ioutils.ConnTimeou
 }
 
 func Router() *fiber.App {
-	router := fiber.New(fiber.Config{
+	fiberConfig := fiber.Config{
 		BodyLimit:                    0,
 		StreamRequestBody:            true,
 		DisablePreParseMultipartForm: true,
@@ -47,9 +48,12 @@ func Router() *fiber.App {
 		DisableStartupMessage:        true,
 		Network:                      "tcp",
 		ErrorHandler:                 response.ErrorHandler,
-	})
+	}
+	clientip.Configure(&fiberConfig)
+	router := fiber.New(fiberConfig)
 
 	router.Use(middleware.Recover())
+	router.Use(clientip.Middleware())
 	router.Use(middleware.ReleaseHeaderDeadline())
 	router.Use(middleware.SecurityHeaders())
 
@@ -63,8 +67,9 @@ func Router() *fiber.App {
 
 	if config.RateLimitEnabled() {
 		router.Use(limiter.New(limiter.Config{
-			Max:        config.RateLimitMax(),
-			Expiration: config.RateLimitWindow(),
+			Max:          config.RateLimitMax(),
+			Expiration:   config.RateLimitWindow(),
+			KeyGenerator: clientip.Of,
 			LimitReached: func(c *fiber.Ctx) error {
 				return response.Error(c, fiber.StatusTooManyRequests, "Rate limit exceeded")
 			},

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 
 	"github.com/sowahq/hangar/internal/service/audit"
 )
@@ -72,7 +73,7 @@ func recordBucketChange(c *fiber.Ctx, name, action string) {
 		TargetType: "bucket",
 		Target:     name,
 		Result:     audit.ResultSuccess,
-		IP:         c.IP(),
+		IP:         clientip.Of(c),
 		UserAgent:  string(c.Request().Header.UserAgent()),
 	}
 

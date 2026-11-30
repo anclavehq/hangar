@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/phuslu/log"
+	"github.com/sowahq/hangar/internal/api/clientip"
 	"github.com/sowahq/hangar/internal/api/objectkey"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/auth"
@@ -202,7 +203,7 @@ func activityMiddleware(c *fiber.Ctx) error {
 }
 
 func NewRouter(now func() time.Time) *fiber.App {
-	app := fiber.New(fiber.Config{
+	fiberConfig := fiber.Config{
 		BodyLimit:                    0,
 		StreamRequestBody:            true,
 		DisablePreParseMultipartForm: true,
@@ -210,9 +211,12 @@ func NewRouter(now func() time.Time) *fiber.App {
 		ReadBufferSize:               readBufferBytes,
 		DisableStartupMessage:        true,
 		Network:                      "tcp",
-	})
+	}
+	clientip.Configure(&fiberConfig)
+	app := fiber.New(fiberConfig)
 
 	app.Use(recoverMiddleware)
+	app.Use(clientip.Middleware())
 	app.Use(releaseHeaderDeadlineMiddleware)
 
 	if config.MetricsEnabled() {

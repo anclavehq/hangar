@@ -76,7 +76,7 @@ Condition keys: `aws:SourceIp`, `aws:SecureTransport`, `aws:Referer`, `aws:UserA
 
 A policy is at most 20 KiB. A document that does not follow these rules is refused with `400 MalformedPolicy`.
 
-Behind a reverse proxy, `aws:SourceIp` is the proxy's address and `aws:SecureTransport` reflects the connection to Hangar, not the client's connection to the proxy.
+Behind a reverse proxy, `aws:SourceIp` is the proxy's address and `aws:SecureTransport` reflects the connection to Hangar, unless the proxy is listed in `[api] trusted_proxies`: then both come from its `X-Forwarded-For` and `X-Forwarded-Proto` headers. See [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
 
 ## Public Access Block
 

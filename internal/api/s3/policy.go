@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 
 	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/bucket"
@@ -293,7 +294,7 @@ func buildConditionContext(c *fiber.Ctx, anonymous bool, fields fieldLookup, tag
 	now := time.Now().UTC()
 
 	ctx := map[string][]string{
-		"aws:sourceip":        {c.IP()},
+		"aws:sourceip":        {clientip.Of(c)},
 		"aws:securetransport": {strconv.FormatBool(c.Protocol() == "https")},
 		"aws:currenttime":     {now.Format(time.RFC3339)},
 		"aws:epochtime":       {strconv.FormatInt(now.Unix(), 10)},

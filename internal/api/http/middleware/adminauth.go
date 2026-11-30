@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/config"
 )
@@ -68,14 +69,14 @@ func (a *AdminAuth) check(c *fiber.Ctx) (adminCheck, time.Duration) {
 		return adminMissingCredentials, 0
 	}
 
-	ip := c.IP()
-	if retryAfter := a.failures.blockedFor(ip); retryAfter > 0 {
-		return adminThrottled, retryAfter
-	}
-
 	raw, isBearer := strings.CutPrefix(authHeader, "Bearer ")
 	if isBearer && tokensEqual(strings.TrimSpace(raw), token) {
 		return adminGranted, 0
+	}
+
+	ip := clientip.Of(c)
+	if retryAfter := a.failures.blockedFor(ip); retryAfter > 0 {
+		return adminThrottled, retryAfter
 	}
 
 	a.failures.recordFailure(ip)

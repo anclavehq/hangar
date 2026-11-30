@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -77,6 +78,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 
 	if err := validateRateLimit(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
+	if _, err := parseTrustedProxies(cfg.API.TrustedProxies); err != nil {
 		return loadedSecrets{}, err
 	}
 
@@ -243,6 +248,28 @@ func validateBindAddr(field, addr string) error {
 	}
 
 	return nil
+}
+
+func parseTrustedProxies(entries []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(entries))
+
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+
+		if prefix, err := netip.ParsePrefix(entry); err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			return nil, fmt.Errorf("api.trusted_proxies: %q is neither a CIDR nor an IP address", entry)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+
+	return prefixes, nil
 }
 
 func validateRateLimit(cfg *serverConfig) error {

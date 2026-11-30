@@ -84,6 +84,11 @@ func start(path string, mode startMode) error {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 
+	proxies, err := parseTrustedProxies(loaded.cfg.API.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+
 	if err := database.Init(dataDir, loaded.cfg.Storage.SyncWrites); err != nil {
 		return err
 	}
@@ -92,6 +97,7 @@ func start(path string, mode startMode) error {
 	c = loaded.cfg
 	masterKey = secrets.masterKey
 	adminToken = secrets.adminToken
+	trustedProxies = proxies
 	clusterSharedSecret = secrets.clusterShared
 	clusterPreviousSecret = secrets.clusterPrevious
 	mu.Unlock()

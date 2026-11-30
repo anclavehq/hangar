@@ -28,7 +28,7 @@ Requests send it as a bearer token:
 curl -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/buckets
 ```
 
-- A missing or wrong token gets `401`. After 10 wrong tokens within a minute, the client IP gets `429` for the rest of that minute.
+- A missing or wrong token gets `401`. After 10 wrong tokens within a minute, the client IP gets `429` for the rest of that minute; the right token is still accepted.
 - `[api] allow_unauthenticated_admin = true` skips the generated token and opens the admin API without one. The server only accepts it when `[api] bind_addr` is a loopback address, such as the default `127.0.0.1:8080`.
 - The server reads the token at startup. To change it, update the variable or the file and restart.
 

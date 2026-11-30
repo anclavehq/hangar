@@ -33,6 +33,7 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		extra   string
 		wantErr string
 	}{
+		{name: "trusted proxy not an address", extra: "trusted_proxies = [\"10.0.0.0/8\", \"proxy.local\"]\n", wantErr: "api.trusted_proxies"},
 		{name: "gc interval zero", extra: "\n[gc]\ninterval = \"0s\"\n", wantErr: "gc.interval"},
 		{name: "deprecated gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "gc.interval"},
 		{name: "gc interval bare number", extra: "\n[gc]\ninterval = 24\n", wantErr: "not a duration"},

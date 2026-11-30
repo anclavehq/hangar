@@ -121,6 +121,10 @@ admin_token = ""
 # Refused unless bind_addr is a loopback address.
 allow_unauthenticated_admin = false
 
+# Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers are
+# trusted, on the admin API and the S3 API. CIDRs or addresses.
+trusted_proxies = []
+
 [tls]
 # Serve the admin API and the S3 API over TLS. Set both or neither.
 cert_file = ""
@@ -235,6 +239,8 @@ The admin API only manages the server; objects are served by the S3 API. `bind_a
 
 `admin_token` protects every `/admin/*` endpoint, which the `hangar` CLI uses to manage buckets and keys. It must be at least 32 characters, otherwise the server refuses to start. Clients send it as `Authorization: Bearer <token>`. `allow_unauthenticated_admin = true` opens the admin API to anyone who can reach `bind_addr` when no token is set; the server refuses to start with it unless `bind_addr` is a loopback address. See [Admin token and S3 keys](/docs/configure/access/).
 
+`trusted_proxies` lists the reverse proxies, as CIDRs or single addresses, whose `X-Forwarded-For` and `X-Forwarded-Proto` headers Hangar reads on both APIs. It is empty by default, so these headers are ignored and the peer address is the client. See [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
+
 ### `[tls]`
 
 See [TLS and reverse proxy](/docs/deploy/tls/).
@@ -247,7 +253,7 @@ The disk safeguards refuse uploads on both APIs once a write would cross a thres
 
 ### `[rate_limit]`
 
-The limit counts requests per client IP address over `window` and answers `429` past `max`. It covers the admin API only, not the S3 API. `/healthz` is never limited. Failed admin authentication has its own fixed limit, see [Rate limits](/docs/reference/http-api/#rate-limits). Behind a reverse proxy every client shares the proxy's address, see [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
+The limit counts requests per client IP address over `window` and answers `429` past `max`. It covers the admin API only, not the S3 API. `/healthz` is never limited. Failed admin authentication has its own fixed limit, see [Rate limits](/docs/reference/http-api/#rate-limits). Behind a reverse proxy every client shares the proxy's address unless the proxy is listed in `[api] trusted_proxies`, see [TLS and reverse proxy](/docs/deploy/tls/#what-changes-behind-a-proxy).
 
 ### `[s3]`
 

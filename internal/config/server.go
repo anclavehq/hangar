@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -12,9 +13,10 @@ type serverConfig struct {
 	Pprof bool `toml:"pprof"`
 
 	API struct {
-		BindAddr                  string `toml:"bind_addr"`
-		AdminToken                string `toml:"admin_token" secret:"true"`
-		AllowUnauthenticatedAdmin bool   `toml:"allow_unauthenticated_admin"`
+		BindAddr                  string   `toml:"bind_addr"`
+		AdminToken                string   `toml:"admin_token" secret:"true"`
+		AllowUnauthenticatedAdmin bool     `toml:"allow_unauthenticated_admin"`
+		TrustedProxies            []string `toml:"trusted_proxies"`
 	} `toml:"api"`
 
 	TLS struct {
@@ -121,6 +123,8 @@ type NotifyWebhook struct {
 var masterKey []byte
 
 var adminToken string
+
+var trustedProxies []netip.Prefix
 
 var clusterSharedSecret []byte
 var clusterPreviousSecret []byte
@@ -366,6 +370,18 @@ func SetAdminTokenForTest(tok string) {
 	mu.Lock()
 	defer mu.Unlock()
 	adminToken = tok
+}
+
+func TrustedProxies() []netip.Prefix {
+	mu.RLock()
+	defer mu.RUnlock()
+	return trustedProxies
+}
+
+func SetTrustedProxiesForTest(prefixes []netip.Prefix) {
+	mu.Lock()
+	defer mu.Unlock()
+	trustedProxies = prefixes
 }
 
 func TLSEnabled() bool {

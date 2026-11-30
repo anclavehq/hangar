@@ -81,10 +81,16 @@ server {
 
 ### What changes behind a proxy
 
-Hangar does not read `X-Forwarded-For` or similar headers. It sees the proxy's address as the client address. Two things follow:
+By default Hangar ignores `X-Forwarded-For` and `X-Forwarded-Proto` and sees the proxy's address as the client address. [Rate limiting](/docs/configure/configuration/#rate_limit) and the throttling of failed admin authentication then count all clients behind the proxy as one, `aws:SourceIp` in [bucket policies](/docs/s3/bucket-policies/) matches the proxy, and the [audit log](/docs/operate/audit/) and [bucket access logs](/docs/s3/bucket-logging/) record the proxy's address.
 
-- [Rate limiting](/docs/configure/configuration/#rate_limit) and the throttling of failed admin authentication on the admin API count all clients behind the proxy as one.
-- The [audit log](/docs/operate/audit/) and [bucket access logs](/docs/s3/bucket-logging/) record the proxy's address.
+List your proxies in `[api] trusted_proxies` (or `HANGAR_API_TRUSTED_PROXIES=10.0.0.5,10.0.1.0/24`) to get the real client address on both the admin API and the S3 API:
+
+```toml
+[api]
+trusted_proxies = ["127.0.0.1/32", "10.0.0.0/24"]
+```
+
+For a request whose peer is in the list, Hangar reads `X-Forwarded-For` from the right and takes the first address that is not a trusted proxy, so a value the client wrote itself is never used. It also reads `X-Forwarded-Proto`, which sets `aws:SecureTransport`. Headers from any other peer are ignored. The proxy must append the client address to `X-Forwarded-For`, as Caddy does by default and nginx does with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
 
 ## Exposing the admin API
 

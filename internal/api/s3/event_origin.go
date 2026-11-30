@@ -1,9 +1,8 @@
 package s3
 
 import (
-	"strings"
-
 	"github.com/gofiber/fiber/v2"
+	"github.com/sowahq/hangar/internal/api/clientip"
 
 	"github.com/sowahq/hangar/internal/service/events"
 )
@@ -17,6 +16,6 @@ func (r requestOrigin) ResolveOrigin() events.Origin {
 	return events.Origin{
 		RequestID: reqID,
 		Principal: currentKey(r.c),
-		SourceIP:  strings.Clone(r.c.IP()),
+		SourceIP:  clientip.Of(r.c),
 	}
 }
