@@ -135,6 +135,7 @@ start_hangar() {
   local config
   config=$(cat <<EOF
 data_directory = "/data/store"
+${HANGAR_PPROF:+pprof = true}
 
 [api]
 bind_addr = "0.0.0.0:8080"
