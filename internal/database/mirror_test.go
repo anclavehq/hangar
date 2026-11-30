@@ -425,6 +425,19 @@ func TestMirrorLastCopyFailureFailsWrites(t *testing.T) {
 	}
 }
 
+func TestMirrorHealthyWriteDoesNotWakeCopyChecks(t *testing.T) {
+	drives := newFakeDrives(t, 2)
+	db := openTestMirror(t, drives, 2, "")
+
+	writeSome(t, db, "a", 3)
+
+	select {
+	case <-db.mirror.kick:
+		t.Fatal("a write that every copy took woke the copy checks")
+	default:
+	}
+}
+
 func closeAndReopen(t *testing.T, db *PebbleDB, drives *fakeDrives, copies int) *PebbleDB {
 	t.Helper()
 

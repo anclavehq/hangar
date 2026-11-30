@@ -326,7 +326,9 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 	}
 
 	m.seq = seq
-	m.retire(failed, copyStale)
+	if len(failed) > 0 {
+		m.retire(failed, copyStale)
+	}
 	for _, c := range m.live {
 		c.seq = seq
 	}
