@@ -26,7 +26,7 @@ var (
 )
 
 func (s *LocalECChunkStore) chunksRoot(drive int) string {
-	return filepath.Join(s.set.Drive(drive).Path, chunksDirName)
+	return filepath.Join(s.set.Drive(drive).Path(), chunksDirName)
 }
 
 func (s *LocalECChunkStore) reachableDrives() []int {
@@ -489,7 +489,7 @@ func (s *LocalECChunkStore) Drives() []DriveStatus {
 	for _, d := range s.set.Drives() {
 		status := DriveStatus{
 			Index:      d.Index,
-			Path:       d.Path,
+			Path:       d.Path(),
 			ID:         d.ID(),
 			State:      d.State().String(),
 			FreeBytes:  -1,
@@ -497,8 +497,8 @@ func (s *LocalECChunkStore) Drives() []DriveStatus {
 			LastError:  d.LastError(),
 		}
 		if d.State() != driveset.StateOffline {
-			status.FreeBytes = sysinfo.DiskFreeBytes(d.Path)
-			status.TotalBytes = sysinfo.DiskTotalBytes(d.Path)
+			status.FreeBytes = sysinfo.DiskFreeBytes(d.Path())
+			status.TotalBytes = sysinfo.DiskTotalBytes(d.Path())
 		}
 		out = append(out, status)
 	}

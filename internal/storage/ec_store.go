@@ -78,10 +78,10 @@ func NewLocalECChunkStore(set *driveset.Set, legacyRoot string) (*LocalECChunkSt
 	s := &LocalECChunkStore{set: set, enc: enc, legacyRoot: legacyRoot}
 	for _, d := range set.Drives() {
 		s.seeds = append(s.seeds, xxh3.HashString(set.ID+"|"+strconv.Itoa(d.Index)))
-		s.dirs = append(s.dirs, &chunkDirBitmap{root: d.Path})
+		s.dirs = append(s.dirs, &chunkDirBitmap{root: d.Path()})
 
 		if d.Writable() {
-			if err := os.Mkdir(filepath.Join(d.Path, chunksDirName), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err := os.Mkdir(filepath.Join(d.Path(), chunksDirName), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 				d.ReportError(err)
 			}
 		}
@@ -158,7 +158,7 @@ func (s *LocalECChunkStore) placement(id string) []int {
 }
 
 func (s *LocalECChunkStore) chunkDir(drive int, id string) string {
-	return s.set.Drive(drive).Path + "/" + chunksDirName + "/" + id[:2] + "/" + id[2:4]
+	return s.set.Drive(drive).Path() + "/" + chunksDirName + "/" + id[:2] + "/" + id[2:4]
 }
 
 func (s *LocalECChunkStore) piecePath(drive int, id string, kind pieceKind, piece int) string {

@@ -59,8 +59,8 @@ func TestReopenMatchesDrivesByFormatNotOrder(t *testing.T) {
 		t.Fatalf("set id changed: %s -> %s", first.ID, again.ID)
 	}
 	for i, d := range again.Drives() {
-		if d.Path != paths[i] || d.ID() != first.Drive(i).ID() {
-			t.Fatalf("drive %d = %s (%s), want %s", i, d.Path, d.ID(), paths[i])
+		if d.Path() != paths[i] || d.ID() != first.Drive(i).ID() {
+			t.Fatalf("drive %d = %s (%s), want %s", i, d.Path(), d.ID(), paths[i])
 		}
 	}
 }
@@ -649,5 +649,37 @@ func TestReplaceSucceedsWhenAnotherDriveMissesTheNewFormat(t *testing.T) {
 	}
 	if again.Drive(1).ID() != s.Drive(1).ID() {
 		t.Fatal("restart lost the replacement's identity")
+	}
+}
+
+func TestDrivesUnreachableAtStartupComeBackAtTheirOwnIndex(t *testing.T) {
+	paths := drivePaths(t, 5)
+	mustOpen(t, paths, 2)
+
+	parked := filepath.Join(t.TempDir(), "parked")
+	if err := os.MkdirAll(parked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{1, 2} {
+		if err := os.Rename(paths[i], filepath.Join(parked, filepath.Base(paths[i]))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	shuffled := []string{paths[0], paths[2], paths[1], paths[3], paths[4]}
+	s := mustOpen(t, shuffled, 2)
+
+	for _, i := range []int{1, 2} {
+		if err := os.Rename(filepath.Join(parked, filepath.Base(paths[i])), paths[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Probe()
+
+	for _, i := range []int{1, 2} {
+		d := s.Drive(i)
+		if d.State() != StateOnline || d.Path() != paths[i] {
+			t.Fatalf("drive %d = %s at %s, want online at %s", i, d.State(), d.Path(), paths[i])
+		}
 	}
 }
