@@ -16,6 +16,7 @@ import (
 	"github.com/sowahq/hangar/cmd/backup"
 	"github.com/sowahq/hangar/cmd/bucket"
 	clusterCmd "github.com/sowahq/hangar/cmd/cluster"
+	configCmd "github.com/sowahq/hangar/cmd/config"
 	"github.com/sowahq/hangar/cmd/healthcheck"
 	kmsCmd "github.com/sowahq/hangar/cmd/kms"
 	"github.com/sowahq/hangar/cmd/s3keys"
@@ -149,6 +150,11 @@ func Execute() {
 				Name:        "cluster",
 				Usage:       "Inspect and manage cluster state",
 				Subcommands: clusterCmd.Commands(),
+			},
+			{
+				Name:        "config",
+				Usage:       "Write, validate and inspect the configuration",
+				Subcommands: configCmd.Commands(),
 			},
 			{
 				Name:  "server",
