@@ -8,19 +8,21 @@
 <h1 align="center">Hangar</h1>
 
 <p align="center">
-  S3-compatible object storage in a single binary. Every byte stored once.<br>
+  S3-compatible object storage in a single binary, with inline deduplication.<br>
   <a href="https://hangar.mth.lc">Documentation</a> ·
   <a href="https://github.com/anclavehq/hangar/releases">Releases</a> ·
   <a href="https://hangar.mth.lc/docs/project/benchmarks/">Benchmarks</a>
 </p>
 
+Identical data is written to disk once, as it arrives, so repeated uploads and near-copies cost a fraction of their size. Hangar runs on modest hardware, from a Raspberry Pi with one disk to a server with several drives.
+
 ## Features
 
-- Works with the AWS CLI, the AWS SDKs and other S3 clients.
-- Identical data is stored once: 4× less disk than RustFS and MinIO on data with duplicates.
-- Encryption, versioning, Object Lock, lifecycle rules and replication.
-- Several drives on one machine, with data kept safe when a drive fails.
-- Light enough for a Raspberry Pi: a 10 MB image and about 5 MiB of memory when idle.
+- **Stored once:** 4× less disk than RustFS and MinIO on data with duplicates.
+- **Speaks S3:** works with the AWS CLI, the AWS SDKs and other S3 clients.
+- **Safe:** encryption at rest, versioning, Object Lock and replication.
+- **Several drives:** spread data over the disks of one machine and keep serving when one fails.
+- **Light:** a 10 MB image and about 5 MiB of memory when idle.
 
 ## Quickstart
 
