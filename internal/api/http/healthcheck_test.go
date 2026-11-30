@@ -148,3 +148,35 @@ func TestStatusReportsAFailingDatabaseToEveryCaller(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusWithAStaleTokenDoesNotThrottleTheAdminAPI(t *testing.T) {
+	s := newTestServer(t)
+	config.SetAdminTokenForTest("status-admin-token-0123456789abcdef")
+	t.Cleanup(func() { config.SetAdminTokenForTest("") })
+
+	get := func(path string) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, s.url+path, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer stale-token")
+
+		resp, err := s.client.Do(req)
+		if err != nil {
+			t.Fatalf("get %s: %v", path, err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for range 30 {
+		if code := get("/status"); code != http.StatusOK {
+			t.Fatalf("status code=%d want 200", code)
+		}
+	}
+
+	if code := get("/admin/buckets"); code != http.StatusUnauthorized {
+		t.Fatalf("admin code=%d want 401", code)
+	}
+}

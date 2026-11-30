@@ -29,7 +29,7 @@ Every error is JSON with the shape `{"error": "<message>"}`. The status tells wh
 
 When `[rate_limit] enabled = true`, every route except `/healthz` is limited per client IP to `[rate_limit] max` requests per `[rate_limit] window` (default `"1m"`). Over the limit, Hangar answers `429` with `Rate limit exceeded`.
 
-Failed authentication is limited on its own, whatever `[rate_limit]` says: after 10 requests with a wrong or malformed admin token within a minute, the client IP gets `429` `Too many failed authentication attempts` with a `Retry-After` header until the minute is over. The right token is always accepted and never counts, so a blocked client that has it is not locked out. Behind a reverse proxy all clients share the proxy's address unless the proxy is listed in [`[api] trusted_proxies`](/docs/deploy/tls/#what-changes-behind-a-proxy).
+Failed authentication is limited on its own, whatever `[rate_limit]` says: after 10 requests with a wrong or malformed admin token within a minute, the client IP gets `429` `Too many failed authentication attempts` with a `Retry-After` header until the minute is over. The right token is always accepted and never counts, so a blocked client that has it is not locked out. A wrong token sent to `/status` never counts either, so a monitor with a stale token cannot block the admin API. Behind a reverse proxy all clients share the proxy's address unless the proxy is listed in [`[api] trusted_proxies`](/docs/deploy/tls/#what-changes-behind-a-proxy).
 
 ## Health
 
