@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -92,20 +93,14 @@ func hashTestBody(size int) []byte {
 	return bytes.Repeat([]byte("deferred object hash "), size/21+1)[:size]
 }
 
-func listedObjectHash(t *testing.T, bucketName, key string) string {
+func resolvedObjectHash(t *testing.T, bucketName, key string) string {
 	t.Helper()
 
-	res, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: bucketName})
+	hash, err := resolveObjectHash(context.Background(), bucketName, metadataOf(t, bucketName, key), func(w io.Writer) io.Writer { return w })
 	if err != nil {
-		t.Fatalf("ListObjectsInBucket: %v", err)
+		t.Fatalf("resolve object hash of %s: %v", key, err)
 	}
-	for _, o := range res.Objects {
-		if o.Key == key {
-			return o.ObjectHash
-		}
-	}
-	t.Fatalf("object %s not listed", key)
-	return ""
+	return hash
 }
 
 func TestDeferredObjectHashMatchesInlineHash(t *testing.T) {
@@ -147,7 +142,7 @@ func TestDeferredObjectHashMatchesInlineHash(t *testing.T) {
 			}
 
 			for _, key := range []string{"eager", "deferred"} {
-				if got := listedObjectHash(t, "b", key); got != want {
+				if got := resolvedObjectHash(t, "b", key); got != want {
 					t.Fatalf("listed %s object_hash=%s want %s", key, got, want)
 				}
 			}
@@ -286,7 +281,7 @@ func TestCopyOfDeferredObjectListsSourceHash(t *testing.T) {
 
 	want := blake3Hex(body)
 	for _, key := range []string{"src", "dst"} {
-		if got := listedObjectHash(t, "hashes", key); got != want {
+		if got := resolvedObjectHash(t, "hashes", key); got != want {
 			t.Fatalf("listed %s object_hash=%s want %s", key, got, want)
 		}
 	}

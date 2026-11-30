@@ -1,72 +1,55 @@
 package http
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
+
+func (s *testServer) bucketPublic(t *testing.T, name string) bool {
+	t.Helper()
+	resp := s.do(t, http.MethodGet, "/admin/buckets/"+name, nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get bucket %s status=%d", name, resp.StatusCode)
+	}
+	var info struct {
+		Public bool `json:"public"`
+	}
+	if err := json.Unmarshal(readBody(t, resp), &info); err != nil {
+		t.Fatalf("decode bucket %s: %v", name, err)
+	}
+	return info.Public
+}
 
 func TestCreateBucketPublicFlag(t *testing.T) {
 	s := newTestServer(t)
 
-	body, _ := json.Marshal(map[string]any{"public": true})
-	resp := s.do(t, http.MethodPut, "/admin/buckets/pubc", bytes.NewReader(body), "application/json")
+	resp := s.do(t, http.MethodPut, "/admin/buckets/pubc", strings.NewReader(`{"public":true}`), "application/json")
+	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("create status=%d body=%s", resp.StatusCode, string(b))
-	}
-	resp.Body.Close()
-
-	tok := s.createToken(t, "pubc", []string{"write"})
-	resp = s.doAuth(t, http.MethodPut, "/pubc/a.txt", tok, bytes.NewReader([]byte("hello")), "application/octet-stream")
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("upload status=%d", resp.StatusCode)
+		t.Fatalf("create status=%d", resp.StatusCode)
 	}
 
-	resp = s.do(t, http.MethodGet, "/pubc/a.txt", nil, "")
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("anonymous read on public bucket status=%d", resp.StatusCode)
+	if !s.bucketPublic(t, "pubc") {
+		t.Fatal("bucket created with public=true is not public")
 	}
 }
 
 func TestUpdateBucketPublicToggle(t *testing.T) {
 	s := newTestServer(t)
 	s.createBucket(t, "pubt")
-	tok := s.createToken(t, "pubt", []string{"write"})
 
-	resp := s.doAuth(t, http.MethodPut, "/pubt/a.txt", tok, bytes.NewReader([]byte("hello")), "application/octet-stream")
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("upload status=%d", resp.StatusCode)
-	}
+	for _, public := range []bool{true, false} {
+		body, _ := json.Marshal(map[string]any{"public": public})
+		resp := s.do(t, http.MethodPut, "/admin/buckets/pubt/public", strings.NewReader(string(body)), "application/json")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("toggle public=%v status=%d", public, resp.StatusCode)
+		}
 
-	tests := []struct {
-		name       string
-		public     bool
-		wantStatus int
-	}{
-		{name: "made public allows anonymous read", public: true, wantStatus: http.StatusOK},
-		{name: "made private again rejects anonymous read", public: false, wantStatus: http.StatusUnauthorized},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]any{"public": tt.public})
-			resp := s.do(t, http.MethodPut, "/admin/buckets/pubt/public", bytes.NewReader(body), "application/json")
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("toggle status=%d", resp.StatusCode)
-			}
-
-			resp = s.do(t, http.MethodGet, "/pubt/a.txt", nil, "")
-			resp.Body.Close()
-			if resp.StatusCode != tt.wantStatus {
-				t.Fatalf("anonymous read status=%d want=%d", resp.StatusCode, tt.wantStatus)
-			}
-		})
+		if got := s.bucketPublic(t, "pubt"); got != public {
+			t.Fatalf("public=%v after toggle to %v", got, public)
+		}
 	}
 }

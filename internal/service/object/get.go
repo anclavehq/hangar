@@ -92,47 +92,6 @@ func GetVersionMetadata(bucket, key, versionID string) (*storage.Metadatas, erro
 	return lookupVersion(bucket, key, versionID, current)
 }
 
-type ObjectVersionInfo struct {
-	VersionID      string `json:"version_id"`
-	Size           int64  `json:"size"`
-	ETag           string `json:"etag"`
-	ContentType    string `json:"content_type"`
-	CreatedAt      int64  `json:"created_at"`
-	IsDeleteMarker bool   `json:"is_delete_marker"`
-	IsCurrent      bool   `json:"is_current"`
-}
-
-type ListVersionsResponse struct {
-	Key      string              `json:"key"`
-	Versions []ObjectVersionInfo `json:"versions"`
-	Count    int                 `json:"count"`
-}
-
-func ListVersions(bucket, key string) (*ListVersionsResponse, error) {
-	versions, err := storage.ListObjectVersions(bucket, key)
-	if err != nil {
-		return nil, err
-	}
-	cur, _ := storage.GetMetadataFromBucket(bucket, key)
-	var curVid string
-	if cur != nil {
-		curVid = cur.VersionID
-	}
-	out := make([]ObjectVersionInfo, 0, len(versions))
-	for _, v := range versions {
-		out = append(out, ObjectVersionInfo{
-			VersionID:      v.VersionID,
-			Size:           v.Size,
-			ETag:           v.ETag,
-			ContentType:    v.ContentType,
-			CreatedAt:      v.CreatedAt,
-			IsDeleteMarker: v.IsDeleteMarker,
-			IsCurrent:      curVid != "" && v.VersionID == curVid,
-		})
-	}
-	return &ListVersionsResponse{Key: key, Versions: out, Count: len(out)}, nil
-}
-
 func NewChunkReaderAt(metadata *storage.Metadatas, startIdx int) *ChunkReader {
 	chunkHashes := metadata.ChunkHashes
 	if metadata.InlineID != "" {

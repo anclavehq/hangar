@@ -75,7 +75,7 @@ func TestAdminObjectLockRequiresVersioning(t *testing.T) {
 func TestAdminObjectLockRoundtrip(t *testing.T) {
 	s := newTestServer(t)
 	s.createBucket(t, "oladm")
-	enableVersioningHTTP(t, s, "oladm")
+	s.enableVersioning(t, "oladm")
 
 	body, _ := json.Marshal(map[string]any{
 		"enabled": true,

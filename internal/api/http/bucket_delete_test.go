@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"testing"
+
+	"github.com/sowahq/hangar/internal/service/object"
 )
 
 func TestAdminDeleteBucketHonoursForce(t *testing.T) {
@@ -21,12 +23,9 @@ func TestAdminDeleteBucketHonoursForce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestServer(t)
 			s.createBucket(t, "full")
-			tok := s.createToken(t, "full", []string{"write"})
 
-			upload := s.doAuth(t, http.MethodPut, "/full/a.txt", tok, bytes.NewReader([]byte("hello")), "application/octet-stream")
-			upload.Body.Close()
-			if upload.StatusCode != http.StatusOK {
-				t.Fatalf("upload status=%d", upload.StatusCode)
+			if _, err := object.PutObject(&object.PutObjectRequest{Bucket: "full", Key: "a.txt", Body: bytes.NewReader([]byte("hello")), ContentLength: 5}); err != nil {
+				t.Fatalf("put object: %v", err)
 			}
 
 			resp := s.do(t, http.MethodDelete, "/admin/buckets/full"+tc.query, nil, "")

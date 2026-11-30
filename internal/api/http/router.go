@@ -12,7 +12,6 @@ import (
 	"github.com/sowahq/hangar/internal/api/http/middleware"
 	"github.com/sowahq/hangar/internal/api/http/response"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/auth"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/pkg/ioutils"
 )
@@ -144,12 +143,6 @@ func Router() *fiber.App {
 	adminGroup.Delete("/buckets/:bucket/replication", admin.DeleteBucketReplication)
 	adminGroup.Post("/buckets/:bucket/replication/resync", admin.ResyncBucketReplication)
 	adminGroup.Get("/replication/status", admin.ReplicationStatus)
-
-	router.Get("/:bucket", middleware.RequireAuth(auth.PermRead), handlers.ListObjects)
-	router.Get("/:bucket/*", middleware.RequireAuth(auth.PermRead), handlers.Download)
-	router.Put("/:bucket/*", middleware.RequireAuth(auth.PermWrite), handlers.Upload)
-	router.Post("/:bucket/*", middleware.RequireAuth(auth.PermWrite), middleware.LimitBody(middleware.MaxJSONBodyBytes), handlers.PostObject)
-	router.Delete("/:bucket/*", middleware.RequireAuth(auth.PermDelete), handlers.Delete)
 
 	router.Hooks().OnListen(func(data fiber.ListenData) error {
 		log.Info().Msgf("Started web server on %s:%s", data.Host, data.Port)

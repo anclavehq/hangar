@@ -2,14 +2,13 @@ package object
 
 import (
 	"bytes"
-	"context"
 	"sort"
 	"testing"
 
 	"github.com/sowahq/hangar/internal/testutil"
 )
 
-func TestListObjectsInBucket(t *testing.T) {
+func TestListObjectsV2(t *testing.T) {
 	tests := []struct {
 		name   string
 		bucket string
@@ -58,9 +57,9 @@ func TestListObjectsInBucket(t *testing.T) {
 				}
 			}
 
-			resp, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: tc.bucket, Prefix: tc.prefix})
+			resp, err := ListObjectsV2(&ListObjectsV2Request{Bucket: tc.bucket, Prefix: tc.prefix})
 			if err != nil {
-				t.Fatalf("ListObjectsInBucket: %v", err)
+				t.Fatalf("ListObjectsV2: %v", err)
 			}
 			got := make([]string, 0, len(resp.Objects))
 			for _, o := range resp.Objects {
@@ -80,7 +79,7 @@ func TestListObjectsInBucket(t *testing.T) {
 	}
 }
 
-func TestListObjectsInBucketPaginates(t *testing.T) {
+func TestListObjectsV2Paginates(t *testing.T) {
 	testutil.SetupServer(t)
 
 	keys := []string{"a", "b", "c", "d", "e"}
@@ -94,9 +93,9 @@ func TestListObjectsInBucketPaginates(t *testing.T) {
 	token := ""
 	pages := 0
 	for {
-		resp, err := ListObjectsInBucket(context.Background(), ListObjectsRequest{Bucket: "pages", MaxKeys: 2, ContinuationToken: token})
+		resp, err := ListObjectsV2(&ListObjectsV2Request{Bucket: "pages", MaxKeys: 2, ContinuationToken: token})
 		if err != nil {
-			t.Fatalf("ListObjectsInBucket page %d: %v", pages, err)
+			t.Fatalf("ListObjectsV2 page %d: %v", pages, err)
 		}
 		pages++
 

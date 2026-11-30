@@ -190,3 +190,15 @@ func TestQuotaUsesCountersAndForceDeleteClearsThem(t *testing.T) {
 		t.Fatalf("recreated bucket usage = (%d, %d), want empty", gotBytes, gotObjects)
 	}
 }
+
+func TestQuotaRequiresContentLength(t *testing.T) {
+	setupUsageBucket(t, "quotalen", "unversioned")
+	if _, err := bucketSvc.UpdateQuota("quotalen", 1000, 0); err != nil {
+		t.Fatalf("set quota: %v", err)
+	}
+
+	_, err := PutObject(&PutObjectRequest{Bucket: "quotalen", Key: "x", Body: bytes.NewReader([]byte("hi"))})
+	if !errors.Is(err, ErrLengthRequired) {
+		t.Fatalf("put without length err=%v, want ErrLengthRequired", err)
+	}
+}

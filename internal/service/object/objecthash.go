@@ -309,10 +309,6 @@ func loadObjectHashTarget(t objectHashTarget) (*storage.Metadatas, error) {
 	return GetVersionMetadata(t.bucket, t.key, t.versionID)
 }
 
-func ResolveObjectHash(ctx context.Context, bucketName string, m *storage.Metadatas) (string, error) {
-	return resolveObjectHash(ctx, bucketName, m, func(w io.Writer) io.Writer { return w })
-}
-
 func resolveObjectHash(ctx context.Context, bucketName string, m *storage.Metadatas, pace func(io.Writer) io.Writer) (string, error) {
 	if m.ObjectHash != "" || m.IsDeleteMarker {
 		return m.ObjectHash, nil
