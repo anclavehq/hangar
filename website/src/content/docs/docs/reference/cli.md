@@ -238,7 +238,7 @@ hangar bucket get photos -o json
 
 ### bucket delete
 
-Delete a bucket. Without --force the bucket must be empty; with --force its objects are deleted too. Asks for confirmation unless --yes is passed.
+Delete a bucket. Without `--force` the bucket must be empty; with `--force` its objects are deleted too. Asks for confirmation unless `--yes` is passed.
 
 ```sh
 hangar bucket delete <bucket> [flags]
@@ -379,7 +379,7 @@ hangar bucket public-access-block get photos
 
 #### bucket public-access-block set
 
-Read the current public access block, change the settings you pass and write it back. A setting you do not pass keeps its value; pass --name=false to turn one off.
+Read the current public access block, change the settings you pass and write it back. A setting you do not pass keeps its value; pass `--name=false` to turn one off.
 
 ```sh
 hangar bucket public-access-block set <bucket> [flags]
@@ -433,7 +433,7 @@ hangar bucket object-lock get records
 
 #### bucket object-lock set
 
-Enable object lock on a versioned bucket. Object lock cannot be turned off afterwards, which is why there is no delete. The default retention is set only when --default-mode is given.
+Enable object lock on a versioned bucket. Object lock cannot be turned off afterwards, which is why there is no delete. The default retention is set only when `--default-mode` is given.
 
 ```sh
 hangar bucket object-lock set <bucket> [flags]
@@ -1037,7 +1037,7 @@ hangar access-key list
 
 ### access-key create
 
-Create an access key. The secret key is printed once, in both output formats: store it now, no command shows it again. Permissions are read, write, delete, admin and replication; replication lets a key write versions with the version id and time of a source bucket, for the key a replication source uses on this server. Without --bucket the key reaches every bucket.
+Create an access key. The secret key is printed once, in both output formats: store it now, no command shows it again. Permissions are read, write, delete, admin and replication; replication lets a key write versions with the version id and time of a source bucket, for the key a replication source uses on this server. Without `--bucket` the key reaches every bucket.
 
 ```sh
 hangar access-key create [flags]
@@ -1071,7 +1071,7 @@ hangar access-key get GQ4DSNBTGI3TMOJQHA2T
 
 ### access-key update
 
-Change the permissions, the bucket scope, or both. What you do not pass is kept: --perm replaces the permissions, --bucket replaces the scope, --all-buckets lifts it.
+Change the permissions, the bucket scope, or both. What you do not pass is kept: `--perm` replaces the permissions, `--bucket` replaces the scope, `--all-buckets` lifts it.
 
 ```sh
 hangar access-key update <access-key-id> [flags]

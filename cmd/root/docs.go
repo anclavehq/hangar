@@ -3,6 +3,7 @@ package root
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -158,11 +159,25 @@ func visibleChildren(cmd *cobra.Command) []*cobra.Command {
 	return children
 }
 
+// flagMention matches a flag named in running text, such as --force or --name=false.
+var flagMention = regexp.MustCompile("(^|[\\s(])(--[a-z][a-z0-9-]*(?:=[a-z0-9]+)?)")
+
+// describe returns the command's description with the flags its prose names set as code, so
+// Markdown does not turn their leading dashes into a dash character. Indented lines are code
+// already and stay as they are.
 func describe(cmd *cobra.Command) string {
+	text := cmd.Short
 	if cmd.Long != "" {
-		return cmd.Long
+		text = cmd.Long
 	}
-	return cmd.Short
+
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "    ") {
+			lines[i] = flagMention.ReplaceAllString(line, "$1`$2`")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func writeFlagTable(b *strings.Builder, flags *pflag.FlagSet) {
