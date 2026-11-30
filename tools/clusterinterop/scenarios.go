@@ -206,9 +206,9 @@ func (h *clusterHarness) createBucket(id, bucket string) {
 }
 
 func (h *clusterHarness) createS3Key(id string) (string, string) {
-	out, err := runBinary(h.binary, "s3keys", "create", "--server", h.adminURL(id), "--perm", "admin")
+	out, err := runBinary(h.binary, "access-key", "create", "--server", h.adminURL(id), "--perm", "admin", "-o", "json")
 	if err != nil {
-		log.Fatalf("create s3key: %v: %s", err, out)
+		log.Fatalf("create access key: %v: %s", err, out)
 	}
 	return parseKeyOutput(out)
 }
@@ -555,7 +555,7 @@ func runScenarioAddRemove() {
 	h.waitConverge("a", 3, 10*time.Second)
 	fmt.Println("c joined")
 
-	out, err := runBinary(h.binary, "cluster", "node", "remove", "--server", h.adminURL("a"), "c")
+	out, err := runBinary(h.binary, "cluster", "node", "remove", "--server", h.adminURL("a"), "c", "--yes")
 	if err != nil {
 		log.Fatalf("remove c: %v: %s", err, out)
 	}

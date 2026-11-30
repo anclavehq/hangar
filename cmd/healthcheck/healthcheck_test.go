@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/urfave/cli/v2"
 )
 
 func TestHealthURL(t *testing.T) {
@@ -158,9 +158,8 @@ func TestRunHealthcheckAgainstLiveListener(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	app := &cli.App{Commands: []*cli.Command{Command()}}
-	if err := app.Run([]string{"hangar", "healthcheck", "-c", path}); err != nil {
-		t.Fatalf("healthcheck: %v", err)
+	if res := cmdtest.Execute(Command, "-c", path); res.Err != nil {
+		t.Fatalf("healthcheck: %v", res.Err)
 	}
 }
 

@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/urfave/cli/v2"
 )
 
 const configFileMode fs.FileMode = 0o600
@@ -44,47 +46,41 @@ const template = `# Hangar configuration. Every key is optional: the values belo
 # min_free_pct = 0
 `
 
-func Commands() []*cli.Command {
-	return []*cli.Command{
-		{
-			Name:  "init",
-			Usage: "Write a short commented configuration file",
-			Flags: []cli.Flag{
-				&cli.StringFlag{
-					Name:  "path",
-					Usage: "Where to write the file (must not exist)",
-					Value: "config.toml",
-				},
-			},
-			Action: initConfig,
-		},
-		{
-			Name:   "check",
-			Usage:  "Validate the configuration and environment without starting the server",
-			Flags:  []cli.Flag{configFlag()},
-			Action: checkConfig,
-		},
-		{
-			Name:   "show",
-			Usage:  "Print the effective configuration, secrets redacted, with the source of each value",
-			Flags:  []cli.Flag{configFlag()},
-			Action: showConfig,
-		},
-	}
+type checkResult struct {
+	Path      string   `json:"path"`
+	FileFound bool     `json:"file_found"`
+	Valid     bool     `json:"valid"`
+	Warnings  []string `json:"warnings"`
 }
 
-func configFlag() cli.Flag {
-	return &cli.StringFlag{
-		Name:    "config",
-		Aliases: []string{"c"},
-		Usage:   "Path to the optional configuration file",
-		Value:   "config.toml",
-	}
+// Command returns `hangar config`; none of its subcommands starts the server or touches the data directory.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "config", Short: "Write, validate and inspect the configuration"},
+		initCommand(rt),
+		checkCommand(rt),
+		showCommand(rt),
+	)
 }
 
-func initConfig(c *cli.Context) error {
-	path := c.String("path")
+func initCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var path string
 
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Write a short commented configuration file (mode 0600)",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := writeTemplate(path); err != nil {
+				return err
+			}
+			return rt.PrintResult(map[string]string{"written": path}, "Wrote %s", path)
+		},
+	}
+	cmd.Flags().StringVar(&path, "path", cmdutil.DefaultConfigPath, "where to write the file; it must not exist")
+	return cmd
+}
+
+func writeTemplate(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, configFileMode)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s already exists: remove it or pick another --path", path)
@@ -99,44 +95,68 @@ func initConfig(c *cli.Context) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
-
-	fmt.Fprintf(c.App.Writer, "Wrote %s\n", path)
 	return nil
 }
 
-func checkConfig(c *cli.Context) error {
-	loaded, err := config.Check(c.String("config"))
-	printWarnings(c, loaded)
-	if err != nil {
-		return err
-	}
+func checkCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var configPath string
 
-	if loaded.FileFound {
-		fmt.Fprintf(c.App.Writer, "%s is valid\n", loaded.Path)
-	} else {
-		fmt.Fprintf(c.App.Writer, "No file at %s: the defaults and HANGAR_* environment variables are valid\n", loaded.Path)
+	cmd := &cobra.Command{
+		Use:   "check",
+		Short: "Validate the configuration file and HANGAR_* environment without starting the server",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			loaded, err := config.Check(configPath)
+			if !rt.JSON() {
+				printWarnings(rt, loaded)
+			}
+			if err != nil {
+				return err
+			}
+
+			result := checkResult{Path: loaded.Path, FileFound: loaded.FileFound, Valid: true, Warnings: loaded.Warnings}
+			if result.Warnings == nil {
+				result.Warnings = []string{}
+			}
+			if loaded.FileFound {
+				return rt.PrintResult(result, "%s is valid", loaded.Path)
+			}
+			return rt.PrintResult(result, "No file at %s: the defaults and HANGAR_* environment variables are valid", loaded.Path)
+		},
 	}
-	return nil
+	cmdutil.ConfigFlag(cmd, &configPath)
+	return cmd
 }
 
-func showConfig(c *cli.Context) error {
-	loaded, err := config.Check(c.String("config"))
-	if loaded == nil {
-		return err
-	}
+func showCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var configPath string
 
-	if renderErr := loaded.Render(c.App.Writer); renderErr != nil {
-		return fmt.Errorf("render config: %w", renderErr)
+	cmd := &cobra.Command{
+		Use:   "show",
+		Short: "Print the effective configuration as TOML, secrets redacted, with the source of each value",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			loaded, err := config.Check(configPath)
+			if loaded == nil {
+				return err
+			}
+
+			if renderErr := loaded.Render(rt.Out); renderErr != nil {
+				return fmt.Errorf("render config: %w", renderErr)
+			}
+			printWarnings(rt, loaded)
+			return err
+		},
 	}
-	printWarnings(c, loaded)
-	return err
+	cmdutil.ConfigFlag(cmd, &configPath)
+	return cmd
 }
 
-func printWarnings(c *cli.Context, loaded *config.LoadedConfig) {
+func printWarnings(rt *cmdutil.Runtime, loaded *config.LoadedConfig) {
 	if loaded == nil {
 		return
 	}
 	for _, warning := range loaded.Warnings {
-		fmt.Fprintf(c.App.ErrWriter, "warning: %s\n", warning)
+		rt.Warn("%s", warning)
 	}
 }

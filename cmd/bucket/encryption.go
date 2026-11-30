@@ -1,97 +1,54 @@
 package bucket
 
 import (
-	"encoding/json"
 	"fmt"
 
-	"github.com/sowahq/hangar/cmd/common"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/client"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/urfave/cli/v2"
 )
 
-func encryptionCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "encryption",
-		Usage: "Manage bucket default encryption (SSE-S3 or SSE-KMS)",
-		Subcommands: []*cli.Command{
-			{
-				Name:      "set",
-				Usage:     "Set bucket default encryption",
-				ArgsUsage: "<bucket-name>",
-				Flags: []cli.Flag{
-					common.ServerFlag(),
-					&cli.StringFlag{Name: "algorithm", Value: "AES256", Usage: "Algorithm: AES256 or aws:kms"},
-					&cli.StringFlag{Name: "kms-key-id", Usage: "KMS key used with aws:kms (default: hangar-default)"},
-					&cli.BoolFlag{Name: "bucket-key-enabled", Usage: "Report S3 Bucket Keys as enabled"},
-				},
-				Action: setEncryption,
-			},
-			{
-				Name:      "get",
-				Usage:     "Get bucket default encryption",
-				ArgsUsage: "<bucket-name>",
-				Flags:     []cli.Flag{common.ServerFlag()},
-				Action:    getEncryption,
-			},
-			{
-				Name:      "delete",
-				Usage:     "Remove bucket default encryption",
-				ArgsUsage: "<bucket-name>",
-				Flags:     []cli.Flag{common.ServerFlag()},
-				Action:    deleteEncryption,
-			},
+var encryptionSetting = setting{
+	name:  "encryption",
+	title: "default encryption",
+	get: func(c *client.Client, name string) (any, error) {
+		return c.GetBucketEncryption(name)
+	},
+	del: (*client.Client).DeleteBucketEncryption,
+}
+
+func encryptionCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return settingGroup(encryptionSetting, "Manage the default encryption of new objects (SSE-S3 or SSE-KMS)",
+		settingGetCommand(rt, encryptionSetting),
+		encryptionSetCommand(rt),
+		settingDeleteCommand(rt, encryptionSetting),
+	)
+}
+
+func encryptionSetCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var cfg bucket.EncryptionConfig
+
+	cmd := &cobra.Command{
+		Use:   "set <bucket>",
+		Short: "Set the default encryption of a bucket",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.PutBucketEncryption(args[0], &cfg)
+			if err != nil {
+				return fmt.Errorf("set default encryption of bucket %s: %w", args[0], err)
+			}
+			return rt.PrintObject(out)
 		},
 	}
-}
-
-func setEncryption(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-	cfg := &bucket.EncryptionConfig{
-		Algorithm:        c.String("algorithm"),
-		KMSKeyID:         c.String("kms-key-id"),
-		BucketKeyEnabled: c.Bool("bucket-key-enabled"),
-	}
-
-	out, err := apiClient.PutBucketEncryption(c.Args().First(), cfg)
-	if err != nil {
-		return fmt.Errorf("failed to set encryption: %w", err)
-	}
-	printJSON("Encryption set:", out)
-	return nil
-}
-
-func getEncryption(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.GetBucketEncryption(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("failed to get encryption: %w", err)
-	}
-	printJSON("Encryption:", out)
-	return nil
-}
-
-func deleteEncryption(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-
-	if err := apiClient.DeleteBucketEncryption(c.Args().First()); err != nil {
-		return fmt.Errorf("failed to delete encryption: %w", err)
-	}
-	fmt.Printf("Encryption removed from bucket '%s'\n", c.Args().First())
-	return nil
-}
-
-func printJSON(label string, v any) {
-	data, _ := json.MarshalIndent(v, "", "  ")
-	fmt.Printf("%s\n%s\n", label, data)
+	cmd.Flags().StringVar(&cfg.Algorithm, "algorithm", "AES256", "AES256 (SSE-S3) or aws:kms (SSE-KMS)")
+	cmd.Flags().StringVar(&cfg.KMSKeyID, "kms-key-id", "", "KMS key used with aws:kms (default: the server's default key)")
+	cmd.Flags().BoolVar(&cfg.BucketKeyEnabled, "bucket-key-enabled", false, "report S3 Bucket Keys as enabled")
+	return cmd
 }

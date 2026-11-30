@@ -191,9 +191,9 @@ func runWALCatchup() {
 		log.Fatalf("create bucket: %v: %s", err, out)
 	}
 
-	out, err := exec.Command(binary, "s3keys", "create", "--server", adminA, "--perm", "admin").CombinedOutput()
+	out, err := exec.Command(binary, "access-key", "create", "--server", adminA, "--perm", "admin", "-o", "json").Output()
 	if err != nil {
-		log.Fatalf("s3keys create: %v: %s", err, out)
+		log.Fatalf("access-key create: %v: %s", err, out)
 	}
 	ak, sk := parseKeyOutput(string(out))
 	fmt.Printf("created s3 key %s\n", ak)
@@ -270,7 +270,7 @@ func parseKeyOutput(s string) (ak, sk string) {
 	start := strings.Index(s, "{")
 	end := strings.LastIndex(s, "}")
 	if start < 0 || end < 0 {
-		log.Fatalf("cannot parse s3keys output: %s", s)
+		log.Fatalf("cannot parse access-key output: %s", s)
 	}
 	body := s[start : end+1]
 	akIdx := strings.Index(body, `"access_key_id":`)

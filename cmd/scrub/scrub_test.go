@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/urfave/cli/v2"
+	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
 )
 
 func TestRunWithoutDatabaseWritesNothing(t *testing.T) {
@@ -13,8 +13,8 @@ func TestRunWithoutDatabaseWritesNothing(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "default config path", args: []string{"hangar", "run"}},
-		{name: "misspelled config path", args: []string{"hangar", "run", "-c", "confg.toml"}},
+		{name: "default config path", args: []string{"run"}},
+		{name: "misspelled config path", args: []string{"run", "-c", "confg.toml"}},
 	}
 
 	for _, tt := range tests {
@@ -22,8 +22,7 @@ func TestRunWithoutDatabaseWritesNothing(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
 
-			app := &cli.App{Commands: Commands()}
-			err := app.Run(tt.args)
+			err := cmdtest.Execute(Command, tt.args...).Err
 			if err == nil || !strings.Contains(err.Error(), "no Hangar database") {
 				t.Fatalf("scrub run: err=%v want no Hangar database", err)
 			}

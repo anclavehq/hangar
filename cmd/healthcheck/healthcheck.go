@@ -8,30 +8,32 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/urfave/cli/v2"
 )
 
 const probeTimeout = 2 * time.Second
 
-func Command() *cli.Command {
-	return &cli.Command{
-		Name:  "healthcheck",
-		Usage: "Probe GET /healthz on the local API listener and exit non-zero when unhealthy",
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    "config",
-				Aliases: []string{"c"},
-				Usage:   "Path to the configuration file",
-				Value:   "config.toml",
-			},
+// Command returns `hangar healthcheck`, the probe the Docker image runs.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	var configPath string
+
+	cmd := &cobra.Command{
+		Use:   "healthcheck",
+		Short: "Probe GET /healthz on the local API listener; exit non-zero when unhealthy",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runHealthcheck(cmd.Context(), configPath)
 		},
-		Action: runHealthcheck,
 	}
+	cmdutil.ConfigFlag(cmd, &configPath)
+	return cmd
 }
 
-func runHealthcheck(c *cli.Context) error {
-	listener, err := config.ReadAPIListener(c.String("config"))
+func runHealthcheck(ctx context.Context, configPath string) error {
+	listener, err := config.ReadAPIListener(configPath)
 	if err != nil {
 		return err
 	}
@@ -41,7 +43,7 @@ func runHealthcheck(c *cli.Context) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(c.Context, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
 	return probe(ctx, probeClient(), url)

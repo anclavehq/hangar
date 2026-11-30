@@ -3,73 +3,61 @@ package bucket
 import (
 	"fmt"
 
-	"github.com/sowahq/hangar/cmd/common"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/client"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/urfave/cli/v2"
 )
 
-func objectLockCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "object-lock",
-		Usage: "Manage bucket object lock configuration",
-		Subcommands: []*cli.Command{
-			{
-				Name:      "enable",
-				Usage:     "Enable object lock on a bucket (requires versioning)",
-				ArgsUsage: "<bucket-name>",
-				Flags: []cli.Flag{
-					common.ServerFlag(),
-					&cli.StringFlag{Name: "default-mode", Usage: "Default retention mode (GOVERNANCE or COMPLIANCE)"},
-					&cli.IntFlag{Name: "default-days", Usage: "Default retention days"},
-					&cli.IntFlag{Name: "default-years", Usage: "Default retention years"},
-				},
-				Action: enableObjectLock,
-			},
-			{
-				Name:      "get",
-				Usage:     "Get bucket object lock configuration",
-				ArgsUsage: "<bucket-name>",
-				Flags:     []cli.Flag{common.ServerFlag()},
-				Action:    getObjectLock,
-			},
+var objectLockSetting = setting{
+	name:  "object-lock",
+	title: "object lock configuration",
+	get: func(c *client.Client, name string) (any, error) {
+		return c.GetBucketObjectLock(name)
+	},
+}
+
+func objectLockCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return settingGroup(objectLockSetting, "Manage object lock (WORM retention); it cannot be turned off once enabled",
+		settingGetCommand(rt, objectLockSetting),
+		objectLockSetCommand(rt, "set"),
+		cmdutil.Deprecate(rt, objectLockSetCommand(rt, "enable"), "hangar bucket object-lock set"),
+	)
+}
+
+func objectLockSetCommand(rt *cmdutil.Runtime, verb string) *cobra.Command {
+	var (
+		mode  string
+		days  int
+		years int
+	)
+
+	cmd := &cobra.Command{
+		Use:   verb + " <bucket>",
+		Short: "Enable object lock on a versioned bucket, with an optional default retention",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := &bucket.ObjectLockConfig{Enabled: true}
+			if mode != "" {
+				cfg.DefaultRetention = &bucket.DefaultRetention{Mode: mode, Days: days, Years: years}
+			}
+
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.PutBucketObjectLock(args[0], cfg)
+			if err != nil {
+				return fmt.Errorf("set object lock of bucket %s: %w", args[0], err)
+			}
+			return rt.PrintObject(out)
 		},
 	}
-}
-
-func enableObjectLock(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-
-	cfg := &bucket.ObjectLockConfig{Enabled: true}
-	if mode := c.String("default-mode"); mode != "" {
-		cfg.DefaultRetention = &bucket.DefaultRetention{
-			Mode:  mode,
-			Days:  c.Int("default-days"),
-			Years: c.Int("default-years"),
-		}
-	}
-
-	out, err := apiClient.PutBucketObjectLock(c.Args().First(), cfg)
-	if err != nil {
-		return fmt.Errorf("failed to enable object lock: %w", err)
-	}
-	printJSON("Object lock enabled:", out)
-	return nil
-}
-
-func getObjectLock(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.GetBucketObjectLock(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("failed to get object lock: %w", err)
-	}
-	printJSON("Object lock:", out)
-	return nil
+	cmd.Flags().StringVar(&mode, "default-mode", "", "default retention mode: GOVERNANCE or COMPLIANCE")
+	cmd.Flags().IntVar(&days, "default-days", 0, "default retention in days")
+	cmd.Flags().IntVar(&years, "default-years", 0, "default retention in years")
+	cmd.MarkFlagsMutuallyExclusive("default-days", "default-years")
+	return cmd
 }

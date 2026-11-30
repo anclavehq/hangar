@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/urfave/cli/v2"
+	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
 )
 
 func TestLoadDataDirUsesServerDefaultsAndEnv(t *testing.T) {
@@ -46,8 +46,7 @@ func TestCreateWithoutDataWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 
-	app := &cli.App{Commands: Commands()}
-	err := app.Run([]string{"hangar", "create", "-o", filepath.Join(root, "out")})
+	err := cmdtest.Execute(Command, "create", filepath.Join(root, "out")).Err
 	if err == nil || !strings.Contains(err.Error(), "source store missing") {
 		t.Fatalf("create: err=%v want source store missing", err)
 	}

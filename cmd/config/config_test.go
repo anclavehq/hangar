@@ -1,28 +1,20 @@
 package config
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/urfave/cli/v2"
+	"github.com/sowahq/hangar/cmd/cmdutil/cmdtest"
 )
 
 func runConfig(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 
-	var stdout, stderr bytes.Buffer
-	app := &cli.App{
-		Name:      "config",
-		Commands:  Commands(),
-		Writer:    &stdout,
-		ErrWriter: &stderr,
-	}
-	err := app.Run(append([]string{"config"}, args...))
-	return stdout.String(), stderr.String(), err
+	res := cmdtest.Execute(Command, args...)
+	return res.Stdout, res.Stderr, res.Err
 }
 
 func listTree(t *testing.T, root string) []string {

@@ -4,93 +4,93 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sowahq/hangar/cmd/common"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/client"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/sowahq/hangar/internal/storage"
-	"github.com/urfave/cli/v2"
 )
 
-func taggingCommand() *cli.Command {
-	return &cli.Command{
-		Name:  "tagging",
-		Usage: "Manage bucket tags",
-		Subcommands: []*cli.Command{
-			{
-				Name:      "set",
-				Usage:     "Set bucket tags (replaces all)",
-				ArgsUsage: "<bucket-name>",
-				Flags: []cli.Flag{
-					common.ServerFlag(),
-					&cli.StringSliceFlag{Name: "tag", Required: true, Aliases: []string{"t"}, Usage: "Tag in key=value format (repeatable)"},
-				},
-				Action: setTagging,
-			},
-			{
-				Name:      "get",
-				Usage:     "Get bucket tags",
-				ArgsUsage: "<bucket-name>",
-				Flags:     []cli.Flag{common.ServerFlag()},
-				Action:    getTagging,
-			},
-			{
-				Name:      "delete",
-				Usage:     "Remove all bucket tags",
-				ArgsUsage: "<bucket-name>",
-				Flags:     []cli.Flag{common.ServerFlag()},
-				Action:    deleteTagging,
-			},
+var taggingSetting = setting{
+	name:  "tagging",
+	title: "tags",
+	del:   (*client.Client).DeleteBucketTagging,
+}
+
+func taggingCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return settingGroup(taggingSetting, "Manage bucket tags",
+		taggingGetCommand(rt),
+		taggingSetCommand(rt),
+		settingDeleteCommand(rt, taggingSetting),
+	)
+}
+
+func taggingGetCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "get <bucket>",
+		Short: "Show the tags of a bucket",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			tags, err := c.GetBucketTagging(args[0])
+			if err != nil {
+				return fmt.Errorf("get tags of bucket %s: %w", args[0], err)
+			}
+			return printTags(rt, tags)
 		},
 	}
 }
 
-func setTagging(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
+func taggingSetCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var pairs []string
 
-	pairs := c.StringSlice("tag")
+	cmd := &cobra.Command{
+		Use:   "set <bucket>",
+		Short: "Replace every tag of a bucket",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tags, err := parseTags(cmd, pairs)
+			if err != nil {
+				return err
+			}
+
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.PutBucketTagging(args[0], tags)
+			if err != nil {
+				return fmt.Errorf("set tags of bucket %s: %w", args[0], err)
+			}
+			return printTags(rt, out)
+		},
+	}
+	cmd.Flags().StringArrayVarP(&pairs, "tag", "t", nil, "tag as key=value; repeat for several")
+	_ = cmd.MarkFlagRequired("tag") // defined above, marking cannot fail
+	return cmd
+}
+
+func parseTags(cmd *cobra.Command, pairs []string) ([]bucket.Tag, error) {
 	tags := make([]bucket.Tag, 0, len(pairs))
-	for _, p := range pairs {
-		idx := strings.IndexByte(p, '=')
-		if idx <= 0 {
-			return fmt.Errorf("invalid --tag %q: expected key=value", p)
+	for _, pair := range pairs {
+		key, value, found := strings.Cut(pair, "=")
+		if !found || key == "" {
+			return nil, cmdutil.NewUsageError(cmd, "invalid --tag %q: expected key=value", pair)
 		}
-		tags = append(tags, storage.Tag{Key: p[:idx], Value: p[idx+1:]})
+		tags = append(tags, bucket.Tag{Key: key, Value: value})
 	}
-
-	out, err := apiClient.PutBucketTagging(c.Args().First(), tags)
-	if err != nil {
-		return fmt.Errorf("failed to set tagging: %w", err)
-	}
-	printJSON("Tags set:", out)
-	return nil
+	return tags, nil
 }
 
-func getTagging(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func printTags(rt *cmdutil.Runtime, tags []bucket.Tag) error {
+	rows := make([][]string, 0, len(tags))
+	for _, tag := range tags {
+		rows = append(rows, []string{tag.Key, tag.Value})
 	}
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.GetBucketTagging(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("failed to get tagging: %w", err)
-	}
-	printJSON("Tags:", out)
-	return nil
-}
-
-func deleteTagging(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
-	}
-	apiClient := client.NewClient(c.String("server"))
-
-	if err := apiClient.DeleteBucketTagging(c.Args().First()); err != nil {
-		return fmt.Errorf("failed to delete tagging: %w", err)
-	}
-	fmt.Printf("Tags removed from bucket '%s'\n", c.Args().First())
-	return nil
+	return rt.PrintList(tags, []string{"key", "value"}, rows, "No tags.")
 }

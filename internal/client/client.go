@@ -46,7 +46,6 @@ type Client struct {
 	timeout     time.Duration
 	transport   http.RoundTripper
 	httpClient  *http.Client
-	initErr     error
 }
 
 type ErrorResponse struct {
@@ -113,15 +112,6 @@ func New(opts Options) (*Client, error) {
 		transport:   transport,
 		httpClient:  &http.Client{Transport: transport, Timeout: timeout},
 	}, nil
-}
-
-// NewClient keeps the constructor of the urfave CLI working: a resolution error surfaces on the first request.
-func NewClient(baseURL string) *Client {
-	c, err := New(Options{Server: baseURL})
-	if err != nil {
-		return &Client{initErr: err}
-	}
-	return c
 }
 
 // TokenSource names where the admin token came from, or returns "" when none was found.
@@ -224,10 +214,6 @@ func (c *Client) doUntimedRequest(method, path string, body any) (*http.Response
 }
 
 func (c *Client) doRequestWith(httpClient *http.Client, method, path string, body any) (*http.Response, error) {
-	if c.initErr != nil {
-		return nil, c.initErr
-	}
-
 	url := c.baseURL + path
 
 	var reqBody io.Reader

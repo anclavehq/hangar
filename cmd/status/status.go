@@ -1,35 +1,30 @@
 package status
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 
-	"github.com/sowahq/hangar/cmd/common"
-	"github.com/sowahq/hangar/internal/client"
-	"github.com/urfave/cli/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 )
 
-// Command returns the top-level status command.
-func Command() *cli.Command {
-	return &cli.Command{
-		Name:   "status",
-		Usage:  "Show server health and status",
-		Flags:  []cli.Flag{common.ServerFlag()},
-		Action: showStatus,
+// Command returns `hangar status`.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show server health, version and storage checks",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.GetStatus()
+			if err != nil {
+				return fmt.Errorf("get status: %w", err)
+			}
+			return rt.PrintObject(out)
+		},
 	}
-}
-
-func showStatus(c *cli.Context) error {
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.GetStatus()
-	if err != nil {
-		return fmt.Errorf("failed to get status: %w", err)
-	}
-
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-
-	return enc.Encode(out)
 }

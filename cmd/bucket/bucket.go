@@ -1,224 +1,199 @@
 package bucket
 
 import (
-	"encoding/json"
 	"fmt"
+	"strconv"
 
-	"github.com/sowahq/hangar/cmd/common"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/client"
 	"github.com/sowahq/hangar/internal/service/bucket"
-	"github.com/urfave/cli/v2"
 )
 
-func Commands() []*cli.Command {
-	return []*cli.Command{
-		{
-			Name:      "create",
-			Usage:     "Create a new bucket",
-			ArgsUsage: "<bucket-name>",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-				&cli.BoolFlag{
-					Name:  "public",
-					Usage: "Make bucket public",
-				},
-			},
-			Action: createBucket,
+// Command returns `hangar bucket` and its subcommands; legacy are hidden deprecated aliases.
+func Command(rt *cmdutil.Runtime, legacy ...*cobra.Command) *cobra.Command {
+	cmd := cmdutil.Group(&cobra.Command{
+		Use:   "bucket",
+		Short: "Create, inspect and configure buckets",
+	},
+		listCommand(rt),
+		createCommand(rt),
+		getCommand(rt),
+		deleteCommand(rt),
+		encryptionCommand(rt),
+		policyCommand(rt),
+		publicAccessBlockCommand(rt),
+		objectLockCommand(rt),
+		websiteCommand(rt),
+		loggingCommand(rt),
+		taggingCommand(rt),
+		corsCommand(rt),
+		lifecycleCommand(rt),
+		quotaCommand(rt),
+		versioningCommand(rt),
+		publicCommand(rt),
+	)
+	cmd.AddCommand(legacy...)
+	return cmd
+}
+
+func listCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List buckets",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			result, err := c.ListBuckets()
+			if err != nil {
+				return fmt.Errorf("list buckets: %w", err)
+			}
+
+			rows := make([][]string, 0, len(result.Buckets))
+			for _, b := range result.Buckets {
+				rows = append(rows, []string{b.Name, cmdutil.YesNo(b.Public), versioningState(b), cmdutil.YesNo(b.ObjectLockEnabled), quotaSummary(b), cmdutil.Timestamp(b.CreatedAt)})
+			}
+			return rt.PrintList(result.Buckets, []string{"name", "public", "versioning", "object lock", "quota", "created"}, rows, "No buckets.")
 		},
-		{
-			Name:  "list",
-			Usage: "List all buckets",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-			},
-			Action: listBuckets,
-		},
-		{
-			Name:      "get",
-			Usage:     "Get bucket information",
-			ArgsUsage: "<bucket-name>",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-			},
-			Action: getBucket,
-		},
-		{
-			Name:      "delete",
-			Usage:     "Delete a bucket",
-			ArgsUsage: "<bucket-name>",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-				&cli.BoolFlag{
-					Name:  "force",
-					Usage: "Force delete bucket even if not empty",
-				},
-			},
-			Action: deleteBucket,
-		},
-		{
-			Name:      "public",
-			Usage:     "Make a bucket public, or private with --off",
-			ArgsUsage: "<bucket-name>",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-				&cli.BoolFlag{
-					Name:  "off",
-					Usage: "Make the bucket private again",
-				},
-			},
-			Action: updatePublic,
-		},
-		{
-			Name:      "quota",
-			Usage:     "Set bucket quota (0 = unlimited)",
-			ArgsUsage: "<bucket-name>",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-				&cli.Int64Flag{
-					Name:  "max-bytes",
-					Usage: "Maximum total size in bytes",
-				},
-				&cli.Int64Flag{
-					Name:  "max-objects",
-					Usage: "Maximum number of objects",
-				},
-			},
-			Action: updateQuota,
-		},
-		encryptionCommand(),
-		policyCommand(),
-		publicAccessBlockCommand(),
-		objectLockCommand(),
-		websiteCommand(),
-		loggingCommand(),
-		taggingCommand(),
-		corsCommand(),
-		lifecycleCommand(),
-		versioningCommand(),
-		remoteCommand(),
-		replicationCommand(),
 	}
 }
 
-func createBucket(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func createCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var public bool
+
+	cmd := &cobra.Command{
+		Use:   "create <bucket>",
+		Short: "Create a bucket",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			created, err := c.CreateBucket(&bucket.CreateBucketRequest{Name: args[0], Public: public})
+			if err != nil {
+				return fmt.Errorf("create bucket %s: %w", args[0], err)
+			}
+			return rt.PrintFields(created.BucketInfo, bucketFields(*created.BucketInfo, nil)...)
+		},
 	}
-
-	serverURL := c.String("server")
-	apiClient := client.NewClient(serverURL)
-
-	req := &bucket.CreateBucketRequest{
-		Name:   c.Args().First(),
-		Public: c.Bool("public"),
-	}
-
-	result, err := apiClient.CreateBucket(req)
-	if err != nil {
-		return fmt.Errorf("failed to create bucket: %w", err)
-	}
-
-	data, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Bucket created successfully:\n%s\n", data)
-
-	return nil
+	cmd.Flags().BoolVar(&public, "public", false, "allow anonymous reads of the bucket's objects")
+	return cmd
 }
 
-func listBuckets(c *cli.Context) error {
-	serverURL := c.String("server")
-	apiClient := client.NewClient(serverURL)
+func getCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "get <bucket>",
+		Short: "Show a bucket, its settings and its usage",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
 
-	result, err := apiClient.ListBuckets()
-	if err != nil {
-		return fmt.Errorf("failed to list buckets: %w", err)
+			details, err := c.GetBucket(args[0])
+			if err != nil {
+				return fmt.Errorf("get bucket %s: %w", args[0], err)
+			}
+			return rt.PrintFields(details, bucketFields(details.BucketInfo, details.Usage)...)
+		},
 	}
-
-	if result.Count == 0 {
-		fmt.Println("No buckets found")
-		return nil
-	}
-
-	data, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Found %d bucket(s):\n%s\n", result.Count, data)
-
-	return nil
 }
 
-func getBucket(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func deleteCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var force bool
+
+	cmd := &cobra.Command{
+		Use:   "delete <bucket>",
+		Short: "Delete a bucket",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			details, err := c.GetBucket(name)
+			if err != nil {
+				return fmt.Errorf("get bucket %s: %w", name, err)
+			}
+
+			if err := rt.Confirm(deleteQuestion(name, force, details.Usage)); err != nil {
+				return err
+			}
+
+			if err := c.DeleteBucket(name, force); err != nil {
+				return fmt.Errorf("delete bucket %s: %w", name, err)
+			}
+			return rt.PrintResult(map[string]string{"deleted": name}, "Deleted bucket %q.", name)
+		},
 	}
-
-	serverURL := c.String("server")
-	apiClient := client.NewClient(serverURL)
-
-	name := c.Args().First()
-	result, err := apiClient.GetBucket(name)
-	if err != nil {
-		return fmt.Errorf("failed to get bucket: %w", err)
-	}
-
-	data, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Bucket information:\n%s\n", data)
-
-	return nil
+	cmd.Flags().BoolVar(&force, "force", false, "also delete every object the bucket holds")
+	return cmd
 }
 
-func updatePublic(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func deleteQuestion(name string, force bool, usage *client.BucketUsage) string {
+	if !force {
+		return fmt.Sprintf("Delete bucket %q?", name)
 	}
-
-	apiClient := client.NewClient(c.String("server"))
-
-	name := c.Args().First()
-	result, err := apiClient.UpdateBucketPublic(name, !c.Bool("off"))
-	if err != nil {
-		return fmt.Errorf("failed to update bucket visibility: %w", err)
+	if usage == nil {
+		return fmt.Sprintf("Delete bucket %q and all its objects?", name)
 	}
-
-	data, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Bucket visibility updated:\n%s\n", data)
-
-	return nil
+	return fmt.Sprintf("Delete bucket %q and its %d objects?", name, usage.Objects)
 }
 
-func updateQuota(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func bucketFields(b bucket.BucketInfo, usage *client.BucketUsage) []cmdutil.Field {
+	fields := []cmdutil.Field{
+		{Name: "Name", Value: b.Name},
+		{Name: "Created", Value: cmdutil.Timestamp(b.CreatedAt)},
+		{Name: "Public", Value: cmdutil.YesNo(b.Public)},
+		{Name: "Versioning", Value: versioningState(b)},
+		{Name: "Object lock", Value: cmdutil.YesNo(b.ObjectLockEnabled)},
+		{Name: "Quota", Value: quotaSummary(b)},
+		{Name: "Policy", Value: cmdutil.YesNo(b.HasPolicy)},
+		{Name: "Replication", Value: cmdutil.YesNo(b.HasReplication)},
 	}
 
-	serverURL := c.String("server")
-	apiClient := client.NewClient(serverURL)
-
-	name := c.Args().First()
-	result, err := apiClient.UpdateBucketQuota(name, c.Int64("max-bytes"), c.Int64("max-objects"))
-	if err != nil {
-		return fmt.Errorf("failed to update quota: %w", err)
+	if usage != nil {
+		fields = append(fields,
+			cmdutil.Field{Name: "Objects", Value: strconv.FormatInt(usage.Objects, 10)},
+			cmdutil.Field{Name: "Size", Value: cmdutil.Bytes(usage.Bytes)},
+		)
 	}
-
-	data, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Quota updated:\n%s\n", data)
-
-	return nil
+	return fields
 }
 
-func deleteBucket(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func versioningState(b bucket.BucketInfo) string {
+	switch {
+	case b.VersioningEnabled:
+		return "enabled"
+	case b.VersioningConfigured:
+		return "suspended"
+	default:
+		return "off"
+	}
+}
+
+func quotaSummary(b bucket.BucketInfo) string {
+	if b.MaxBytes == 0 && b.MaxObjects == 0 {
+		return "none"
 	}
 
-	serverURL := c.String("server")
-	apiClient := client.NewClient(serverURL)
-
-	name := c.Args().First()
-	force := c.Bool("force")
-
-	if err := apiClient.DeleteBucket(name, force); err != nil {
-		return fmt.Errorf("failed to delete bucket: %w", err)
+	bytes, objects := "unlimited", "unlimited"
+	if b.MaxBytes > 0 {
+		bytes = cmdutil.Bytes(b.MaxBytes)
 	}
-
-	fmt.Printf("Bucket '%s' deleted successfully\n", name)
-
-	return nil
+	if b.MaxObjects > 0 {
+		objects = strconv.FormatInt(b.MaxObjects, 10) + " objects"
+	}
+	return bytes + ", " + objects
 }

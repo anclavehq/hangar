@@ -2,60 +2,49 @@ package scrub
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	scrubsvc "github.com/sowahq/hangar/internal/service/scrub"
-	"github.com/urfave/cli/v2"
 )
 
-func Commands() []*cli.Command {
-	return []*cli.Command{
-		{
-			Name:  "run",
-			Usage: "Run integrity scrub: re-hash chunks, quarantine corrupted, report dangling refs (server must be stopped)",
-			Flags: []cli.Flag{
-				&cli.StringFlag{
-					Name:    "config",
-					Aliases: []string{"c"},
-					Usage:   "Path to the configuration file",
-					Value:   "config.toml",
-				},
-				&cli.BoolFlag{
-					Name:  "dry-run",
-					Usage: "Report findings without quarantining corrupted chunks",
-				},
-				&cli.Int64Flag{
-					Name:  "rate",
-					Usage: "Max bytes/sec to scan (0 = unlimited)",
-					Value: 0,
-				},
-			},
-			Action: runScrub,
-		},
-	}
+// Command returns `hangar scrub`.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "scrub", Short: "Verify chunk integrity offline"}, runCommand(rt))
 }
 
-func runScrub(c *cli.Context) error {
-	if err := config.OpenExisting(c.String("config")); err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-	defer func() {
-		_ = database.Close()
-	}()
+func runCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var (
+		configPath string
+		opts       scrubsvc.Opts
+	)
 
-	stats, err := scrubsvc.Run(scrubsvc.Opts{
-		DryRun:          c.Bool("dry-run"),
-		RateBytesPerSec: c.Int64("rate"),
-		Context:         context.Background(),
-	})
-	if err != nil {
-		return fmt.Errorf("scrub failed: %w", err)
-	}
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Re-hash every chunk, quarantine corrupt ones and report dangling references (server stopped)",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := config.OpenExisting(configPath); err != nil {
+				return fmt.Errorf("load config: %w", err)
+			}
+			defer func() {
+				_ = database.Close() // read-mostly run: a close error leaves nothing to recover
+			}()
 
-	data, _ := json.MarshalIndent(stats, "", "  ")
-	fmt.Printf("Scrub report:\n%s\n", data)
-	return nil
+			opts.Context = context.Background()
+			stats, err := scrubsvc.Run(opts)
+			if err != nil {
+				return fmt.Errorf("scrub failed: %w", err)
+			}
+			return rt.PrintObject(stats)
+		},
+	}
+	cmdutil.ConfigFlag(cmd, &configPath)
+	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "report findings without quarantining corrupt chunks")
+	cmd.Flags().Int64Var(&opts.RateBytesPerSec, "rate", 0, "maximum bytes per second to scan, 0 for unlimited")
+	return cmd
 }

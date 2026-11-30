@@ -3,51 +3,69 @@ package bucket
 import (
 	"fmt"
 
-	"github.com/sowahq/hangar/cmd/common"
-	"github.com/sowahq/hangar/internal/client"
-	"github.com/urfave/cli/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
+	"github.com/sowahq/hangar/internal/service/bucket"
 )
 
-func versioningCommand() *cli.Command {
-	return &cli.Command{
-		Name:      "versioning",
-		Usage:     "Enable or suspend bucket versioning",
-		ArgsUsage: "<bucket-name>",
-		Flags: []cli.Flag{
-			common.ServerFlag(),
-			&cli.StringFlag{
-				Name:     "status",
-				Usage:    "Versioning status (enabled or suspended)",
-				Required: true,
-			},
+type versioningView struct {
+	Bucket string `json:"bucket"`
+	Status string `json:"status"`
+}
+
+func versioningCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "versioning", Short: "Keep every version of overwritten and deleted objects"},
+		versioningGetCommand(rt),
+		versioningSetCommand(rt, "enable", "Enable versioning on a bucket", true),
+		versioningSetCommand(rt, "suspend", "Suspend versioning: existing versions stay, new writes overwrite", false),
+	)
+}
+
+func versioningGetCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return &cobra.Command{
+		Use:   "get <bucket>",
+		Short: "Show the versioning status of a bucket: enabled, suspended or off",
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			details, err := c.GetBucket(args[0])
+			if err != nil {
+				return fmt.Errorf("get bucket %s: %w", args[0], err)
+			}
+			return printVersioning(rt, details.BucketInfo)
 		},
-		Action: setVersioning,
 	}
 }
 
-func setVersioning(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("bucket name is required")
+func versioningSetCommand(rt *cmdutil.Runtime, verb, short string, enabled bool) *cobra.Command {
+	return &cobra.Command{
+		Use:   verb + " <bucket>",
+		Short: short,
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.UpdateBucketVersioning(args[0], enabled)
+			if err != nil {
+				return fmt.Errorf("%s versioning of bucket %s: %w", verb, args[0], err)
+			}
+			return printVersioning(rt, *out)
+		},
 	}
+}
 
-	var enabled bool
-	switch c.String("status") {
-	case "enabled":
-		enabled = true
-	case "suspended":
-		enabled = false
-	default:
-		return fmt.Errorf("status must be 'enabled' or 'suspended'")
-	}
-
-	apiClient := client.NewClient(c.String("server"))
-
-	out, err := apiClient.UpdateBucketVersioning(c.Args().First(), enabled)
-	if err != nil {
-		return fmt.Errorf("failed to update versioning: %w", err)
-	}
-
-	printJSON("Versioning updated:", out)
-
-	return nil
+func printVersioning(rt *cmdutil.Runtime, b bucket.BucketInfo) error {
+	view := versioningView{Bucket: b.Name, Status: versioningState(b)}
+	return rt.PrintFields(view,
+		cmdutil.Field{Name: "Bucket", Value: view.Bucket},
+		cmdutil.Field{Name: "Versioning", Value: view.Status},
+	)
 }

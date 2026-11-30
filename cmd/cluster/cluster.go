@@ -3,263 +3,191 @@ package cluster
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
-	"github.com/sowahq/hangar/cmd/common"
+	"github.com/spf13/cobra"
+
+	"github.com/sowahq/hangar/cmd/cmdutil"
 	"github.com/sowahq/hangar/internal/client"
-	"github.com/urfave/cli/v2"
 )
 
-func Commands() []*cli.Command {
-	return []*cli.Command{
-		{
-			Name:  "status",
-			Usage: "Show cluster status",
-			Flags: []cli.Flag{
-				common.ServerFlag(),
-			},
-			Action: statusCmd,
-		},
-		{
-			Name:  "node",
-			Usage: "Manage cluster nodes",
-			Subcommands: []*cli.Command{
-				{
-					Name:      "remove",
-					Usage:     "Remove node from layout",
-					ArgsUsage: "<node-id>",
-					Flags: []cli.Flag{
-						common.ServerFlag(),
-					},
-					Action: nodeRemove,
-				},
-				{
-					Name:      "drain",
-					Usage:     "Mark node as draining (HRW skip writes, finish reads)",
-					ArgsUsage: "<node-id>",
-					Flags: []cli.Flag{
-						common.ServerFlag(),
-					},
-					Action: nodeDrain,
-				},
-			},
-		},
-		{
-			Name:  "init",
-			Usage: "Generate a fresh shared_secret_b64 and scaffold a cluster TOML block",
-			Flags: []cli.Flag{
-				&cli.StringFlag{Name: "bind-addr", Aliases: []string{"listen"}, Value: ":7000", Usage: "Cluster RPC address, also advertised to peers"},
-				&cli.StringSliceFlag{Name: "seed", Usage: "Seed host:port (repeat for multiple). Omit on the bootstrap node."},
-				&cli.StringFlag{Name: "node-id", Usage: "Node id override (default: hostname)"},
-				&cli.StringFlag{Name: "zone", Usage: "Optional zone label"},
-				&cli.Int64Flag{Name: "capacity", Usage: "Optional capacity weight"},
-				&cli.StringFlag{Name: "out", Aliases: []string{"o"}, Usage: "Write to file instead of stdout"},
-			},
-			Action: initCmd,
-		},
-		{
-			Name:  "layout",
-			Usage: "Inspect and apply cluster layout",
-			Subcommands: []*cli.Command{
-				{
-					Name:  "show",
-					Usage: "Show currently applied layout",
-					Flags: []cli.Flag{
-						common.ServerFlag(),
-					},
-					Action: layoutShow,
-				},
-				{
-					Name:      "apply",
-					Usage:     "Apply layout from JSON file (version must be > current)",
-					ArgsUsage: "<path>",
-					Flags: []cli.Flag{
-						common.ServerFlag(),
-					},
-					Action: layoutApply,
-				},
-			},
-		},
-		{
-			Name:  "anti-entropy",
-			Usage: "Manage anti-entropy repair",
-			Subcommands: []*cli.Command{
-				{
-					Name:   "run",
-					Usage:  "Trigger an anti-entropy scan and repair pass",
-					Flags:  []cli.Flag{common.ServerFlag()},
-					Action: antiEntropyRun,
-				},
-			},
-		},
-		{
-			Name:  "deep-scrub",
-			Usage: "Manage deep-scrub verification (erasure coding)",
-			Subcommands: []*cli.Command{
-				{
-					Name:   "run",
-					Usage:  "Trigger a deep-scrub verification pass",
-					Flags:  []cli.Flag{common.ServerFlag()},
-					Action: deepScrubRun,
-				},
-			},
-		},
-		{
-			Name:  "secret",
-			Usage: "Inspect cluster shared secret state",
-			Subcommands: []*cli.Command{
-				{
-					Name:   "status",
-					Usage:  "Show shared secret fingerprints",
-					Flags:  []cli.Flag{common.ServerFlag()},
-					Action: secretStatus,
-				},
-			},
+// Command returns `hangar cluster`.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "cluster", Short: "Set up, inspect and manage a cluster (beta)"},
+		initCommand(rt),
+		callCommand(rt, "status", "Show cluster members, layout version and health", (*client.Client).GetClusterStatus),
+		cmdutil.Group(&cobra.Command{Use: "node", Short: "Drain or remove a node"},
+			nodeCommand(rt, "drain", "Mark a node as draining: new writes skip it, reads still use it", "", (*client.Client).DrainClusterNode),
+			nodeCommand(rt, "remove", "Remove a node from the layout", "Remove node %q from the cluster layout?", (*client.Client).RemoveClusterNode),
+		),
+		cmdutil.Group(&cobra.Command{Use: "layout", Short: "Inspect and apply the cluster layout"},
+			callCommand(rt, "get", "Show the applied layout", (*client.Client).GetClusterLayout),
+			layoutApplyCommand(rt),
+			cmdutil.Deprecate(rt, callCommand(rt, "show", "Show the applied layout", (*client.Client).GetClusterLayout), "hangar cluster layout get"),
+		),
+		cmdutil.Group(&cobra.Command{Use: "anti-entropy", Short: "Repair diverging replicas"},
+			callCommand(rt, "run", "Run an anti-entropy scan and repair pass and wait for it", (*client.Client).RunClusterAntiEntropy),
+		),
+		cmdutil.Group(&cobra.Command{Use: "deep-scrub", Short: "Verify erasure-coded data"},
+			callCommand(rt, "run", "Run a deep-scrub verification pass and wait for it", (*client.Client).RunClusterDeepScrub),
+		),
+		cmdutil.Group(&cobra.Command{Use: "secret", Short: "Inspect the cluster shared secret"},
+			callCommand(rt, "status", "Show the fingerprints of the current and previous shared secrets", (*client.Client).GetClusterSecretStatus),
+		),
+	)
+}
+
+func callCommand(rt *cmdutil.Runtime, use, short string, call func(*client.Client) (map[string]any, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := call(c)
+			if err != nil {
+				return fmt.Errorf("%s: %w", strings.TrimPrefix(cmd.CommandPath(), "hangar "), err)
+			}
+			return rt.PrintObject(out)
 		},
 	}
 }
 
-func antiEntropyRun(c *cli.Context) error {
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.RunClusterAntiEntropy()
-	if err != nil {
-		return err
+func nodeCommand(rt *cmdutil.Runtime, verb, short, confirm string, call func(*client.Client, string) (map[string]any, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:   verb + " <node-id>",
+		Short: short,
+		Args:  cmdutil.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if confirm != "" {
+				if err := rt.Confirm(fmt.Sprintf(confirm, args[0])); err != nil {
+					return err
+				}
+			}
+
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := call(c, args[0])
+			if err != nil {
+				return fmt.Errorf("%s node %s: %w", verb, args[0], err)
+			}
+			return rt.PrintObject(out)
+		},
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
 }
 
-func deepScrubRun(c *cli.Context) error {
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.RunClusterDeepScrub()
-	if err != nil {
-		return err
+func layoutApplyCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var file string
+
+	cmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Apply a layout from a JSON document; its version must be above the current one",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			raw, err := cmdutil.ReadDocument(rt, file)
+			if err != nil {
+				return err
+			}
+
+			c, err := rt.Client()
+			if err != nil {
+				return err
+			}
+
+			out, err := c.ApplyClusterLayout(raw)
+			if err != nil {
+				return fmt.Errorf("apply cluster layout: %w", err)
+			}
+			return rt.PrintObject(out)
+		},
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	cmdutil.FileFlag(cmd, &file, "layout")
+	return cmd
 }
 
-func secretStatus(c *cli.Context) error {
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.GetClusterSecretStatus()
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+type initOptions struct {
+	bindAddr string
+	seeds    []string
+	nodeID   string
+	zone     string
+	capacity int64
+	out      string
 }
 
-func initCmd(c *cli.Context) error {
+func initCommand(rt *cmdutil.Runtime) *cobra.Command {
+	var opts initOptions
+
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Generate a shared secret and print a [cluster] configuration block (TOML)",
+		Args:  cmdutil.ExactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			block, err := clusterBlock(opts)
+			if err != nil {
+				return err
+			}
+
+			if opts.out == "" {
+				_, err := fmt.Fprint(rt.Out, block)
+				return err
+			}
+
+			if err := os.WriteFile(opts.out, []byte(block), 0o600); err != nil {
+				return fmt.Errorf("write %s: %w", opts.out, err)
+			}
+			rt.Notice("Wrote %s (mode 0600).", opts.out)
+			return nil
+		},
+	}
+
+	flags := cmd.Flags()
+	flags.StringVar(&opts.bindAddr, "bind-addr", ":7000", "cluster RPC address, also advertised to peers")
+	flags.StringVar(&opts.bindAddr, "listen", ":7000", "deprecated alias of --bind-addr")
+	_ = flags.MarkHidden("listen") // defined above, marking cannot fail
+	flags.StringSliceVar(&opts.seeds, "seed", nil, "seed host:port; repeat for several, omit on the bootstrap node")
+	flags.StringVar(&opts.nodeID, "node-id", "", "node id (default: the hostname)")
+	flags.StringVar(&opts.zone, "zone", "", "zone label")
+	flags.Int64Var(&opts.capacity, "capacity", 0, "capacity weight")
+	flags.StringVar(&opts.out, "out", "", "write the block to this file (mode 0600) instead of stdout")
+	return cmd
+}
+
+func clusterBlock(opts initOptions) (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return fmt.Errorf("generate secret: %w", err)
+		return "", fmt.Errorf("generate secret: %w", err)
 	}
-	secret := base64.StdEncoding.EncodeToString(raw[:])
 
 	var b strings.Builder
 	b.WriteString("[cluster]\n")
 	b.WriteString("enabled = true\n")
-	fmt.Fprintf(&b, "bind_addr = %q\n", c.String("bind-addr"))
-	fmt.Fprintf(&b, "shared_secret_b64 = %q\n", secret)
-	if id := c.String("node-id"); id != "" {
-		fmt.Fprintf(&b, "node_id = %q\n", id)
+	fmt.Fprintf(&b, "bind_addr = %q\n", opts.bindAddr)
+	fmt.Fprintf(&b, "shared_secret_b64 = %q\n", base64.StdEncoding.EncodeToString(raw[:]))
+
+	if opts.nodeID != "" {
+		fmt.Fprintf(&b, "node_id = %q\n", opts.nodeID)
 	}
-	if zone := c.String("zone"); zone != "" {
-		fmt.Fprintf(&b, "zone = %q\n", zone)
+	if opts.zone != "" {
+		fmt.Fprintf(&b, "zone = %q\n", opts.zone)
 	}
-	if cap := c.Int64("capacity"); cap > 0 {
-		fmt.Fprintf(&b, "capacity = %d\n", cap)
+	if opts.capacity > 0 {
+		fmt.Fprintf(&b, "capacity = %d\n", opts.capacity)
 	}
-	if seeds := c.StringSlice("seed"); len(seeds) > 0 {
-		quoted := make([]string, len(seeds))
-		for i, s := range seeds {
+	if len(opts.seeds) > 0 {
+		quoted := make([]string, len(opts.seeds))
+		for i, s := range opts.seeds {
 			quoted[i] = fmt.Sprintf("%q", s)
 		}
 		fmt.Fprintf(&b, "seeds = [%s]\n", strings.Join(quoted, ", "))
 	}
-
-	out := b.String()
-	if path := c.String("out"); path != "" {
-		if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
-			return fmt.Errorf("write %s: %w", path, err)
-		}
-		fmt.Fprintf(os.Stderr, "wrote %s (mode 0600)\n", path)
-		return nil
-	}
-	fmt.Print(out)
-	return nil
-}
-
-func statusCmd(c *cli.Context) error {
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.GetClusterStatus()
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-func nodeRemove(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("node id required")
-	}
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.RemoveClusterNode(c.Args().First())
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-func nodeDrain(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("node id required")
-	}
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.DrainClusterNode(c.Args().First())
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-func layoutShow(c *cli.Context) error {
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.GetClusterLayout()
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-func layoutApply(c *cli.Context) error {
-	if c.NArg() == 0 {
-		return fmt.Errorf("layout file path required")
-	}
-	raw, err := os.ReadFile(c.Args().First())
-	if err != nil {
-		return fmt.Errorf("read layout file: %w", err)
-	}
-	cl := client.NewClient(c.String("server"))
-	out, err := cl.ApplyClusterLayout(raw)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return b.String(), nil
 }
