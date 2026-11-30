@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	sourceDefault = "default"
-	sourceFile    = "file"
-	envFileSuffix = "_FILE"
+	sourceDefault    = "default"
+	sourceFile       = "file"
+	sourceOldDefault = "default of a data directory created before this release"
+	envFileSuffix    = "_FILE"
 )
 
 var envAliases = map[string][]string{
@@ -56,6 +57,20 @@ type legacyConfig struct {
 		Listen      string `toml:"listen"`
 		HeartbeatMS int    `toml:"heartbeat_ms"`
 	} `toml:"cluster"`
+}
+
+// keptDefault is a setting whose default changed to true. A data directory that already holds a
+// store keeps the old default (false) unless the setting is given, so an upgrade does not turn
+// the feature on by surprise.
+type keptDefault struct {
+	path    string
+	feature string
+	target  func(cfg *serverConfig) *bool
+}
+
+var keptDefaults = []keptDefault{
+	{path: "s3.enabled", feature: "S3 API", target: func(cfg *serverConfig) *bool { return &cfg.S3.Enabled }},
+	{path: "lifecycle.enabled", feature: "lifecycle scheduler", target: func(cfg *serverConfig) *bool { return &cfg.Lifecycle.Enabled }},
 }
 
 type deprecation struct {
@@ -106,8 +121,28 @@ func Load(path string) (*LoadedConfig, error) {
 	}
 
 	loaded.warnUnknownEnv()
+	loaded.keepOldDefaults()
 
 	return loaded, nil
+}
+
+func (l *LoadedConfig) keepOldDefaults() {
+	if !storeExists(l.cfg.DataDirectory) {
+		return
+	}
+
+	for _, d := range keptDefaults {
+		if l.source(d.path) != sourceDefault {
+			continue
+		}
+
+		*d.target(l.cfg) = false
+		l.sources[d.path] = sourceOldDefault
+		l.Warnings = append(l.Warnings, fmt.Sprintf(
+			"the %s stays off: %s now defaults to true, but not for a data directory created by an older release; set %s = true or %s=true to turn it on, or %s = false to silence this warning",
+			d.feature, d.path, d.path, configField{path: d.path}.envName(), d.path,
+		))
+	}
 }
 
 func (l *LoadedConfig) decodeFile() error {

@@ -128,3 +128,74 @@ func TestLoadServerConfigMasterKey(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadKeepsTheOldDefaultsForAnExistingStore(t *testing.T) {
+	tests := []struct {
+		name          string
+		existingStore bool
+		extra         string
+		env           map[string]string
+		wantS3        bool
+		wantLifecycle bool
+		wantWarnings  []string
+	}{
+		{
+			name:          "existing store without the keys keeps both off",
+			existingStore: true,
+			wantWarnings:  []string{"s3.enabled = true", "HANGAR_S3_ENABLED=true", "lifecycle.enabled = true", "HANGAR_LIFECYCLE_ENABLED=true"},
+		},
+		{
+			name:          "existing store with the keys set in the file",
+			existingStore: true,
+			extra:         "\n[s3]\nenabled = true\n\n[lifecycle]\nenabled = true\n",
+			wantS3:        true,
+			wantLifecycle: true,
+		},
+		{
+			name:          "existing store with the keys set in the environment",
+			existingStore: true,
+			env:           map[string]string{"HANGAR_S3_ENABLED": "true", "HANGAR_LIFECYCLE_ENABLED": "true"},
+			wantS3:        true,
+			wantLifecycle: true,
+		},
+		{
+			name:          "new store gets the new defaults",
+			wantS3:        true,
+			wantLifecycle: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeConfigFile(t, dir, tt.extra)
+			if tt.existingStore {
+				if err := os.MkdirAll(filepath.Join(dir, storeDirName), 0o755); err != nil {
+					t.Fatalf("create store dir: %v", err)
+				}
+			}
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+
+			loaded, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+
+			if loaded.cfg.S3.Enabled != tt.wantS3 || loaded.cfg.Lifecycle.Enabled != tt.wantLifecycle {
+				t.Fatalf("s3.enabled=%v lifecycle.enabled=%v want %v %v", loaded.cfg.S3.Enabled, loaded.cfg.Lifecycle.Enabled, tt.wantS3, tt.wantLifecycle)
+			}
+
+			warnings := strings.Join(loaded.Warnings, "\n")
+			for _, want := range tt.wantWarnings {
+				if !strings.Contains(warnings, want) {
+					t.Errorf("warnings %q do not mention %q", warnings, want)
+				}
+			}
+			if len(tt.wantWarnings) == 0 && len(loaded.Warnings) != 0 {
+				t.Errorf("unexpected warnings: %q", loaded.Warnings)
+			}
+		})
+	}
+}

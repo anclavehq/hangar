@@ -67,7 +67,7 @@ func start(path string, mode startMode) error {
 	}
 
 	dataDir := loaded.cfg.DataDirectory
-	if mode == modeExisting && !dirExists(filepath.Join(dataDir, storeDirName)) {
+	if mode == modeExisting && !storeExists(dataDir) {
 		return fmt.Errorf("no Hangar database in data_directory %q (%s): check the configuration or start the server once", dataDir, loaded.source("data_directory"))
 	}
 
@@ -116,6 +116,10 @@ func checkDataLayout(dataDir string) error {
 	}
 
 	return fmt.Errorf("data_directory %q holds no database but %q does: set data_directory = %q (or HANGAR_DATA_DIRECTORY) to keep using it", dataDir, nested, nested)
+}
+
+func storeExists(dataDir string) bool {
+	return dirExists(filepath.Join(dataDir, storeDirName))
 }
 
 func dirExists(path string) bool {

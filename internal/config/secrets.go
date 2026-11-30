@@ -51,7 +51,7 @@ func (l *LoadedConfig) bootstrapSecrets() []bootstrapSecret {
 			target:   &l.cfg.Security.MasterKey,
 			generate: func() (string, error) { return randomSecret(base64.StdEncoding.EncodeToString) },
 			skip: func(cfg *serverConfig) bool {
-				return cfg.Cluster.Enabled || dirExists(filepath.Join(cfg.DataDirectory, storeDirName))
+				return cfg.Cluster.Enabled || storeExists(cfg.DataDirectory)
 			},
 		},
 	}

@@ -257,7 +257,9 @@ The limit counts requests per client IP address over `window` and answers `429` 
 
 ### `[s3]`
 
-The S3 API runs on its own listener. `region` is the region clients must sign requests for. Set `enabled = false` to run the admin API alone. For `virtual_host_base`, see [Virtual-host addressing](/docs/s3/virtual-host/).
+The S3 API runs on its own listener. `region` is the region clients must sign requests for. Set `enabled = false` to run the admin API alone.
+
+`enabled` defaults to `true` for a new data directory only. When the data directory already holds a database from an older release and neither the file nor `HANGAR_S3_ENABLED` sets `enabled`, the S3 API stays off and the server logs a warning at startup; set `enabled = true` or `HANGAR_S3_ENABLED=true` to turn it on. `[lifecycle] enabled` follows the same rule, with `HANGAR_LIFECYCLE_ENABLED`. `hangar config show` lists these values with the source `default of a data directory created before this release`. For `virtual_host_base`, see [Virtual-host addressing](/docs/s3/virtual-host/).
 
 ### `[security]`
 

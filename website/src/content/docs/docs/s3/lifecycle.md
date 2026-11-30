@@ -123,7 +123,7 @@ Disk space held by expired objects and aborted uploads is reclaimed afterwards b
 
 ## When rules run
 
-The scheduler is on by default and runs once a day. A pass over buckets without rules costs one metadata read per bucket. Change the interval, or turn the scheduler off, in the server configuration:
+The scheduler is on by default and runs once a day, except on a data directory created by a release before the default changed: there it stays off unless you set `enabled = true`, and the server logs a warning saying so. A pass over buckets without rules costs one metadata read per bucket. Change the interval, or turn the scheduler off, in the server configuration:
 
 ```toml
 [lifecycle]
