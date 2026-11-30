@@ -231,7 +231,7 @@ func handlePutBucketReplication(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", invalid.message, "/"+name)
 	}
 
-	if err := replication.Configure(c.Context(), name, cfg); err != nil {
+	if err := replication.Configure(c.UserContext(), name, cfg); err != nil {
 		return replicationWriteError(c, name, err)
 	}
 	return sendEmptyOK(c)

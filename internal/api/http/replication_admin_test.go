@@ -140,3 +140,39 @@ func TestAdminRemoteTargetLifecycleHidesSecret(t *testing.T) {
 		t.Fatalf("remove: %d", resp.StatusCode)
 	}
 }
+
+func TestAdminRemoteTargetCheckDoesNotRaceServerShutdown(t *testing.T) {
+	s := newTestServer(t)
+	enableAdminMasterKey(t)
+	endpoint, key := startS3Target(t)
+	createBuckets(t, map[string]bool{"src": true, "plain": false})
+
+	for range 50 {
+		app := Router()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		serveErr := make(chan error, 1)
+		go func() { serveErr <- app.Listener(ln) }()
+
+		req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/admin/buckets/src/remote-targets", remoteTargetBody(t, endpoint, "plain", key))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := s.client.Do(req)
+		if err != nil {
+			t.Fatalf("add target: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status=%d want %d", resp.StatusCode, http.StatusBadRequest)
+		}
+
+		if err := app.ShutdownWithTimeout(5 * time.Second); err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+		<-serveErr
+	}
+}

@@ -19,7 +19,7 @@ func AddRemoteTarget(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
 	}
 
-	target, err := replication.AddTarget(c.Context(), bucketName, in)
+	target, err := replication.AddTarget(c.UserContext(), bucketName, in)
 	recordAdmin(c, "replication.target.add", "bucket", bucketName, err)
 
 	if err != nil {
@@ -59,7 +59,7 @@ func PutBucketReplication(c *fiber.Ctx) error {
 		return response.Error(c, fiber.StatusBadRequest, "Invalid JSON body")
 	}
 
-	err := replication.Configure(c.Context(), bucketName, cfg)
+	err := replication.Configure(c.UserContext(), bucketName, cfg)
 	recordAdmin(c, "replication.set", "bucket", bucketName, err)
 
 	if err != nil {
