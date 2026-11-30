@@ -33,6 +33,9 @@ type serverConfig struct {
 		NodeMaxBytes int64 `toml:"node_max_bytes"`
 
 		SyncWrites bool `toml:"sync_writes"`
+
+		Drives []string `toml:"drives"`
+		Parity int      `toml:"parity"`
 	} `toml:"storage"`
 
 	GC struct {
@@ -418,14 +421,47 @@ func ChunksPath() string {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	return c.DataDirectory + "/chunks"
+	return chunkRootLocked() + "/chunks"
 }
 
 func ChunkHashToPath(hash string) string {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	return c.DataDirectory + "/chunks/" + hash[:2] + "/" + hash[2:4] + "/" + hash
+	return chunkRootLocked() + "/chunks/" + hash[:2] + "/" + hash[2:4] + "/" + hash
+}
+
+func chunkRootLocked() string {
+	if len(c.Storage.Drives) == 1 {
+		return c.Storage.Drives[0]
+	}
+	return c.DataDirectory
+}
+
+// StorageDrives lists the drives of an erasure-coded drive set; it is empty unless at least two
+// drives are configured.
+func StorageDrives() []string {
+	mu.RLock()
+	defer mu.RUnlock()
+
+	if len(c.Storage.Drives) < minDriveSetSize {
+		return nil
+	}
+	return slices.Clone(c.Storage.Drives)
+}
+
+func StorageParity() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Storage.Parity
+}
+
+func SetStorageDrivesForTest(drives []string, parity int) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	c.Storage.Drives = slices.Clone(drives)
+	c.Storage.Parity = parity
 }
 
 func ServerConfig() *serverConfig {

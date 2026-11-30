@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,6 +47,9 @@ const (
 	maxReplicationHealInterval     = 24 * time.Hour
 
 	defaultNotifyQueueLimit = 100000
+
+	minDriveSetSize      = 2
+	defaultParityDivisor = 4
 )
 
 var notifyTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -98,6 +102,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 
 	if err := validateReplication(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
+	if err := validateDrives(cfg); err != nil {
 		return loadedSecrets{}, err
 	}
 
@@ -323,6 +331,70 @@ func validateReplication(cfg *serverConfig) error {
 		return fmt.Errorf("replication.heal_interval must be between %s and %s (got %s)", minReplicationHealInterval, maxReplicationHealInterval, cfg.Replication.HealInterval)
 	}
 	return nil
+}
+
+func validateDrives(cfg *serverConfig) error {
+	drives := cfg.Storage.Drives
+	if len(drives) == 0 {
+		if cfg.Storage.Parity != 0 {
+			return errors.New("storage.parity needs storage.drives: list the drives of the drive set")
+		}
+		return nil
+	}
+
+	if cfg.Cluster.Enabled {
+		return errors.New("storage.drives cannot be combined with cluster mode: a cluster node keeps its chunks in data_directory")
+	}
+
+	dataDir, err := filepath.Abs(cfg.DataDirectory)
+	if err != nil {
+		return fmt.Errorf("resolve data_directory %q: %w", cfg.DataDirectory, err)
+	}
+
+	cleaned := make([]string, len(drives))
+	for i, raw := range drives {
+		if strings.TrimSpace(raw) == "" {
+			return fmt.Errorf("storage.drives[%d] is empty", i)
+		}
+		abs, err := filepath.Abs(raw)
+		if err != nil {
+			return fmt.Errorf("resolve storage.drives[%d] %q: %w", i, raw, err)
+		}
+		if abs == dataDir {
+			return fmt.Errorf("storage.drives[%d] %q is the data_directory: give each drive its own directory", i, raw)
+		}
+		for j, other := range cleaned[:i] {
+			if pathWithin(abs, other) || pathWithin(other, abs) {
+				return fmt.Errorf("storage.drives[%d] %q overlaps storage.drives[%d] %q: every drive needs its own directory", i, raw, j, drives[j])
+			}
+		}
+		cleaned[i] = abs
+	}
+	cfg.Storage.Drives = cleaned
+
+	if len(cleaned) < minDriveSetSize {
+		if cfg.Storage.Parity != 0 {
+			return errors.New("storage.parity needs at least two storage.drives")
+		}
+		return nil
+	}
+
+	n := len(cleaned)
+	if cfg.Storage.Parity == 0 {
+		cfg.Storage.Parity = max(1, n/defaultParityDivisor)
+	}
+	if cfg.Storage.Parity < 1 || cfg.Storage.Parity > n/2 {
+		return fmt.Errorf("storage.parity must be between 1 and %d for %d drives (got %d)", max(1, n/2), n, cfg.Storage.Parity)
+	}
+	if n > maxErasureShards {
+		return fmt.Errorf("storage.drives lists %d drives, at most %d are supported", n, maxErasureShards)
+	}
+	return nil
+}
+
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func validateNotify(cfg *serverConfig) error {

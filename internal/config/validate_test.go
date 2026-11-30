@@ -59,6 +59,13 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "replication heal interval too short", extra: "\n[replication]\nheal_interval = \"10s\"\n", wantErr: "replication.heal_interval"},
 		{name: "replication heal interval too long", extra: "\n[replication]\nheal_interval = \"48h\"\n", wantErr: "replication.heal_interval"},
 		{name: "replication heal interval unparsable", extra: "\n[replication]\nheal_interval = \"soon\"\n", wantErr: "heal_interval"},
+		{name: "parity without drives", extra: "\n[storage]\nparity = 1\n", wantErr: "storage.parity needs storage.drives"},
+		{name: "parity above half the drives", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\", \"/mnt/c\", \"/mnt/d\"]\nparity = 3\n", wantErr: "storage.parity must be between 1 and 2"},
+		{name: "negative parity", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\"]\nparity = -1\n", wantErr: "storage.parity must be between"},
+		{name: "duplicate drive", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\", \"/mnt/a/\"]\n", wantErr: "overlaps storage.drives[0]"},
+		{name: "nested drive", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/a/inner\"]\n", wantErr: "overlaps"},
+		{name: "empty drive entry", extra: "\n[storage]\ndrives = [\"/mnt/a\", \" \"]\n", wantErr: "storage.drives[1] is empty"},
+		{name: "drives with cluster", extra: "\n[storage]\ndrives = [\"/mnt/a\", \"/mnt/b\"]\n" + cluster, wantErr: "cannot be combined with cluster mode"},
 		{name: "webhook without id", extra: "\n[[notify.webhook]]\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook id with spaces", extra: "\n[[notify.webhook]]\nid = \"a b\"\nendpoint = \"http://hook.local/\"\n", wantErr: "notify.webhook[0].id"},
 		{name: "webhook duplicate id", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n\n[[notify.webhook]]\nid = \"a\"\nendpoint = \"http://hook.local/\"\n", wantErr: "used by another webhook"},
@@ -260,5 +267,76 @@ func TestGettersConcurrentWithFreshConfig(t *testing.T) {
 				t.Fatalf("ChunkSize = %d, want default", got)
 			}
 		})
+	}
+}
+
+func TestStorageDrivesDefaultParity(t *testing.T) {
+	tests := []struct {
+		name       string
+		drives     int
+		parity     string
+		wantParity int
+	}{
+		{name: "two drives", drives: 2, wantParity: 1},
+		{name: "four drives", drives: 4, wantParity: 1},
+		{name: "eight drives", drives: 8, wantParity: 2},
+		{name: "twelve drives", drives: 12, wantParity: 3},
+		{name: "explicit parity", drives: 6, parity: "parity = 3\n", wantParity: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			dir := t.TempDir()
+			drives := make([]string, tt.drives)
+			for i := range drives {
+				drives[i] = fmt.Sprintf("%q", filepath.Join(dir, fmt.Sprintf("d%d", i)))
+			}
+			extra := fmt.Sprintf("\n[storage]\ndrives = [%s]\n%s", strings.Join(drives, ", "), tt.parity)
+
+			if err := LoadServerConfig(writeConfigFile(t, dir, extra)); err != nil {
+				t.Fatalf("LoadServerConfig: %v", err)
+			}
+			if got := StorageParity(); got != tt.wantParity {
+				t.Fatalf("parity = %d, want %d", got, tt.wantParity)
+			}
+			if got := len(StorageDrives()); got != tt.drives {
+				t.Fatalf("drives = %d, want %d", got, tt.drives)
+			}
+		})
+	}
+}
+
+func TestStorageDrivesFromEnvironment(t *testing.T) {
+	resetConfigForTest(t)
+
+	dir := t.TempDir()
+	t.Setenv("HANGAR_STORAGE_DRIVES", filepath.Join(dir, "a")+", "+filepath.Join(dir, "b")+","+filepath.Join(dir, "c"))
+
+	if err := LoadServerConfig(writeConfigFile(t, dir, "")); err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
+
+	want := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}
+	if got := StorageDrives(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("drives = %v, want %v", got, want)
+	}
+}
+
+func TestSingleDriveMovesTheChunkRoot(t *testing.T) {
+	resetConfigForTest(t)
+
+	dir := t.TempDir()
+	drive := filepath.Join(dir, "disk")
+	if err := LoadServerConfig(writeConfigFile(t, dir, fmt.Sprintf("\n[storage]\ndrives = [%q]\n", drive))); err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
+
+	if got := ChunksPath(); got != drive+"/chunks" {
+		t.Fatalf("ChunksPath = %q, want %q", got, drive+"/chunks")
+	}
+	if StorageDrives() != nil {
+		t.Fatal("a single drive must not form a drive set")
 	}
 }
