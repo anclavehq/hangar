@@ -42,6 +42,8 @@ type MirrorOptions struct {
 	Drives     MirrorDrives
 	Copies     int
 	SyncWrites bool
+	// LegacyStore is the single-directory store migrated onto the copies on first start.
+	LegacyStore string
 }
 
 type copyState int
@@ -202,7 +204,7 @@ func openMirror(ctx context.Context, opts MirrorOptions) (*PebbleDB, error) {
 	p := &PebbleDB{writeOpts: m.writeOpts, mirror: m}
 	m.owner = p
 
-	if err := m.reconcile(ctx); err != nil {
+	if err := m.reconcile(ctx, opts.LegacyStore); err != nil {
 		return nil, errors.Join(err, m.closeCopies())
 	}
 	return p, nil

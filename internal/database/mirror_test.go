@@ -65,10 +65,10 @@ func (f *fakeDrives) replace(t *testing.T, i int) {
 	d.writable.Store(true)
 }
 
-func openTestMirror(t *testing.T, drives *fakeDrives, copies int) *PebbleDB {
+func openTestMirror(t *testing.T, drives *fakeDrives, copies int, legacy string) *PebbleDB {
 	t.Helper()
 
-	db, err := openMirror(context.Background(), MirrorOptions{Drives: drives, Copies: copies})
+	db, err := openMirror(context.Background(), MirrorOptions{Drives: drives, Copies: copies, LegacyStore: legacy})
 	if err != nil {
 		t.Fatalf("openMirror: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestMirrorWritesReachEveryCopy(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			drives := newFakeDrives(t, tc.drives)
-			db := openTestMirror(t, drives, tc.copies)
+			db := openTestMirror(t, drives, tc.copies, "")
 
 			var wg sync.WaitGroup
 			for w := range 8 {
@@ -254,7 +254,7 @@ func TestMirrorWritesReachEveryCopy(t *testing.T) {
 
 func TestMirrorCopyFailureKeepsWritingAndResyncs(t *testing.T) {
 	drives := newFakeDrives(t, 4)
-	db := openTestMirror(t, drives, 3)
+	db := openTestMirror(t, drives, 3, "")
 	m := db.mirror
 
 	writeSome(t, db, "before", 20)
@@ -315,7 +315,7 @@ func TestMirrorOnlineResyncReplaysConcurrentWrites(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			drives := newFakeDrives(t, 3)
-			db := openTestMirror(t, drives, 3)
+			db := openTestMirror(t, drives, 3, "")
 			m := db.mirror
 			m.replayLimit = tc.replayLimit
 
@@ -381,7 +381,7 @@ func TestMirrorOnlineResyncReplaysConcurrentWrites(t *testing.T) {
 
 func TestMirrorWipedCopyIsRebuilt(t *testing.T) {
 	drives := newFakeDrives(t, 3)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	m := db.mirror
 
 	writeSome(t, db, "a", 30)
@@ -404,7 +404,7 @@ func TestMirrorWipedCopyIsRebuilt(t *testing.T) {
 
 func TestMirrorLastCopyFailureFailsWrites(t *testing.T) {
 	drives := newFakeDrives(t, 2)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	m := db.mirror
 
 	writeSome(t, db, "a", 5)
@@ -431,7 +431,7 @@ func closeAndReopen(t *testing.T, db *PebbleDB, drives *fakeDrives, copies int) 
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return openTestMirror(t, drives, copies)
+	return openTestMirror(t, drives, copies, "")
 }
 
 func TestMirrorStartupRebuildsLaggingCopy(t *testing.T) {
@@ -447,7 +447,7 @@ func TestMirrorStartupRebuildsLaggingCopy(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			drives := newFakeDrives(t, 3)
-			db := openTestMirror(t, drives, 3)
+			db := openTestMirror(t, drives, 3, "")
 			writeSome(t, db, "a", 20)
 			seq := db.mirror.seq
 			if err := db.Close(); err != nil {
@@ -468,7 +468,7 @@ func TestMirrorStartupRebuildsLaggingCopy(t *testing.T) {
 				}
 			}
 
-			db = openTestMirror(t, drives, 3)
+			db = openTestMirror(t, drives, 3, "")
 			if db.mirror.seq != seq+1 {
 				t.Fatalf("mirror at %d, want %d", db.mirror.seq, seq+1)
 			}
@@ -482,14 +482,14 @@ func TestMirrorStartupRebuildsLaggingCopy(t *testing.T) {
 
 func TestMirrorRestartWithDriveMissingThenReplaced(t *testing.T) {
 	drives := newFakeDrives(t, 4)
-	db := openTestMirror(t, drives, 3)
+	db := openTestMirror(t, drives, 3, "")
 	writeSome(t, db, "a", 20)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	drives.drives[0].writable.Store(false)
-	db = openTestMirror(t, drives, 3)
+	db = openTestMirror(t, drives, 3, "")
 	if got := liveDrives(db); len(got) != 2 || got[0] != 1 {
 		t.Fatalf("degraded live copies %v, want [1 2]", got)
 	}
@@ -514,7 +514,7 @@ func TestMirrorRestartWithDriveMissingThenReplaced(t *testing.T) {
 
 func TestMirrorNeverStartsFromAStaleCopy(t *testing.T) {
 	drives := newFakeDrives(t, 4)
-	db := openTestMirror(t, drives, 3)
+	db := openTestMirror(t, drives, 3, "")
 	writeSome(t, db, "a", 5)
 
 	db.mirror.beforeApply = func(drive int) error {
@@ -536,7 +536,7 @@ func TestMirrorNeverStartsFromAStaleCopy(t *testing.T) {
 	}
 
 	drives.drives[2].writable.Store(true)
-	db = openTestMirror(t, drives, 3)
+	db = openTestMirror(t, drives, 3, "")
 	if v, err := db.Get([]byte("b/0004")); err != nil || string(v) != "v4" {
 		t.Fatalf("latest write after restart: %q %v", v, err)
 	}
@@ -545,7 +545,7 @@ func TestMirrorNeverStartsFromAStaleCopy(t *testing.T) {
 
 func TestMirrorRefusesForeignCopy(t *testing.T) {
 	drives := newFakeDrives(t, 3)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	writeSome(t, db, "a", 3)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -560,7 +560,7 @@ func TestMirrorRefusesForeignCopy(t *testing.T) {
 
 func TestMirrorRebuildsUnreadableCopy(t *testing.T) {
 	drives := newFakeDrives(t, 3)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	writeSome(t, db, "a", 10)
 	db = closeAndReopen(t, db, drives, 2)
 	if err := db.Close(); err != nil {
@@ -580,16 +580,132 @@ func TestMirrorRebuildsUnreadableCopy(t *testing.T) {
 		}
 	}
 
-	db = openTestMirror(t, drives, 2)
+	db = openTestMirror(t, drives, 2, "")
 	if got := liveDrives(db); len(got) != 2 {
 		t.Fatalf("live copies %v, want 2", got)
 	}
 	assertCopiesIdentical(t, db)
 }
 
+func newLegacyStore(t *testing.T, keys map[string]string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "store")
+	db, err := NewPebbleDBWithSync(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range keys {
+		if err := db.Put([]byte(k), []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestMirrorMigratesLegacyStore(t *testing.T) {
+	keys := map[string]string{"bucket:a": "1", "inline:x": strings.Repeat("p", 4096), "s3key:AK": "secret"}
+	legacy := newLegacyStore(t, keys)
+	drives := newFakeDrives(t, 4)
+
+	db := openTestMirror(t, drives, 3, legacy)
+	for k, v := range keys {
+		got, err := db.Get([]byte(k))
+		if err != nil || string(got) != v {
+			t.Fatalf("migrated %s: %q %v", k, got, err)
+		}
+	}
+	assertCopiesIdentical(t, db)
+
+	if dirExists(legacy) {
+		t.Fatal("legacy store still in place")
+	}
+	moved, _ := filepath.Glob(legacy + ".migrated-*")
+	if len(moved) != 1 {
+		t.Fatalf("migrated store kept as %v", moved)
+	}
+
+	db = closeAndReopen(t, db, drives, 3)
+	if got, err := db.Get([]byte("bucket:a")); err != nil || string(got) != "1" {
+		t.Fatalf("after restart: %q %v", got, err)
+	}
+}
+
+func TestMirrorMigrationConflicts(t *testing.T) {
+	t.Run("unmigrated store next to copies", func(t *testing.T) {
+		drives := newFakeDrives(t, 3)
+		db := openTestMirror(t, drives, 2, "")
+		writeSome(t, db, "a", 2)
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		legacy := newLegacyStore(t, map[string]string{"k": "v"})
+		_, err := openMirror(context.Background(), MirrorOptions{Drives: drives, Copies: 2, LegacyStore: legacy})
+		if !errors.Is(err, ErrMetadataConflict) {
+			t.Fatalf("open: %v, want ErrMetadataConflict", err)
+		}
+		if !dirExists(legacy) {
+			t.Fatal("conflicting store was moved")
+		}
+	})
+
+	t.Run("store migrated to another set", func(t *testing.T) {
+		legacy := newLegacyStore(t, map[string]string{"k": "v"})
+		db := openTestMirror(t, newFakeDrives(t, 2), 2, legacy)
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		moved, _ := filepath.Glob(legacy + ".migrated-*")
+		if err := os.Rename(moved[0], legacy); err != nil {
+			t.Fatal(err)
+		}
+
+		other := newFakeDrives(t, 2)
+		other.setID = "set-b"
+		_, err := openMirror(context.Background(), MirrorOptions{Drives: other, Copies: 2, LegacyStore: legacy})
+		if !errors.Is(err, ErrMetadataConflict) {
+			t.Fatalf("open: %v, want ErrMetadataConflict", err)
+		}
+	})
+
+	t.Run("interrupted migration resumes", func(t *testing.T) {
+		legacy := newLegacyStore(t, map[string]string{"k": "v"})
+		drives := newFakeDrives(t, 3)
+
+		db, err := NewPebbleDBWithSync(legacy, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := newMirror(MirrorOptions{Drives: drives, Copies: 2})
+		if err := m.stampLegacy(&candidate{cp: db.primary.Load()}); err != nil {
+			t.Fatal(err)
+		}
+		cp, err := installCheckpoint(db.primary.Load(), drives.DriveRoot(0), 8<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(cp.close(), db.Close()); err != nil {
+			t.Fatal(err)
+		}
+
+		mirrored := openTestMirror(t, drives, 2, legacy)
+		if got, err := mirrored.Get([]byte("k")); err != nil || string(got) != "v" {
+			t.Fatalf("resumed migration: %q %v", got, err)
+		}
+		assertCopiesIdentical(t, mirrored)
+		if dirExists(legacy) {
+			t.Fatal("legacy store still in place")
+		}
+	})
+}
+
 func TestMirrorRemovesInterruptedRebuilds(t *testing.T) {
 	drives := newFakeDrives(t, 2)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	writeSome(t, db, "a", 3)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -600,7 +716,7 @@ func TestMirrorRemovesInterruptedRebuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db = openTestMirror(t, drives, 2)
+	db = openTestMirror(t, drives, 2, "")
 	if dirExists(leftover) {
 		t.Fatal("interrupted rebuild left in place")
 	}
@@ -609,7 +725,7 @@ func TestMirrorRemovesInterruptedRebuilds(t *testing.T) {
 
 func TestMirrorSnapshotAndIteratorsReadPrimary(t *testing.T) {
 	drives := newFakeDrives(t, 3)
-	db := openTestMirror(t, drives, 3)
+	db := openTestMirror(t, drives, 3, "")
 	writeSome(t, db, "a", 10)
 
 	snap, err := db.NewSnapshot()
@@ -663,7 +779,7 @@ func TestMirrorCloseRejectsWrites(t *testing.T) {
 
 func TestMirrorNeverRecreatesAWipedDriveRoot(t *testing.T) {
 	drives := newFakeDrives(t, 3)
-	db := openTestMirror(t, drives, 2)
+	db := openTestMirror(t, drives, 2, "")
 	writeSome(t, db, "a", 5)
 
 	root := drives.DriveRoot(0)

@@ -16,6 +16,8 @@ import (
 	"github.com/phuslu/log"
 )
 
+const migratedStoreLayout = "20060102-150405"
+
 type candidate struct {
 	copy *mirrorCopy
 	cp   *metaCopy
@@ -23,8 +25,8 @@ type candidate struct {
 }
 
 // reconcile opens every reachable copy and brings each one level with the most recent copy that
-// the mirror state still trusts.
-func (m *mirror) reconcile(ctx context.Context) error {
+// the mirror state still trusts. A single-directory store found next to no copy is migrated.
+func (m *mirror) reconcile(ctx context.Context, legacyPath string) error {
 	state := newestState(m.drives)
 	m.stateGen = state.Generation
 
@@ -32,7 +34,19 @@ func (m *mirror) reconcile(ctx context.Context) error {
 		return err
 	}
 
-	source, err := m.chooseSource(state)
+	legacy, err := m.openLegacy(legacyPath)
+	if err != nil {
+		return err
+	}
+	if legacy != nil {
+		defer func() {
+			if legacy.cp != nil {
+				_ = legacy.cp.close() // only reached on a failed start, which reports its own error
+			}
+		}()
+	}
+
+	source, err := m.chooseSource(state, legacy)
 	if err != nil {
 		return err
 	}
@@ -45,6 +59,12 @@ func (m *mirror) reconcile(ctx context.Context) error {
 	m.seq = source.seq
 	if err := m.levelCopies(ctx, state, source); err != nil {
 		return err
+	}
+
+	if legacy != nil {
+		if err := m.retireLegacy(legacyPath, legacy); err != nil {
+			return err
+		}
 	}
 
 	m.publishPrimary()
@@ -105,8 +125,71 @@ func (m *mirror) openVerified(dir string) (*metaCopy, uint64, error) {
 	return cp, seq, nil
 }
 
-// chooseSource picks the trusted copy with the highest sequence.
-func (m *mirror) chooseSource(state mirrorState) (*candidate, error) {
+func (m *mirror) openLegacy(path string) (*candidate, error) {
+	if path == "" || !dirExists(path) {
+		return nil, nil
+	}
+
+	cp, err := openCopy(path, m.cacheBytes)
+	if err != nil {
+		return nil, fmt.Errorf("open metadata store %s: %w", path, err)
+	}
+	legacy := &candidate{cp: cp}
+
+	setID, err := readSetID(cp.db)
+	if err == nil {
+		legacy.seq, err = readSeq(cp.db)
+	}
+	if err == nil {
+		err = m.checkLegacy(path, setID)
+	}
+	if err == nil && setID == "" {
+		err = m.stampLegacy(legacy)
+	}
+	if err != nil {
+		return nil, errors.Join(err, cp.close())
+	}
+	return legacy, nil
+}
+
+func (m *mirror) checkLegacy(path, setID string) error {
+	if setID != "" && setID != m.drives.SetID() {
+		return fmt.Errorf("%w: %s was migrated to drive set %q, the drives carry set %q", ErrMetadataConflict, path, setID, m.drives.SetID())
+	}
+	if setID != "" {
+		return nil
+	}
+
+	for _, c := range m.copies {
+		if c.cp != nil {
+			return fmt.Errorf("%w: %s holds a database and %s holds a metadata copy; move one of them away", ErrMetadataConflict, path, copyDir(m.drives.DriveRoot(c.drive)))
+		}
+	}
+	if m.stateGen > 0 {
+		return fmt.Errorf("%w: %s holds a database but the drives already carry a metadata mirror; move it away", ErrMetadataConflict, path)
+	}
+	return nil
+}
+
+func (m *mirror) stampLegacy(legacy *candidate) error {
+	b := legacy.cp.db.NewBatch()
+	defer b.Close()
+
+	if err := b.Set(mirrorSetKey, []byte(m.drives.SetID()), nil); err != nil {
+		return fmt.Errorf("stamp metadata store: %w", err)
+	}
+	if err := b.Set(mirrorSeqKey, encodeSeq(legacy.seq), nil); err != nil {
+		return fmt.Errorf("stamp metadata store: %w", err)
+	}
+	if err := b.Commit(pebble.Sync); err != nil {
+		return fmt.Errorf("stamp metadata store: %w", err)
+	}
+	return nil
+}
+
+// chooseSource picks the trusted copy with the highest sequence; a legacy store only wins over
+// copies that are behind it.
+func (m *mirror) chooseSource(state mirrorState, legacy *candidate) (*candidate, error) {
 	var best *candidate
 	var untrusted []string
 
@@ -124,6 +207,9 @@ func (m *mirror) chooseSource(state mirrorState) (*candidate, error) {
 		if best == nil || c.seq > best.seq {
 			best = &candidate{copy: c, cp: c.cp, seq: c.seq}
 		}
+	}
+	if legacy != nil && (best == nil || legacy.seq > best.seq) {
+		best = legacy
 	}
 	if best != nil {
 		return best, nil
@@ -238,6 +324,47 @@ func (m *mirror) rebuildOffline(src *metaCopy, c *mirrorCopy) error {
 	c.cp, c.seq = cp, seq
 	log.Info().Int("drive", c.drive).Uint64("sequence", seq).Msg("Metadata copy rebuilt")
 	return nil
+}
+
+func (m *mirror) retireLegacy(path string, legacy *candidate) error {
+	for _, c := range m.live {
+		if c.seq < legacy.seq {
+			return fmt.Errorf("metadata copy on drive %d holds sequence %d, the migrated store holds %d", c.drive, c.seq, legacy.seq)
+		}
+	}
+
+	if err := legacy.cp.close(); err != nil {
+		return fmt.Errorf("close migrated metadata store %s: %w", path, err)
+	}
+	legacy.cp = nil
+
+	target, err := freeName(path + ".migrated-" + m.now().UTC().Format(migratedStoreLayout))
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, target); err != nil {
+		return fmt.Errorf("set aside migrated metadata store %s: %w", path, err)
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+
+	log.Warn().Str("from", path).Str("kept_as", target).Int("copies", len(m.live)).Msg("Metadata store moved onto the drives; the old store is kept and can be deleted once the server runs well")
+	return nil
+}
+
+func freeName(base string) (string, error) {
+	name := base
+	for i := 1; ; i++ {
+		_, err := os.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return name, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("stat %s: %w", name, err)
+		}
+		name = base + "." + strconv.Itoa(i)
+	}
 }
 
 // newCopyTemp never creates the drive root: a wiped or unmounted drive must not get a copy on
