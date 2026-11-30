@@ -494,3 +494,42 @@ func TestCheckFollowsTheDriveSet(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckKeepsMetadataReserveOnMetadataDrives(t *testing.T) {
+	dir := setDataDir(t)
+	config.SetDiskSafeguardForTest(0, 0, 0)
+
+	drives := make([]string, 4)
+	for i := range drives {
+		drives[i] = filepath.Join(dir, "drive", string(rune('a'+i)))
+		if err := os.MkdirAll(drives[i], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free := sysinfo.DiskFreeBytes(drives[0])
+	reserve := metadataReserve(sysinfo.DiskTotalBytes(drives[0]))
+	if free < 0 || free < 2*reserve {
+		t.Skipf("drive filesystem too full to exercise the reserve: free=%d reserve=%d", free, reserve)
+	}
+	ConfigureDrives(drives, 3, 1)
+	t.Cleanup(func() { ConfigureDrives(nil, 0, 0); ConfigureMetadataCopies(0) })
+
+	share := free - reserve/2
+	extra := share * 3
+	cases := []struct {
+		name   string
+		copies int
+		want   error
+	}{
+		{name: "no metadata copies", copies: 0},
+		{name: "a share eating the reserve of a metadata drive", copies: 2, want: ErrInsufficientStorage},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ConfigureMetadataCopies(tc.copies)
+			if err := Check(extra); !errors.Is(err, tc.want) {
+				t.Fatalf("Check err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

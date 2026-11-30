@@ -114,7 +114,16 @@ type driveLayout struct {
 	parity int
 }
 
-var drives atomic.Pointer[driveLayout]
+var (
+	drives         atomic.Pointer[driveLayout]
+	metadataCopies atomic.Int32
+)
+
+// ConfigureMetadataCopies keeps the metadata reserve on the first count drives, which hold the
+// metadata copies: a copy that runs out of space leaves the mirror.
+func ConfigureMetadataCopies(count int) {
+	metadataCopies.Store(int32(count))
+}
 
 // ConfigureDrives makes space checks follow the drives that hold the chunks instead of the data
 // directory alone: a drive set of data+parity drives, or one drive with no parity. No paths
@@ -157,11 +166,25 @@ func (l *driveLayout) check(pending int64) error {
 	switch {
 	case reachable < l.writeQuorum():
 		return ErrDrivesUnavailable
-	case roomy < l.writeQuorum():
+	case roomy < l.writeQuorum(), !l.metadataHasRoom(share):
 		return ErrInsufficientStorage
 	default:
 		return nil
 	}
+}
+
+func (l *driveLayout) metadataHasRoom(share int64) bool {
+	count := min(int(metadataCopies.Load()), len(l.paths))
+	for _, path := range l.paths[:count] {
+		free := sysinfo.DiskFreeBytes(path)
+		if free < 0 {
+			continue
+		}
+		if free-share < metadataReserve(sysinfo.DiskTotalBytes(path)) {
+			return false
+		}
+	}
+	return true
 }
 
 func driveHasRoom(path string, extra int64) (reachable, room bool) {

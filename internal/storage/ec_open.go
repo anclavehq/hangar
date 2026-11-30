@@ -23,6 +23,7 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 	drives := config.StorageDrives()
 	if len(drives) == 0 {
 		SetChunkBackend(nil)
+		diskspace.ConfigureMetadataCopies(0)
 		if drive := config.SingleStorageDrive(); drive != "" {
 			diskspace.ConfigureDrives([]string{drive}, 1, 0)
 		} else {
@@ -44,6 +45,7 @@ func OpenChunkBackend() (*LocalECChunkStore, error) {
 	SetChunkStore(store)
 	SetChunkBackend(store)
 	diskspace.ConfigureDrives(drives, set.Data, set.Parity)
+	diskspace.ConfigureMetadataCopies(config.MetadataCopies())
 
 	if store.legacy.Load() {
 		log.Warn().Str("path", legacyChunksRoot()).Msg("Chunks from the single-directory layout found: they stay readable and are moved onto the drive set in the background")
