@@ -102,6 +102,8 @@ func (e *Env) put(bucket, key string, spec ObjectSpec) (*ObjectState, error) {
 		err             error
 	)
 	switch {
+	case spec.ViaHTTPAPI && !e.legacy:
+		return nil, fmt.Errorf("put %s/%s: the native HTTP API only exists on the legacy binary", bucket, key)
 	case spec.ViaHTTPAPI:
 		etag, versionID, state.ObjectHash, err = e.putHTTP(bucket, httpUploadPath(bucket, key, spec), body)
 	case len(spec.PartSizes) > 0:

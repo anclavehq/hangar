@@ -468,7 +468,7 @@ func (e *Env) httpList(bucket string) (map[string]httpListedObject, error) {
 	return byKey, nil
 }
 
-func (e *Env) checkHTTPListAndObjectHash(requireHash bool) []error {
+func (e *Env) checkHTTPListAndObjectHash() []error {
 	var errs []error
 	hashBySHA := map[string]string{}
 
@@ -501,19 +501,16 @@ func (e *Env) checkHTTPListAndObjectHash(requireHash bool) []error {
 			if !ok {
 				continue
 			}
-			errs = append(errs, checkObjectHash(name, key, state, obj.ObjectHash, requireHash, hashBySHA)...)
+			errs = append(errs, checkObjectHash(name, key, state, obj.ObjectHash, hashBySHA)...)
 		}
 	}
 	return errs
 }
 
-func checkObjectHash(bucket, key string, state *ObjectState, listed string, requireHash bool, hashBySHA map[string]string) []error {
+func checkObjectHash(bucket, key string, state *ObjectState, listed string, hashBySHA map[string]string) []error {
 	where := bucket + "/" + key
 	switch {
 	case state.ObjectHash == "" && listed == "":
-		if requireHash {
-			return []error{fmt.Errorf("%s: object_hash still empty", where)}
-		}
 		return nil
 	case state.ObjectHash == "":
 		state.ObjectHash = listed

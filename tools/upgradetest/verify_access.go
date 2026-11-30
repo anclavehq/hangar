@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -498,4 +499,113 @@ func (e *Env) completePending(p PendingUpload) error {
 
 	e.model.bucket(p.Bucket).recordPut(p.Key, versionID, &ObjectState{Spec: p.Spec, SHA256: harness.SHA256Hex(body), ETag: etag})
 	return nil
+}
+
+func (e *Env) checkNativeAPIGone() []error {
+	var errs []error
+
+	for _, grant := range e.model.Tokens {
+		for _, probe := range []struct {
+			method string
+			path   string
+			body   []byte
+		}{
+			{method: http.MethodGet, path: "/" + grant.Bucket},
+			{method: http.MethodGet, path: httpObjectPath(bucketPlain, readProbeKey)},
+			{method: http.MethodPut, path: httpObjectPath(bucketPlain, probeKey), body: []byte("probe")},
+		} {
+			resp, _, err := e.httpDo(probe.method, probe.path, grant.Token, probe.body)
+			if err != nil || resp.StatusCode != http.StatusNotFound {
+				errs = append(errs, fmt.Errorf("legacy token on %s %s answered %v %v, want 404", probe.method, probe.path, statusOf(resp), err))
+			}
+		}
+	}
+
+	if len(e.model.Tokens) > 0 {
+		resp, _, err := e.httpDo(http.MethodGet, "/admin/buckets", e.model.Tokens[0].Token, nil)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			errs = append(errs, fmt.Errorf("legacy token on the admin API answered %v %v, want 401", statusOf(resp), err))
+		}
+	}
+
+	if _, err := e.s3.HeadObject(e.ctx, &s3.HeadObjectInput{Bucket: aws.String(bucketPlain), Key: aws.String(probeKey)}); harness.HTTPStatus(err) != http.StatusNotFound {
+		errs = append(errs, fmt.Errorf("a native write probe reached the store: %v", err))
+	}
+	return errs
+}
+
+func (e *Env) checkPublicAnonymousS3() []error {
+	var errs []error
+
+	public := e.model.bucket(bucketPublic)
+	for _, key := range public.currentKeys() {
+		resp, body, err := e.anonymousS3Get(httpObjectPath(bucketPublic, key))
+		if err != nil || resp.StatusCode != http.StatusOK || harness.SHA256Hex(body) != public.current(key).SHA256 {
+			errs = append(errs, fmt.Errorf("anonymous S3 read of public %s failed: %v %v", key, statusOf(resp), err))
+		}
+	}
+
+	resp, _, err := e.anonymousS3Get(httpObjectPath(bucketPlain, readProbeKey))
+	if err != nil || !isDenied(resp.StatusCode) {
+		errs = append(errs, fmt.Errorf("anonymous S3 read of a private bucket was not rejected: %v %v", statusOf(resp), err))
+	}
+
+	resp, _, err = e.httpDo(http.MethodGet, httpObjectPath(bucketPublic, public.currentKeys()[0]), "", nil)
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		errs = append(errs, fmt.Errorf("anonymous read on the admin listener answered %v %v, want 404", statusOf(resp), err))
+	}
+	return errs
+}
+
+func (e *Env) anonymousS3Get(path string) (*http.Response, []byte, error) {
+	resp, err := e.httpCli.Get(e.s3URL + path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("GET %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read GET %s: %w", path, err)
+	}
+	return resp, body, nil
+}
+
+func (e *Env) checkAdminAPI() []error {
+	var errs []error
+
+	var listed struct {
+		Buckets []struct {
+			Name string `json:"name"`
+		} `json:"buckets"`
+	}
+	if err := e.admin.Do(http.MethodGet, "/admin/buckets", nil, &listed); err != nil {
+		errs = append(errs, err)
+	}
+	got := make([]string, 0, len(listed.Buckets))
+	for _, b := range listed.Buckets {
+		got = append(got, b.Name)
+	}
+	sort.Strings(got)
+	if diff := diffLists(got, e.model.sortedBucketNames()); diff != "" {
+		errs = append(errs, fmt.Errorf("admin bucket list: %s", diff))
+	}
+
+	var detailed map[string]any
+	if err := e.admin.Do(http.MethodGet, "/status", nil, &detailed); err != nil {
+		errs = append(errs, err)
+	}
+	if detailed["status"] != "ok" || detailed["checks"] == nil || detailed["version"] == nil {
+		errs = append(errs, fmt.Errorf("admin /status answered %v, want ok with checks and version", detailed))
+	}
+
+	resp, raw, err := e.httpDo(http.MethodGet, "/status", "", nil)
+	var anonymous map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &anonymous)
+	}
+	if err != nil || resp.StatusCode != http.StatusOK || len(anonymous) != 2 || anonymous["status"] != "ok" {
+		errs = append(errs, fmt.Errorf("anonymous /status answered %v %s %v, want only status and version", statusOf(resp), raw, err))
+	}
+	return errs
 }

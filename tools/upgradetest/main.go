@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	migrationLogLine = "Decoded legacy percent-escaped object keys"
-	gcAge            = 2 * time.Hour
+	migrationLogLine  = "Decoded legacy percent-escaped object keys"
+	tokenPurgeLogLine = "Deleted legacy bucket tokens"
+	gcAge             = 2 * time.Hour
 
 	snapshotLock       = "lock"
 	snapshotEncryption = "encryption"
@@ -159,7 +160,7 @@ func (r *runner) run() error {
 		return err
 	}
 	r.checkMigrationRanOnce("head-4")
-	r.verifyAll(env, "head-4", true)
+	r.verifyAll(env, "head-4")
 	r.checkCleanLog("head-4")
 	return r.stop(srv, "head-4")
 }
@@ -201,7 +202,7 @@ func (r *runner) seedLegacy() error {
 	r.model.Snapshots[snapshotEncryption] = env.encryptionSnapshot()
 	r.model.Snapshots[snapshotBuckets] = env.bucketConfigSnapshot()
 
-	r.verifyWith(r.report.Note, env, "legacy baseline", false)
+	r.verifyWith(r.report.Note, env, "legacy baseline")
 	r.report.Info("legacy dataset: %s", r.datasetSummary())
 
 	if err := r.saveManifest(); err != nil {
@@ -221,7 +222,8 @@ func (r *runner) firstHeadStart() error {
 	r.report.Check("head-1 startup log readable", err)
 	r.report.Info("head-1 key migration log lines: %d", migrated)
 
-	r.verifyAll(env, "head-1", true)
+	r.checkTokensPurged("head-1", len(r.model.Tokens))
+	r.verifyAll(env, "head-1")
 	r.report.Check("head-1 unfinished legacy multipart uploads complete", env.completePendingUploads()...)
 	r.report.Check("head-1 completed uploads read back", env.checkCurrentObjects()...)
 	r.checkCleanLog("head-1")
@@ -239,7 +241,8 @@ func (r *runner) headRound(label string, compression bool, seed func(*dataset) e
 		return err
 	}
 	r.checkMigrationRanOnce(label)
-	r.verifyAll(env, label+" after restart", true)
+	r.checkTokensPurged(label, 0)
+	r.verifyAll(env, label+" after restart")
 
 	if err := seed(r.data); err != nil {
 		_ = srv.Stop()
@@ -248,7 +251,7 @@ func (r *runner) headRound(label string, compression bool, seed func(*dataset) e
 	mergeSnapshot(r.model.Snapshots[snapshotLock], env.lockSnapshot())
 	mergeSnapshot(r.model.Snapshots[snapshotEncryption], env.encryptionSnapshot())
 
-	r.verifyAll(env, label+" after new writes", false)
+	r.verifyAll(env, label+" after new writes")
 	r.checkCleanLog(label)
 
 	if err := r.saveManifest(); err != nil {
@@ -268,22 +271,29 @@ func mergeSnapshot(dst, src map[string]string) {
 
 type checkFunc func(name string, errs ...error)
 
-func (r *runner) verifyAll(env *Env, phase string, requireHash bool) {
-	r.verifyWith(func(name string, errs ...error) { r.report.Check(name, errs...) }, env, phase, requireHash)
+func (r *runner) verifyAll(env *Env, phase string) {
+	r.verifyWith(func(name string, errs ...error) { r.report.Check(name, errs...) }, env, phase)
 }
 
-func (r *runner) verifyWith(check checkFunc, env *Env, phase string, requireHash bool) {
+func (r *runner) verifyWith(check checkFunc, env *Env, phase string) {
 	check(phase+": objects byte-exact (full + ranges), etag, metadata, tags", env.checkCurrentObjects()...)
 	check(phase+": versions and delete markers", env.checkVersions()...)
 	check(phase+": LIST v1/v2 with special-char prefixes and delimiter", env.checkLists()...)
-	check(phase+": HTTP API listing and object_hash", env.checkHTTPListAndObjectHash(requireHash)...)
 	check(phase+": object lock enforced", env.checkObjectLock()...)
 	check(phase+": object lock retention and legal hold preserved", compareSnapshot("lock", env.lockSnapshot(), r.model.Snapshots[snapshotLock])...)
 	check(phase+": SSE-C objects need the right key", env.checkSSECustomerKeyRequired()...)
 	check(phase+": SSE headers preserved", compareSnapshot("encryption", env.encryptionSnapshot(), r.model.Snapshots[snapshotEncryption])...)
 	check(phase+": bucket configs preserved", compareSnapshot("bucket", env.bucketConfigSnapshot(), r.model.Snapshots[snapshotBuckets])...)
-	check(phase+": HTTP tokens and permissions", env.checkHTTPTokens()...)
 	check(phase+": S3 keys and permissions", env.checkS3Keys()...)
+
+	if env.legacy {
+		check(phase+": HTTP API listing and object_hash", env.checkHTTPListAndObjectHash()...)
+		check(phase+": HTTP tokens and permissions", env.checkHTTPTokens()...)
+		return
+	}
+	check(phase+": native data plane and bucket tokens are gone", env.checkNativeAPIGone()...)
+	check(phase+": public bucket served anonymously over S3 only", env.checkPublicAnonymousS3()...)
+	check(phase+": admin API answers", env.checkAdminAPI()...)
 }
 
 func (r *runner) sectionCount(label, needle string) (int, error) {
@@ -292,6 +302,26 @@ func (r *runner) sectionCount(label, needle string) (int, error) {
 		return 0, err
 	}
 	return strings.Count(section, needle), nil
+}
+
+func (r *runner) checkTokensPurged(label string, want int) {
+	section, err := harness.LogSection(r.logPath, label)
+	if err == nil {
+		lines := 0
+		for _, line := range strings.Split(section, "\n") {
+			if !strings.Contains(line, tokenPurgeLogLine) {
+				continue
+			}
+			lines++
+			if needle := fmt.Sprintf(`"tokens":%d`, want); !strings.Contains(line, needle) {
+				err = errors.Join(err, fmt.Errorf("purge log line %q does not report %d tokens", line, want))
+			}
+		}
+		if wantLines := min(want, 1); lines != wantLines {
+			err = errors.Join(err, fmt.Errorf("%d token purge log lines, want %d", lines, wantLines))
+		}
+	}
+	r.report.Check(fmt.Sprintf("%s purged %d legacy bucket tokens", label, want), err)
 }
 
 func (r *runner) checkMigrationRanOnce(label string) {
