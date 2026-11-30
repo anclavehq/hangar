@@ -425,6 +425,63 @@ func TestMirrorLastCopyFailureFailsWrites(t *testing.T) {
 	}
 }
 
+func TestMirrorEncodeFailureFailsOnlyItsRequest(t *testing.T) {
+	drives := newFakeDrives(t, 2)
+	db := openTestMirror(t, drives, 2, "")
+	m := db.mirror
+
+	m.beforeEncode = func(ops []BatchOp) error {
+		if string(ops[0].Key) == "bad" {
+			return errors.New("unencodable")
+		}
+		return nil
+	}
+
+	good := &commitRequest{ops: []BatchOp{{Key: []byte("good"), Value: []byte("v")}}, signal: make(chan bool, 1)}
+	bad := &commitRequest{ops: []BatchOp{{Key: []byte("bad"), Value: []byte("v")}}, signal: make(chan bool, 1)}
+	m.queue = []*commitRequest{good, bad}
+	m.leading = true
+	m.lead(good)
+
+	if good.err != nil {
+		t.Fatalf("valid request grouped with an unencodable one: %v", good.err)
+	}
+	if bad.err == nil {
+		t.Fatal("unencodable request reported no error")
+	}
+	if v, err := db.Get([]byte("good")); err != nil || string(v) != "v" {
+		t.Fatalf("valid request not written: %q %v", v, err)
+	}
+}
+
+func TestMirrorUnrecordedWriteIsReportedAsApplied(t *testing.T) {
+	drives := newFakeDrives(t, 2)
+	db := openTestMirror(t, drives, 2, "")
+	m := db.mirror
+
+	m.beforeApply = func(drive int) error {
+		if drive == 1 {
+			return fmt.Errorf("drive %d: %w", drive, os.ErrPermission)
+		}
+		return nil
+	}
+	for _, d := range drives.drives {
+		dir := filepath.Join(d.root, systemDirName)
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	}
+
+	err := db.Put([]byte("k"), []byte("v"))
+	if !errors.Is(err, ErrMetadataUnrecorded) || !errors.Is(err, ErrNoMetadataCopy) {
+		t.Fatalf("put with no drive taking the record: %v, want ErrMetadataUnrecorded", err)
+	}
+	if v, err := db.Get([]byte("k")); err != nil || string(v) != "v" {
+		t.Fatalf("applied write not served: %q %v", v, err)
+	}
+}
+
 func TestMirrorHealthyWriteDoesNotWakeCopyChecks(t *testing.T) {
 	drives := newFakeDrives(t, 2)
 	db := openTestMirror(t, drives, 2, "")

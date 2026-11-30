@@ -21,6 +21,10 @@ var (
 	ErrForeignMetadata  = errors.New("metadata copy belongs to another drive set")
 	ErrMetadataConflict = errors.New("metadata store and metadata copies conflict")
 	ErrMetadataBehind   = errors.New("the metadata copies holding the latest writes are unavailable")
+	// ErrMetadataUnrecorded reports a write the live copies hold and serve, left unacknowledged
+	// because no drive took the record of which copies are current: undoing it would fail the same way.
+	ErrMetadataUnrecorded = fmt.Errorf("write applied but the record of current metadata copies could not be written: %w", ErrNoMetadataCopy)
+	errEncodeBatch        = errors.New("encode metadata batch")
 )
 
 var (
@@ -121,6 +125,7 @@ type mirror struct {
 
 	replayLimit     int
 	beforeApply     func(drive int) error
+	beforeEncode    func(ops []BatchOp) error
 	afterCheckpoint func()
 	afterReplay     func()
 }
@@ -250,6 +255,10 @@ func (m *mirror) lead(self *commitRequest) {
 	err := m.commitGroup(group)
 	for _, r := range group {
 		r.err = err
+		// One request that cannot be encoded must not fail the others grouped with it.
+		if errors.Is(err, errEncodeBatch) && len(group) > 1 {
+			r.err = m.commitGroup([]*commitRequest{r})
+		}
 		if r != self {
 			r.signal <- false
 		}
@@ -288,8 +297,8 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 	first := live[0].cp.db.NewBatch()
 	batches[0] = first
 	for _, r := range group {
-		if err := encodeOps(first, r.ops, r.ranges); err != nil {
-			return fmt.Errorf("encode metadata batch: %w", err)
+		if err := m.encode(first, r); err != nil {
+			return fmt.Errorf("%w: %w", errEncodeBatch, err)
 		}
 	}
 	if err := first.Set(mirrorSeqKey, encodeSeq(seq), nil); err != nil {
@@ -337,7 +346,19 @@ func (m *mirror) commitGroup(group []*commitRequest) error {
 	if len(failed) == 0 && !m.stateDirty {
 		return nil
 	}
-	return m.publishState()
+	if err := m.publishState(); err != nil {
+		return fmt.Errorf("%w: %w", ErrMetadataUnrecorded, err)
+	}
+	return nil
+}
+
+func (m *mirror) encode(b *pebble.Batch, r *commitRequest) error {
+	if m.beforeEncode != nil {
+		if err := m.beforeEncode(r.ops); err != nil {
+			return err
+		}
+	}
+	return encodeOps(b, r.ops, r.ranges)
 }
 
 func (m *mirror) applyAll(live []*mirrorCopy, batches []*pebble.Batch) []error {
