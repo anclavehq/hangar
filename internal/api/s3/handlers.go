@@ -1087,7 +1087,6 @@ func setObjectHeaders(c *fiber.Ctx, m *storage.Metadatas) {
 	}
 
 	writeSSEHeaders(c, m)
-	writeChecksumHeaders(c, m.ChecksumAlgorithm, m.ChecksumValue)
 	echoObjectLockHeaders(c, m)
 	writeTaggingCount(c, m.Tags)
 	writeStoredObjectHeaders(c, m.ObjectHeaders)
@@ -1172,6 +1171,7 @@ func sendObjectHead(c *fiber.Ctx, info *bucket.BucketInfo, m *storage.Metadatas)
 	if span.partsCount > 0 {
 		c.Set("x-amz-mp-parts-count", strconv.Itoa(span.partsCount))
 	}
+	writeObjectChecksumHeaders(c, m.ChecksumAlgorithm, m.ChecksumValue, span.partial)
 
 	if !span.partial {
 		c.Status(fiber.StatusOK)
@@ -1269,6 +1269,7 @@ func sendObject(c *fiber.Ctx, info *bucket.BucketInfo, key string, m *storage.Me
 	if span.partsCount > 0 {
 		c.Set("x-amz-mp-parts-count", strconv.Itoa(span.partsCount))
 	}
+	writeObjectChecksumHeaders(c, m.ChecksumAlgorithm, m.ChecksumValue, span.partial)
 
 	if !span.partial {
 		return serveFullObject(c, name, key, m, sseReq)

@@ -112,6 +112,13 @@ func writeChecksumHeaders(c *fiber.Ctx, algo, value string) {
 	c.Set("x-amz-checksum-type", checksumType(value))
 }
 
+func writeObjectChecksumHeaders(c *fiber.Ctx, algo, value string, partial bool) {
+	if partial || !strings.EqualFold(c.Get("x-amz-checksum-mode"), "ENABLED") {
+		return
+	}
+	writeChecksumHeaders(c, algo, value)
+}
+
 func checksumType(value string) string {
 	if strings.Contains(value, "-") {
 		return "COMPOSITE"

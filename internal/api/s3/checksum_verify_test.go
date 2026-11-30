@@ -311,3 +311,49 @@ func signAllHeaders(t *testing.T, s *s3TestServer, path string, headers http.Hea
 	return "AWS4-HMAC-SHA256 Credential=" + s.key.AccessKeyID + "/" + date + "/" + region + "/s3/aws4_request," +
 		"SignedHeaders=" + joined + ",Signature=" + sig
 }
+
+func TestS3ObjectChecksumOnlyOnValidatedFullResponses(t *testing.T) {
+	s := newS3TestServer(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "ckget"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+
+	content := []byte("checksum returned only for full validated reads")
+	put := s.sign(t, http.MethodPut, "/ckget/obj", "", content)
+	put.Header.Set("x-amz-checksum-crc64nvme", checksumBase64(t, "crc64nvme", content))
+	if r, err := s.client.Do(put); err != nil || r.StatusCode != http.StatusOK {
+		t.Fatalf("put: status=%v err=%v", r, err)
+	}
+
+	tests := []struct {
+		name         string
+		method       string
+		headers      map[string]string
+		wantChecksum bool
+	}{
+		{name: "get with checksum mode", method: http.MethodGet, headers: map[string]string{"x-amz-checksum-mode": "ENABLED"}, wantChecksum: true},
+		{name: "head with checksum mode", method: http.MethodHead, headers: map[string]string{"x-amz-checksum-mode": "ENABLED"}, wantChecksum: true},
+		{name: "get without checksum mode", method: http.MethodGet},
+		{name: "ranged get with checksum mode", method: http.MethodGet, headers: map[string]string{"x-amz-checksum-mode": "ENABLED", "Range": "bytes=0-9"}},
+		{name: "ranged head with checksum mode", method: http.MethodHead, headers: map[string]string{"x-amz-checksum-mode": "ENABLED", "Range": "bytes=5-"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := s.sign(t, tc.method, "/ckget/obj", "", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			r, err := s.client.Do(req)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+			r.Body.Close()
+
+			got := r.Header.Get("x-amz-checksum-crc64nvme") != ""
+			if got != tc.wantChecksum || (r.Header.Get("x-amz-checksum-type") != "") != tc.wantChecksum {
+				t.Fatalf("status=%d checksum header present=%v want %v", r.StatusCode, got, tc.wantChecksum)
+			}
+		})
+	}
+}

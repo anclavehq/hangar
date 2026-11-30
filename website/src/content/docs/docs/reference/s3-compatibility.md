@@ -108,7 +108,7 @@ See [Encryption](/docs/s3/encryption/).
 
 | Header | Status | Notes |
 |--------|--------|-------|
-| `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256` | Supported | Verified against the body, as a header or a trailer. A mismatch is rejected. Stored and returned on GET, HEAD, PUT, UploadPart and copies |
+| `x-amz-checksum-crc32`, `-crc32c`, `-crc64nvme`, `-sha1`, `-sha256` | Supported | Verified against the body, as a header or a trailer. A mismatch is rejected. Returned on PUT, UploadPart and copies, and on GET and HEAD of the whole object when the request sends `x-amz-checksum-mode: ENABLED`, as on AWS. Ranged reads get no checksum |
 | `x-amz-sdk-checksum-algorithm` / `x-amz-checksum-algorithm` | Supported | |
 | `x-amz-checksum-type` | Supported | `FULL_OBJECT`, or `COMPOSITE` for multipart objects. Multipart uploads get a composite checksum for CRC32, CRC32C, SHA1 and SHA256, and a full-object checksum for CRC64NVME, when every part sent one |
 | `Content-MD5` | Supported | Verified against the body |
