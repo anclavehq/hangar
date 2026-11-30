@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phuslu/log"
+
 	"github.com/sowahq/hangar/internal/service/bucket"
 	"github.com/sowahq/hangar/internal/service/object"
 )
@@ -42,6 +44,8 @@ type TargetView struct {
 	Region       string `json:"region"`
 	AccessKeyID  string `json:"access_key_id"`
 	CreatedAt    int64  `json:"created_at"`
+
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func viewOf(t bucket.RemoteTarget) TargetView {
@@ -108,7 +112,14 @@ func AddTarget(ctx context.Context, bucketName string, in TargetInput) (TargetVi
 	if err := bucket.AddRemoteTarget(bucketName, target); err != nil {
 		return TargetView{}, err
 	}
-	return viewOf(target), nil
+
+	view := viewOf(target)
+	if err := checkTargetProbe(ctx, client); err != nil {
+		warning := fmt.Sprintf("HEAD on target bucket %s failed (%v): a change the target keeps failing is retried until another change goes through or the heal pass runs", client.bucket, err)
+		log.Warn().Err(err).Str("bucket", bucketName).Str("target", target.ARN()).Msg("replication target refuses HEAD on its bucket, the liveness probe will fail")
+		view.Warnings = append(view.Warnings, warning)
+	}
+	return view, nil
 }
 
 func ListTargets(bucketName string) ([]TargetView, error) {
@@ -172,6 +183,12 @@ func checkTargetVersioning(ctx context.Context, client *s3Client) error {
 		return fmt.Errorf("%w: %s", ErrTargetNotVersioned, client.bucket)
 	}
 	return nil
+}
+
+func checkTargetProbe(ctx context.Context, client *s3Client) error {
+	ctx, cancel := context.WithTimeout(ctx, targetCheckTimeout)
+	defer cancel()
+	return client.headBucket(ctx)
 }
 
 func newTargetID() (string, error) {

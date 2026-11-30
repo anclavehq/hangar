@@ -45,6 +45,7 @@ type targetProxy struct {
 	failKey       atomic.Pointer[string]
 	failStatus    atomic.Int32
 	sseStatus     atomic.Int32
+	headStatus    atomic.Int32
 	mu            sync.Mutex
 	puts          map[string]int
 	heads         map[string]int
@@ -175,6 +176,10 @@ func startTargetServer(t *testing.T, proxy *targetProxy) string {
 			proxy.count(proxy.deletes, key)
 		case key == "" && r.Method == http.MethodHead:
 			proxy.count(proxy.heads, "")
+		}
+		if status := proxy.headStatus.Load(); status != 0 && key == "" && r.Method == http.MethodHead {
+			w.WriteHeader(int(status))
+			return
 		}
 		if proxy.down.Load() {
 			http.Error(w, "target down", http.StatusServiceUnavailable)

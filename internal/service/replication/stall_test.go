@@ -161,6 +161,7 @@ func TestLoneChangeALiveTargetKeepsFailingIsLeftForTheHealPassAfterAProbe(t *tes
 
 	bad := "bad"
 	h.proxy.failKey.Store(&bad)
+	headsBefore := h.proxy.bucketHeads()
 	h.proxy.failStatus.Store(http.StatusInternalServerError)
 	v := h.put("bad", "body").VersionID
 	h.drain()
@@ -168,7 +169,7 @@ func TestLoneChangeALiveTargetKeepsFailingIsLeftForTheHealPassAfterAProbe(t *tes
 	if got := h.proxy.putsOf("bad"); got != 6 {
 		t.Fatalf("bad sent %d times before the stream gave up on it, want 5 then one after the probe", got)
 	}
-	if got := h.proxy.bucketHeads(); got != 1 {
+	if got := h.proxy.bucketHeads() - headsBefore; got != 1 {
 		t.Fatalf("target probed %d times, want once", got)
 	}
 	if got := sourceStatus(srcBucket, "bad", v); got != object.ReplicationFailed {
@@ -193,6 +194,7 @@ func TestTargetOutageNeverGivesUpOnAChange(t *testing.T) {
 
 	h.stop()
 	h.proxy.down.Store(true)
+	headsBefore := h.proxy.bucketHeads()
 	first := h.put("k", "one").VersionID
 	second := h.put("k", "two").VersionID
 	others := map[string]string{}
@@ -214,7 +216,7 @@ func TestTargetOutageNeverGivesUpOnAChange(t *testing.T) {
 		}
 		return true
 	})
-	if got := h.proxy.bucketHeads(); got == 0 {
+	if got := h.proxy.bucketHeads() - headsBefore; got == 0 {
 		t.Fatal("target never probed once the changes reached the give-up threshold")
 	}
 	if st := h.status(); st.Backlog != 6 {
