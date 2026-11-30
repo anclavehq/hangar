@@ -142,7 +142,7 @@ func DefaultServerConfig() *serverConfig {
 	config := new(serverConfig)
 
 	config.DataDirectory = "data"
-	config.API.BindAddr = ":8080"
+	config.API.BindAddr = "127.0.0.1:8080"
 
 	// Storage defaults
 	config.Storage.ChunkSize = 4194304 // 4MB

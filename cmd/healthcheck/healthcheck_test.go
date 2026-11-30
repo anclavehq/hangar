@@ -108,10 +108,10 @@ func TestReadAPIListener(t *testing.T) {
 		want    config.APIListener
 		wantErr bool
 	}{
-		{name: "missing file keeps defaults", want: config.APIListener{BindAddr: ":8080"}},
+		{name: "missing file keeps defaults", want: config.APIListener{BindAddr: "127.0.0.1:8080"}},
 		{name: "custom bind", body: ptr("[api]\nbind_addr = \"0.0.0.0:9999\"\n"), want: config.APIListener{BindAddr: "0.0.0.0:9999"}},
-		{name: "tls configured", body: ptr("[tls]\ncert_file = \"c.pem\"\nkey_file = \"k.pem\"\n"), want: config.APIListener{BindAddr: ":8080", TLSEnabled: true}},
-		{name: "tls half configured", body: ptr("[tls]\ncert_file = \"c.pem\"\n"), want: config.APIListener{BindAddr: ":8080"}},
+		{name: "tls configured", body: ptr("[tls]\ncert_file = \"c.pem\"\nkey_file = \"k.pem\"\n"), want: config.APIListener{BindAddr: "127.0.0.1:8080", TLSEnabled: true}},
+		{name: "tls half configured", body: ptr("[tls]\ncert_file = \"c.pem\"\n"), want: config.APIListener{BindAddr: "127.0.0.1:8080"}},
 		{name: "malformed", body: ptr("[api\n"), wantErr: true},
 	}
 

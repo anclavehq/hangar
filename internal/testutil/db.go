@@ -28,7 +28,7 @@ func SetupServer(t *testing.T) string {
 	contents := []byte(`data_directory = "` + tmp + `"
 
 [api]
-bind_addr = ":0"
+bind_addr = "127.0.0.1:0"
 
 [storage]
 chunk_size = 1024

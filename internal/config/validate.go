@@ -28,6 +28,7 @@ const (
 	masterKeyBytes        = 32
 	masterKeyEnvVariable  = "HANGAR_MASTER_KEY"
 	adminTokenEnvVariable = "HANGAR_ADMIN_TOKEN"
+	minAdminTokenLength   = 32
 
 	defaultNotifyConcurrency = 4
 	maxNotifyConcurrency     = 256
@@ -40,7 +41,7 @@ const (
 	minReplicationHealInterval     = time.Minute
 	maxReplicationHealInterval     = 24 * time.Hour
 
-	defaultNotifyQueueLimit  = 100000
+	defaultNotifyQueueLimit = 100000
 )
 
 var notifyTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -110,7 +111,38 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 		secrets.adminToken = env
 	}
 
+	if err := validateAdminAccess(cfg, secrets.adminToken); err != nil {
+		return loadedSecrets{}, err
+	}
+
 	return secrets, nil
+}
+
+func validateAdminAccess(cfg *serverConfig, adminToken string) error {
+	if adminToken != "" {
+		if len(adminToken) < minAdminTokenLength {
+			return fmt.Errorf("api.admin_token is %d characters, at least %d are required: generate one with `openssl rand -hex 32`", len(adminToken), minAdminTokenLength)
+		}
+		return nil
+	}
+
+	if cfg.API.AllowUnauthenticatedAdmin && !isLoopbackBind(cfg.API.BindAddr) {
+		return fmt.Errorf("api.allow_unauthenticated_admin requires a loopback api.bind_addr such as 127.0.0.1:8080, got %q: set an admin_token to expose the admin API", cfg.API.BindAddr)
+	}
+	return nil
+}
+
+func isLoopbackBind(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 type boundCheck struct {

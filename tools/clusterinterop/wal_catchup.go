@@ -23,8 +23,8 @@ import (
 )
 
 type nodeProc struct {
-	cmd    *exec.Cmd
-	cfg    string
+	cmd     *exec.Cmd
+	cfg     string
 	logPath string
 }
 
@@ -93,7 +93,7 @@ func cfgFor(dir, nodeID string, apiPort, s3Port, rpcPort int, seedAddr, secretB6
 	return fmt.Sprintf(`data_directory = "%s"
 [api]
 allow_unauthenticated_admin = true
-bind_addr = ":%d"
+bind_addr = "127.0.0.1:%d"
 [storage]
 chunk_size = 4194304
 [garbage_collection]
@@ -294,4 +294,3 @@ func parseKeyOutput(s string) (ak, sk string) {
 	sk = rest[:end2]
 	return
 }
-
