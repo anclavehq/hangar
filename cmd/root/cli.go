@@ -22,6 +22,7 @@ import (
 	"github.com/sowahq/hangar/cmd/replication"
 	"github.com/sowahq/hangar/cmd/scrub"
 	"github.com/sowahq/hangar/cmd/status"
+	storageCmd "github.com/sowahq/hangar/cmd/storage"
 	"github.com/sowahq/hangar/internal/version"
 )
 
@@ -120,6 +121,7 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 		audit.Command(rt),
 		backup.Command(rt),
 		scrub.Command(rt),
+		storageCmd.Command(rt),
 		cluster.Command(rt),
 		accesskey.LegacyCommand(rt),
 		kms.LegacySSECommand(rt),

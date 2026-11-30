@@ -13,6 +13,7 @@ import (
 	"github.com/sowahq/hangar/internal/service/policy"
 	"github.com/sowahq/hangar/internal/service/replication"
 	"github.com/sowahq/hangar/internal/service/sse"
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 const InternalErrorMessage = "Internal server error"
@@ -65,6 +66,7 @@ const (
 	CodeRewrapInProgress        Code = "RewrapInProgress"
 	CodeLifecycleRunInProgress  Code = "LifecycleRunInProgress"
 	CodeLayoutStale             Code = "LayoutStale"
+	CodeNoDriveSet              Code = "NoDriveSet"
 	CodeNoLayout                Code = "NoLayout"
 	CodeEntityTooLarge          Code = "EntityTooLarge"
 	CodeTooManyRequests         Code = "TooManyRequests"
@@ -141,6 +143,7 @@ var serviceErrors = []errorMapping{
 	{lifecycle.ErrScheduledRunInProgress, fiber.StatusConflict, CodeLifecycleRunInProgress},
 	{cluster.ErrLayoutStale, fiber.StatusConflict, CodeLayoutStale},
 	{cluster.ErrNoLayout, fiber.StatusConflict, CodeNoLayout},
+	{storage.ErrNoDriveSet, fiber.StatusConflict, CodeNoDriveSet},
 
 	{bucket.ErrPublicBucketBlocked, fiber.StatusForbidden, CodePublicAccessBlocked},
 	{bucket.ErrPublicPolicyBlocked, fiber.StatusForbidden, CodePublicAccessBlocked},

@@ -1325,6 +1325,57 @@ hangar scrub run --dry-run
 hangar scrub run -c /etc/hangar/config.toml --rate 52428800
 ```
 
+## storage
+
+Inspect the drives that hold the chunks and heal a drive set.
+
+### storage status
+
+Show the storage layout, the state and free space of every drive, and the heal progress.
+
+```sh
+hangar storage status
+```
+
+Examples:
+
+```sh
+hangar storage status
+hangar storage status -o json
+```
+
+### storage heal
+
+Rebuild missing shards of a drive set.
+
+#### storage heal start
+
+Probe offline drives and start a full heal pass in the background.
+
+```sh
+hangar storage heal start
+```
+
+Examples:
+
+```sh
+hangar storage heal start
+```
+
+#### storage heal status
+
+Show the progress of the healer.
+
+```sh
+hangar storage heal status
+```
+
+Examples:
+
+```sh
+hangar storage heal status -o json
+```
+
 ## cluster
 
 Set up, inspect and manage a cluster (beta). Every subcommand except init talks to the admin API and fails on a single-node server. See [Cluster mode](/docs/cluster/overview/).

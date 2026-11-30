@@ -337,3 +337,43 @@ func (h *Healer) fullPass(ctx context.Context) error {
 	log.Info().Int64("failures", failures).Dur("took", finished.Sub(started)).Msg("Full heal pass finished")
 	return nil
 }
+
+type StorageLayout string
+
+const (
+	LayoutSingleDirectory StorageLayout = "single_directory"
+	LayoutDriveSet        StorageLayout = "drive_set"
+)
+
+// StorageReport describes where this node keeps its chunks and how healthy that storage is.
+type StorageReport struct {
+	Layout         StorageLayout `json:"layout"`
+	SetID          string        `json:"set_id,omitempty"`
+	DataShards     int           `json:"data_shards,omitempty"`
+	ParityShards   int           `json:"parity_shards,omitempty"`
+	WriteQuorum    int           `json:"write_quorum,omitempty"`
+	Drives         []DriveStatus `json:"drives"`
+	DegradedChunks int64         `json:"degraded_chunks"`
+	Heal           *HealStatus   `json:"heal,omitempty"`
+}
+
+func CurrentStorage() StorageReport {
+	backend := ActiveChunkBackend()
+	report := StorageReport{Layout: LayoutSingleDirectory, Drives: backend.Drives()}
+
+	store, ok := backend.(*LocalECChunkStore)
+	if !ok {
+		return report
+	}
+
+	report.Layout = LayoutDriveSet
+	report.SetID = store.set.ID
+	report.DataShards = store.set.Data
+	report.ParityShards = store.set.Parity
+	report.WriteQuorum = store.set.Data + 1
+	report.DegradedChunks = DegradedChunks()
+	if heal, err := CurrentHeal(); err == nil {
+		report.Heal = &heal
+	}
+	return report
+}

@@ -128,6 +128,9 @@ var helpTexts = map[string]helpText{
 	"bucket public set":         {example: "hangar bucket public set assets --enabled=true\nhangar bucket public set assets --enabled=false"},
 	"lifecycle run start":       {example: "hangar lifecycle run start"},
 	"lifecycle run status":      {example: "hangar lifecycle run status -o json"},
+	"storage status":            {example: "hangar storage status\nhangar storage status -o json"},
+	"storage heal start":        {example: "hangar storage heal start"},
+	"storage heal status":       {example: "hangar storage heal status -o json"},
 	"replication target list":   {example: "hangar replication target list photos"},
 	"replication target add": {
 		long:    "Declare where a bucket replicates to and print the target ARN that replication rules name. The target's secret key is read from HANGAR_REMOTE_SECRET_KEY, else asked on the terminal without echo, else read from the first line of stdin; never from a flag.",
