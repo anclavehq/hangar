@@ -155,6 +155,7 @@ The metadata store moves at the first start with `drives`: Hangar copies `<data_
 
 - **No rebalancing.** The number of drives and the parity are fixed when the drive set is created. Changing either is refused at startup. To grow, back up and restore into a new node, or replace drives one by one with larger ones.
 - **Synchronous metadata.** A metadata write waits for the slowest copy, so a slow drive among the first `metadata_copies` slows every upload. Copies are never re-placed: a lost copy comes back only with its drive or its replacement.
+- **Up-to-date record on reachable drives only.** The record of up-to-date copies is written to the drives that are reachable at that moment. A copy whose drive was unreachable when it left the mirror is still trusted by its own old record if, at a later restart, it comes back while every drive holding a newer record is unreachable.
 - **Separate disks only.** Several directories on one disk give no protection: list one directory per physical disk.
 - **Not with cluster mode.** A cluster node keeps its chunks in `data_directory`; `storage.drives` with `[cluster] enabled = true` is refused.
 
