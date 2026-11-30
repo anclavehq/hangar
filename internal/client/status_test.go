@@ -14,7 +14,12 @@ func TestGetStatusReturnsADegradedReport(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	out, err := NewClient(server.URL).GetStatus()
+	c, err := New(Options{Server: server.URL})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	out, err := c.GetStatus()
 	if err != nil {
 		t.Fatalf("GetStatus: %v", err)
 	}
