@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -292,9 +293,10 @@ func TestStorageDrivesDefaultParity(t *testing.T) {
 			resetConfigForTest(t)
 
 			dir := t.TempDir()
+			drivesRoot := t.TempDir()
 			drives := make([]string, tt.drives)
 			for i := range drives {
-				drives[i] = fmt.Sprintf("%q", filepath.Join(dir, fmt.Sprintf("d%d", i)))
+				drives[i] = fmt.Sprintf("%q", filepath.Join(drivesRoot, fmt.Sprintf("d%d", i)))
 			}
 			extra := fmt.Sprintf("\n[storage]\ndrives = [%s]\n%s", strings.Join(drives, ", "), tt.parity)
 
@@ -317,7 +319,7 @@ func TestStorageDrivesFromEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HANGAR_STORAGE_DRIVES", filepath.Join(dir, "a")+", "+filepath.Join(dir, "b")+","+filepath.Join(dir, "c"))
 
-	if err := LoadServerConfig(writeConfigFile(t, dir, "")); err != nil {
+	if err := LoadServerConfig(writeConfigFile(t, t.TempDir(), "")); err != nil {
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
 
@@ -331,7 +333,7 @@ func TestSingleDriveMovesTheChunkRoot(t *testing.T) {
 	resetConfigForTest(t)
 
 	dir := t.TempDir()
-	drive := filepath.Join(dir, "disk")
+	drive := filepath.Join(t.TempDir(), "disk")
 	if err := LoadServerConfig(writeConfigFile(t, dir, fmt.Sprintf("\n[storage]\ndrives = [%q]\n", drive))); err != nil {
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
@@ -363,9 +365,10 @@ func TestStorageParityThatBlocksWritesOnOneLostDriveWarns(t *testing.T) {
 			resetConfigForTest(t)
 
 			dir := t.TempDir()
+			drivesRoot := t.TempDir()
 			drives := make([]string, tt.drives)
 			for i := range drives {
-				drives[i] = fmt.Sprintf("%q", filepath.Join(dir, fmt.Sprintf("d%d", i)))
+				drives[i] = fmt.Sprintf("%q", filepath.Join(drivesRoot, fmt.Sprintf("d%d", i)))
 			}
 			extra := fmt.Sprintf("\n[storage]\ndrives = [%s]\nparity = %d\n", strings.Join(drives, ", "), tt.parity)
 
@@ -382,6 +385,41 @@ func TestStorageParityThatBlocksWritesOnOneLostDriveWarns(t *testing.T) {
 			}
 			if warned != tt.wantWarn {
 				t.Fatalf("warned = %v, want %v (warnings: %v)", warned, tt.wantWarn, loaded.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigRejectsDrivesNestedWithTheDataDirectory(t *testing.T) {
+	tests := []struct {
+		name   string
+		drives func(dataDir string) []string
+	}{
+		{name: "drive inside data_directory", drives: func(dataDir string) []string {
+			return []string{filepath.Join(dataDir, "disk-a"), "/mnt/b"}
+		}},
+		{name: "single drive inside data_directory", drives: func(dataDir string) []string {
+			return []string{filepath.Join(dataDir, "disk")}
+		}},
+		{name: "data_directory inside a drive", drives: func(dataDir string) []string {
+			return []string{filepath.Dir(dataDir), "/mnt/b"}
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetConfigForTest(t)
+
+			dir := t.TempDir()
+			quoted := make([]string, 0, 2)
+			for _, d := range tt.drives(dir) {
+				quoted = append(quoted, strconv.Quote(d))
+			}
+			extra := "\n[storage]\ndrives = [" + strings.Join(quoted, ", ") + "]\n"
+
+			err := LoadServerConfig(writeConfigFile(t, dir, extra))
+			if err == nil || !strings.Contains(err.Error(), "nested with the data_directory") {
+				t.Fatalf("LoadServerConfig: err=%v, want the nested drive refused", err)
 			}
 		})
 	}

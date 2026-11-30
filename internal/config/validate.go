@@ -364,6 +364,9 @@ func validateDrives(cfg *serverConfig) error {
 		if abs == dataDir {
 			return fmt.Errorf("storage.drives[%d] %q is the data_directory: give each drive its own directory", i, raw)
 		}
+		if pathWithin(abs, dataDir) || pathWithin(dataDir, abs) {
+			return fmt.Errorf("storage.drives[%d] %q is nested with the data_directory %q: keep drives and data_directory side by side", i, raw, cfg.DataDirectory)
+		}
 		for j, other := range cleaned[:i] {
 			if pathWithin(abs, other) || pathWithin(other, abs) {
 				return fmt.Errorf("storage.drives[%d] %q overlaps storage.drives[%d] %q: every drive needs its own directory", i, raw, j, drives[j])
