@@ -75,7 +75,6 @@ warn_noisy_host() {
 }
 
 cleanup() {
-  docker unpause bench-hangar bench-rustfs bench-minio >/dev/null 2>&1 || true
   docker rm -f bench-hangar bench-rustfs bench-minio >/dev/null 2>&1 || true
   docker volume rm -f bench-hangar-data bench-rustfs-data bench-minio-data bench-tools bench-dataset >/dev/null 2>&1 || true
 }
@@ -244,14 +243,6 @@ run_workload() {
 
 declare -A PREPARED=()
 
-pause_target() {
-  docker pause "bench-$1" >/dev/null
-}
-
-resume_target() {
-  docker unpause "bench-$1" >/dev/null
-}
-
 start_target() {
   local target="$1"
 
@@ -259,7 +250,13 @@ start_target() {
   sleep 3
   memory_mib "bench-$target" >"$TARGET_OUT/$target.idle-mem"
   anon_memory_mib "bench-$target" >"$TARGET_OUT/$target.idle-anon"
-  pause_target "$target"
+}
+
+# stop_target removes a target before the next one starts: a paused server left on the same disk
+# stalled the fsyncs of the one under test for seconds.
+stop_target() {
+  docker rm -f "bench-$1" >/dev/null
+  docker volume rm -f "bench-$1-data" >/dev/null
 }
 
 ordered_targets() {
@@ -272,16 +269,13 @@ ordered_targets() {
 }
 
 record_state() {
-  local dir="$1" target
-  for target in $TARGETS; do
-    docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}} running={{.State.Running}}' "bench-$target" >"$dir/$target.state" 2>/dev/null || echo "missing" >"$dir/$target.state"
-  done
+  local dir="$1" target="$2"
+  docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}} running={{.State.Running}}' "bench-$target" >"$dir/$target.state" 2>/dev/null || echo "missing" >"$dir/$target.state"
 }
 
 record_host
 warn_noisy_host
 
-turn=0
 for round in $(seq 1 "$ROUNDS"); do
   ROUND_OUT="$OUT/r$round"
   TARGET_OUT="$ROUND_OUT"
@@ -290,27 +284,20 @@ for round in $(seq 1 "$ROUNDS"); do
   cleanup
   prepare_bench_tools
   PREPARED=()
-  for target in $TARGETS; do
+  for target in $(ordered_targets "$round"); do
     start_target "$target"
-  done
+    for w in "${WORKLOADS[@]}"; do
+      read -r op size concurrency objects <<<"$w"
+      workload_selected "$op-$size" || continue
 
-  for w in "${WORKLOADS[@]}"; do
-    read -r op size concurrency objects <<<"$w"
-    workload_selected "$op-$size" || continue
-
-    turn=$((turn + 1))
-    for target in $(ordered_targets "$turn"); do
       echo "$(date +%s) round $round/$ROUNDS: $op-$size on $target" >&2
-      resume_target "$target"
       run_workload "$target" "$op" "$size" "$concurrency" "$objects"
-      pause_target "$target"
     done
+    record_state "$ROUND_OUT" "$target"
+    cp "$ROUND_OUT/$target.state" "$OUT/$target.state"
+    stop_target "$target"
   done
-
-  record_state "$ROUND_OUT"
 done
-
-record_state "$OUT"
 
 volume_kib() {
   docker run --rm -v "bench-$1-data:/data:ro" "$BUSYBOX_IMAGE" du -sk /data | awk '{print $1}'
@@ -347,11 +334,7 @@ measure_disk() {
   prepare_disk_dataset
   for target in $TARGETS; do
     start_target "$target"
-  done
-
-  for target in $TARGETS; do
     echo "$(date +%s) disk: uploading dataset to $target" >&2
-    resume_target "$target"
     before=$(volume_kib "$target")
     if upload_disk_dataset "$target"; then
       sleep 10
@@ -359,7 +342,7 @@ measure_disk() {
     else
       echo "disk upload to $target failed" >&2
     fi
-    pause_target "$target"
+    stop_target "$target"
   done
 
   docker volume rm -f bench-dataset >/dev/null
