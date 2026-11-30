@@ -112,6 +112,8 @@ type mirror struct {
 	// stateDirty holds acknowledgements back until a change of the live copies is recorded.
 	stateDirty bool
 	capture    *replayCapture
+	// lastLive holds the copies that took the latest write when every copy left the mirror.
+	lastLive []*mirrorCopy
 
 	kick    chan struct{}
 	cancel  context.CancelFunc
@@ -123,12 +125,12 @@ type mirror struct {
 	afterReplay     func()
 }
 
-// CopyDirs lists where the metadata copies of a drive set live: on the first copies drives by
-// index, so a restart or a backup finds them without any other record.
-func CopyDirs(roots []string, copies int) []string {
-	dirs := make([]string, 0, copies)
-	for i := 0; i < copies && i < len(roots); i++ {
-		dirs = append(dirs, copyDir(roots[i]))
+// CopyDirs lists the metadata copy directory of every drive of a drive set. The copies sit on the
+// first drives by format index, which the configured order of the drives need not follow.
+func CopyDirs(roots []string) []string {
+	dirs := make([]string, 0, len(roots))
+	for _, root := range roots {
+		dirs = append(dirs, copyDir(root))
 	}
 	return dirs
 }
@@ -378,7 +380,11 @@ func (m *mirror) retire(copies []*mirrorCopy, state copyState) {
 		c.state = state
 		c.retryAt = time.Time{}
 	}
+	previous := m.live
 	m.live = slices.DeleteFunc(slices.Clone(m.live), func(c *mirrorCopy) bool { return slices.Contains(copies, c) })
+	if len(m.live) == 0 && len(previous) > 0 {
+		m.lastLive = previous
+	}
 	m.publishPrimary()
 	m.wake()
 }

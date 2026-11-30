@@ -438,6 +438,52 @@ func TestMirrorHealthyWriteDoesNotWakeCopyChecks(t *testing.T) {
 	}
 }
 
+func TestMirrorRejoinsLastCopiesWithoutRestart(t *testing.T) {
+	drives := newFakeDrives(t, 3)
+	db := openTestMirror(t, drives, 3, "")
+	m := db.mirror
+
+	writeSome(t, db, "a", 5)
+	m.beforeApply = func(drive int) error {
+		if drive == 2 {
+			return fmt.Errorf("drive %d: %w", drive, os.ErrPermission)
+		}
+		return nil
+	}
+	writeSome(t, db, "b", 5)
+
+	var down atomic.Bool
+	down.Store(true)
+	m.beforeApply = func(drive int) error {
+		if down.Load() {
+			return fmt.Errorf("drive %d: %w", drive, os.ErrPermission)
+		}
+		return nil
+	}
+	if err := db.Put([]byte("lost"), []byte("x")); !errors.Is(err, ErrNoMetadataCopy) {
+		t.Fatalf("put with every copy failing: %v, want ErrNoMetadataCopy", err)
+	}
+
+	down.Store(false)
+	m.rejoinLast()
+
+	if got := liveDrives(db); len(got) != 2 || got[0] != 0 || got[1] != 1 {
+		t.Fatalf("live copies after rejoin %v, want [0 1]", got)
+	}
+	if v, err := db.Get([]byte("b/0004")); err != nil || string(v) != "v4" {
+		t.Fatalf("read after rejoin: %q %v", v, err)
+	}
+	if err := db.Put([]byte("back"), []byte("y")); err != nil {
+		t.Fatalf("put after rejoin: %v", err)
+	}
+
+	m.resyncPending(context.Background())
+	if got := liveDrives(db); len(got) != 3 {
+		t.Fatalf("live copies after resync %v, want 3", got)
+	}
+	assertCopiesIdentical(t, db)
+}
+
 func closeAndReopen(t *testing.T, db *PebbleDB, drives *fakeDrives, copies int) *PebbleDB {
 	t.Helper()
 

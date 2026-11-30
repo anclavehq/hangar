@@ -67,6 +67,7 @@ func (m *mirror) run(ctx context.Context) {
 		case <-m.kick:
 		}
 
+		m.rejoinLast()
 		m.checkCopies()
 		m.resyncPending(ctx)
 	}
@@ -112,6 +113,84 @@ func (m *mirror) checkCopies() {
 	if err := m.publishState(); err != nil {
 		log.Error().Err(err).Msg("Could not record the metadata copies that left the mirror")
 	}
+}
+
+// rejoinLast reopens the copies that took the latest write once every copy has left the mirror and
+// their drives answer again. The record on the drives still names them current, since it is only
+// rewritten while a copy is live, so the newest of them is trusted without a restart.
+func (m *mirror) rejoinLast() {
+	targets := m.takeRejoinTargets()
+	if len(targets) == 0 {
+		return
+	}
+
+	opened := make([]*metaCopy, len(targets))
+	seqs := make([]uint64, len(targets))
+	errs := make([]error, len(targets))
+	for i, c := range targets {
+		if c.cp != nil {
+			if err := c.cp.close(); err != nil {
+				log.Warn().Err(err).Int("drive", c.drive).Msg("Metadata copy did not close cleanly before it rejoins the mirror")
+			}
+			c.cp = nil
+		}
+		opened[i], seqs[i], errs[i] = m.openVerified(copyDir(m.drives.DriveRoot(c.drive)))
+	}
+
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
+
+	newest, found := uint64(0), false
+	for i, c := range targets {
+		c.state = copyStale
+		if errs[i] != nil {
+			c.lastErr = errs[i].Error()
+			c.retryAt = m.now().Add(resyncBackoff)
+			log.Error().Err(errs[i]).Int("drive", c.drive).Msg("Metadata copy that held the latest writes cannot be reopened yet")
+			continue
+		}
+		c.cp, c.seq = opened[i], seqs[i]
+		if c.seq >= m.seq && (!found || c.seq > newest) {
+			newest, found = c.seq, true
+		}
+	}
+	if !found {
+		return
+	}
+
+	var live []*mirrorCopy
+	for _, c := range targets {
+		if c.cp != nil && c.seq == newest {
+			c.state, c.lastErr = copyLive, ""
+			live = append(live, c)
+		}
+	}
+	m.seq = newest
+	m.live = sortByDrive(live)
+	m.lastLive = nil
+	m.publishPrimary()
+	log.Warn().Int("copies", len(live)).Uint64("sequence", newest).Msg("Metadata copies that held the latest writes rejoined the mirror")
+	if err := m.publishState(); err != nil {
+		log.Error().Err(err).Msg("Could not record the metadata copies that rejoined the mirror")
+	}
+}
+
+func (m *mirror) takeRejoinTargets() []*mirrorCopy {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
+
+	if len(m.live) > 0 {
+		return nil
+	}
+
+	var targets []*mirrorCopy
+	for _, c := range m.lastLive {
+		if c.state == copyStale && m.drives.DriveWritable(c.drive) && !m.now().Before(c.retryAt) {
+			c.state = copyRebuilding
+			targets = append(targets, c)
+		}
+	}
+	return targets
 }
 
 // resyncPending rebuilds every copy that is out of the mirror while its drive is writable.
