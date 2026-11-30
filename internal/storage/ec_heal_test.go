@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/storage/driveset"
 )
 
@@ -170,5 +173,98 @@ func TestHealWithoutDriveSet(t *testing.T) {
 	}
 	if _, err := CurrentHeal(); err != ErrNoDriveSet {
 		t.Fatalf("CurrentHeal err = %v, want ErrNoDriveSet", err)
+	}
+}
+
+func TestHealerMovesSingleDirectoryChunksOntoTheDriveSet(t *testing.T) {
+	setupChunker(t, false)
+	dataDir := config.DataPath()
+	body := ecTestBody(5000, 59)
+	ids := ingestChunks(t, body, nil)
+	UnpinChunks(ids)
+	defer PinChunks(ids)
+
+	legacyFiles := chunkFileCount(t)
+	if legacyFiles == 0 {
+		t.Fatal("no single-directory chunks to migrate")
+	}
+
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	drives := make([]string, 4)
+	quoted := make([]string, 4)
+	for i := range drives {
+		drives[i] = filepath.Join(root, "d"+string(rune('0'+i)))
+		quoted[i] = `"` + drives[i] + `"`
+	}
+	f := &driveSetFixture{dataDir: dataDir, drives: drives, parity: 1}
+	f.writeConfig(t, quoted)
+	f.reopen(t)
+	t.Cleanup(func() {
+		SetChunkStore(nil)
+		SetChunkBackend(nil)
+	})
+
+	if !f.store.legacy.Load() {
+		t.Fatal("single-directory chunks were not detected")
+	}
+	if got := readObject(t, ids); !bytes.Equal(got, body) {
+		t.Fatal("object unreadable before migration")
+	}
+
+	h := newTestHealer(t, f)
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+
+	if f.store.legacy.Load() {
+		t.Fatal("migration did not finish")
+	}
+	if hasChunkFiles(filepath.Join(dataDir, chunksDirName)) {
+		t.Fatal("single-directory chunk files left behind")
+	}
+	for _, id := range ids {
+		if got := len(f.pieceFiles(t, id)); got != 2 {
+			t.Fatalf("migrated chunk %s has %d pieces, want 2 replicas", id, got)
+		}
+	}
+	if got := readObject(t, ids); !bytes.Equal(got, body) {
+		t.Fatal("object unreadable after migration")
+	}
+	if st := h.Status(); st.ChunksMigrated != int64(len(ids)) {
+		t.Fatalf("migrated %d chunks, want %d", st.ChunksMigrated, len(ids))
+	}
+}
+
+func TestMigrationLeavesAChunkThatFailsVerification(t *testing.T) {
+	f := setupDriveSet(t, 4, 1)
+
+	plain := ecTestBody(3000, 61)
+	id := chunkID(ChunkLayoutV3, ChunkLayoutV3.digest(plain))
+	legacy := f.store.legacyPath(id)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("bit rot, not the chunk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+
+	h := newTestHealer(t, f)
+	if err := h.Pass(context.Background()); err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("unverifiable chunk was removed: %v", err)
+	}
+	if got := len(f.pieceFiles(t, id)); got != 0 {
+		t.Fatalf("unverifiable chunk was spread over %d pieces", got)
+	}
+	if !f.store.legacy.Load() {
+		t.Fatal("migration claims to be done with a chunk left behind")
 	}
 }

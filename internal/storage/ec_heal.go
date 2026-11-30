@@ -165,6 +165,9 @@ func (h *Healer) Pass(ctx context.Context) error {
 		}
 	}
 
+	if h.store.legacy.Load() {
+		return h.migrate(ctx)
+	}
 	return nil
 }
 
