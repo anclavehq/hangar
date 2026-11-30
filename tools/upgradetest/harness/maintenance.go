@@ -15,6 +15,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	"github.com/sowahq/hangar/internal/service/gc"
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 const (
@@ -63,6 +64,10 @@ func offlineGC(configPath string, dryRun bool) (*gc.GCStats, error) {
 		return nil, fmt.Errorf("load config %s: %w", configPath, err)
 	}
 	defer func() { _ = database.Close() }()
+
+	if _, err := storage.OpenChunkBackend(); err != nil {
+		return nil, fmt.Errorf("open chunk storage: %w", err)
+	}
 
 	stats, err := gc.RunGarbageCollection(context.Background(), dryRun)
 	if err != nil {

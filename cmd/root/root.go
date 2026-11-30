@@ -118,9 +118,10 @@ func runServer(configPath string) error {
 		return fmt.Errorf("create data directory %s: %w", config.ServerConfig().DataDirectory, err)
 	}
 
-	if err := os.MkdirAll(config.ChunksPath(), 0755); err != nil {
-		log.Error().Err(err).Msg("Failed to create chunks directory.")
-		return fmt.Errorf("create chunks directory %s: %w", config.ChunksPath(), err)
+	driveSet, err := storage.OpenChunkBackend()
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to open chunk storage.")
+		return err
 	}
 
 	log.Debug().Msgf("Created data directory: %s", config.ServerConfig().DataDirectory)
@@ -294,6 +295,10 @@ func runServer(configPath string) error {
 			Int("seeds", len(config.ClusterSeeds())).
 			Uint64("layout_version", clusterRuntime.Cluster.LayoutVersion()).
 			Msg("Cluster runtime started")
+	}
+
+	if driveSet != nil {
+		jobs.Schedule(ctx, driveSet.DriveSet().Run)
 	}
 
 	accesslog.Start()

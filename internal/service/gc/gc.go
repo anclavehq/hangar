@@ -3,18 +3,14 @@ package gc
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/phuslu/log"
 	"github.com/sowahq/hangar/internal/config"
-	"github.com/sowahq/hangar/internal/service/diskspace"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
-	dbutils "github.com/sowahq/hangar/pkg/database"
 )
 
 var (
@@ -68,7 +64,7 @@ func RunGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
 	storage.BeginChunkSweep()
 	defer storage.EndChunkSweep()
 
-	if err := storage.EmptyChunkTrash(); err != nil {
+	if err := storage.ActiveChunkBackend().EmptyTrash(); err != nil {
 		log.Warn().Err(err).Msg("Failed to empty chunk trash")
 	}
 
@@ -113,95 +109,65 @@ func RunGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
 }
 
 func sweepChunks(ctx context.Context, live *storage.LiveChunkSet, dryRun bool, now time.Time, stats *GCStats) error {
-	chunksPath := config.ChunksPath()
-	log.Debug().Str("chunks_path", chunksPath).Msg("Walking chunks directory")
-
+	backend := storage.ActiveChunkBackend()
 	cutoff := now.Add(-gcGrace)
 
-	return filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	return backend.Walk(ctx, func(entry storage.ChunkEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if d.IsDir() {
-			if path != chunksPath && len(d.Name()) > 0 && d.Name()[0] == '.' {
-				return fs.SkipDir
+		if entry.TempPath != "" {
+			if !dryRun && storage.IsStaleChunkTemp(entry.ModTime, gcGrace, now) {
+				_ = os.Remove(entry.TempPath) // a temp already gone was cleaned by its writer
 			}
-			return nil
-		}
-
-		name := d.Name()
-		if len(name) > 0 && name[0] == '.' {
-			info, statErr := d.Info()
-			if statErr != nil || !storage.IsStaleChunkTemp(info.ModTime(), gcGrace, now) {
-				return nil
-			}
-			if !dryRun {
-				_ = os.Remove(path)
-			}
-			return nil
-		}
-
-		chunkHash := dbutils.GetChunkHashFromPath(path, chunksPath)
-		if chunkHash == "" {
 			return nil
 		}
 
 		stats.TotalChunks++
 
-		if live.MayContain(chunkHash) {
+		if live.MayContain(entry.ID) {
 			return nil
 		}
 
-		info, statErr := d.Info()
-		if statErr != nil {
-			log.Warn().Err(statErr).Str("path", path).Msg("Failed to stat chunk")
-			return nil
-		}
-
-		if info.ModTime().After(cutoff) {
-			log.Debug().Str("chunk", chunkHash).Msg("Skipping young orphan (within grace period)")
+		if entry.ModTime.After(cutoff) {
+			log.Debug().Str("chunk", entry.ID).Msg("Skipping young orphan (within grace period)")
 			return nil
 		}
 
 		if dryRun {
-			if storage.IsChunkSweepable(chunkHash) {
+			if storage.IsChunkSweepable(entry.ID) {
 				stats.OrphanChunks++
-				stats.FreedSpace += info.Size()
+				stats.FreedSpace += entry.Size
 			}
 			return nil
 		}
 
-		removed, rmErr := storage.TrashChunkIfUnpinned(chunkHash, path)
-		if removed {
-			diskspace.AddUsage(-info.Size())
-		}
+		removed, rmErr := backend.TrashIfUnpinned(entry.Key)
 		if rmErr != nil {
-			log.Warn().Err(rmErr).Str("path", path).Msg("Failed to remove chunk")
+			log.Warn().Err(rmErr).Str("chunk", entry.ID).Msg("Failed to remove chunk")
 			return nil
 		}
 		if !removed {
-			log.Debug().Str("chunk", chunkHash).Msg("Skipping chunk used by an in-flight write")
+			log.Debug().Str("chunk", entry.ID).Msg("Skipping chunk used by an in-flight write")
 			return nil
 		}
 
-		log.Debug().Str("chunk", chunkHash).Str("path", path).Msg("Removed orphan chunk")
+		log.Debug().Str("chunk", entry.ID).Msg("Removed orphan chunk")
 		stats.OrphanChunks++
 		stats.DeletedChunks++
-		stats.FreedSpace += info.Size()
+		stats.FreedSpace += entry.Size
 		return nil
 	})
 }
 
 func sweepNodeLocalTemps(ctx context.Context) {
-	if err := storage.EmptyChunkTrash(); err != nil {
+	backend := storage.ActiveChunkBackend()
+	if err := backend.EmptyTrash(); err != nil {
 		log.Warn().Err(err).Msg("Failed to empty chunk trash")
 	}
 
-	removed, err := storage.SweepStaleChunkTemps(ctx, gcGrace, time.Now())
+	removed, err := backend.SweepTemps(ctx, gcGrace, time.Now())
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to sweep stale chunk temp files")
 		return

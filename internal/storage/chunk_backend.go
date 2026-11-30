@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sowahq/hangar/internal/config"
+	"github.com/sowahq/hangar/internal/service/diskspace"
 	dbutils "github.com/sowahq/hangar/pkg/database"
 	"github.com/sowahq/hangar/pkg/sysinfo"
 )
@@ -56,7 +57,7 @@ type ChunkBackend interface {
 	Verify(ctx context.Context, id string) (ChunkHealth, error)
 	Repair(ctx context.Context, id string) (int, error)
 	Quarantine(id string) error
-	TrashIfUnpinned(id string) (bool, error)
+	TrashIfUnpinned(key string) (bool, error)
 	EmptyTrash() error
 	SweepTemps(ctx context.Context, grace time.Duration, now time.Time) (int, error)
 	Drives() []DriveStatus
@@ -190,12 +191,25 @@ func quarantineFile(path, dir string) error {
 	return nil
 }
 
-func (LocalChunkStore) TrashIfUnpinned(id string) (bool, error) {
-	path, err := localChunkPath(id)
+func (LocalChunkStore) TrashIfUnpinned(key string) (bool, error) {
+	path, err := localChunkPath(key)
 	if err != nil {
 		return false, err
 	}
-	return TrashChunkIfUnpinned(id, path)
+
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("stat chunk %s: %w", key, err)
+	}
+
+	removed, err := TrashChunkIfUnpinned(dbutils.GetChunkHashFromPath(path, filepath.Dir(path)), path)
+	if removed {
+		diskspace.AddUsage(-info.Size())
+	}
+	return removed, err
 }
 
 func (LocalChunkStore) EmptyTrash() error {

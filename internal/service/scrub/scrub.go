@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,21 +12,20 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/metrics"
 	"github.com/sowahq/hangar/internal/storage"
-	dbutils "github.com/sowahq/hangar/pkg/database"
 )
 
-const (
-	quarantineDirName     = ".corrupted"
-	checkedRefsGeneration = 1 << 15
-)
+const checkedRefsGeneration = 1 << 15
 
-var chunkFileExists = storage.LocalChunkStore{}.Exists
+var chunkFileExists = func(hash string) (bool, error) {
+	return storage.ActiveChunkBackend().Exists(hash)
+}
 
 type Stats struct {
 	TotalChunks   int
 	BytesScanned  int64
 	Corrupted     int
 	Quarantined   int
+	Repaired      int
 	MissingFiles  int
 	DanglingRefs  int
 	ShardsSkipped int
@@ -73,33 +69,19 @@ func Run(opts Opts) (*Stats, error) {
 	}
 
 	stats := &Stats{StartedAt: time.Now()}
-	chunksPath := config.ChunksPath()
-	quarantinePath := filepath.Join(chunksPath, quarantineDirName)
+	backend := storage.ActiveChunkBackend()
 
 	log.Info().
 		Bool("dry_run", opts.DryRun).
 		Int64("rate_bytes_per_sec", opts.RateBytesPerSec).
-		Str("chunks_path", chunksPath).
 		Msg("Starting integrity scrub")
 
-	walkErr := filepath.WalkDir(chunksPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if d.IsDir() {
-			if path != chunksPath && strings.HasPrefix(d.Name(), ".") {
-				return fs.SkipDir
-			}
+	walkErr := backend.Walk(ctx, func(entry storage.ChunkEntry) error {
+		if entry.TempPath != "" {
 			return nil
 		}
 
-		name := d.Name()
-		if strings.HasPrefix(name, ".") {
-			return nil
-		}
-
-		if isShardFile(name) {
+		if isShardFile(entry.Key) {
 			stats.ShardsSkipped++
 			return nil
 		}
@@ -108,44 +90,29 @@ func Run(opts Opts) (*Stats, error) {
 			return err
 		}
 
-		chunkHash := dbutils.GetChunkHashFromPath(path, chunksPath)
-		if !storage.IsValidChunkID(chunkHash) {
-			return nil
-		}
-
-		if storage.IsChunkPinned(chunkHash) {
+		if !storage.IsValidChunkID(entry.ID) || storage.IsChunkPinned(entry.ID) {
 			return nil
 		}
 
 		stats.TotalChunks++
 
-		info, statErr := d.Info()
-		if statErr != nil {
-			log.Warn().Err(statErr).Str("path", path).Msg("Stat failed during scrub")
-			return nil
-		}
-
-		valid, verifyErr := verifyChunkFile(chunkHash, path)
+		health, verifyErr := backend.Verify(ctx, entry.ID)
 		if verifyErr != nil {
-			log.Warn().Err(verifyErr).Str("path", path).Msg("Read failed during scrub")
+			log.Warn().Err(verifyErr).Str("chunk", entry.ID).Msg("Read failed during scrub")
 			return nil
 		}
 
-		stats.BytesScanned += info.Size()
+		stats.BytesScanned += health.Bytes
 
-		if !valid {
+		if health.Damaged {
 			stats.Corrupted++
-			log.Warn().Str("chunk", chunkHash).Str("path", path).Msg("Corrupted chunk detected")
+			log.Warn().Str("chunk", entry.ID).Ints("missing", health.Missing).Ints("corrupt", health.Corrupt).Bool("recoverable", health.Recoverable).Msg("Damaged chunk detected")
 			if !opts.DryRun {
-				if quarantineErr := quarantine(path, chunkHash, quarantinePath); quarantineErr != nil {
-					log.Error().Err(quarantineErr).Str("chunk", chunkHash).Msg("Quarantine failed")
-				} else {
-					stats.Quarantined++
-				}
+				settle(ctx, backend, entry.ID, health, stats)
 			}
 		}
 
-		return throttle(ctx, info.Size(), opts.RateBytesPerSec)
+		return throttle(ctx, health.Bytes, opts.RateBytesPerSec)
 	})
 
 	if walkErr != nil {
@@ -165,6 +132,7 @@ func Run(opts Opts) (*Stats, error) {
 		Int64("bytes_scanned", stats.BytesScanned).
 		Int("corrupted", stats.Corrupted).
 		Int("quarantined", stats.Quarantined).
+		Int("repaired", stats.Repaired).
 		Int("missing_files", stats.MissingFiles).
 		Int("dangling_refs", stats.DanglingRefs).
 		Int("shards_skipped", stats.ShardsSkipped).
@@ -176,36 +144,27 @@ func Run(opts Opts) (*Stats, error) {
 	return stats, nil
 }
 
-func quarantine(srcPath, hash, quarantineDir string) error {
-	if err := os.MkdirAll(quarantineDir, 0755); err != nil {
-		return fmt.Errorf("mkdir quarantine: %w", err)
+// settle repairs a damaged chunk from its redundancy when it has some, and quarantines it when
+// nothing valid is left to rebuild it from.
+func settle(ctx context.Context, backend storage.ChunkBackend, id string, health storage.ChunkHealth, stats *Stats) {
+	if health.Recoverable {
+		repaired, err := backend.Repair(ctx, id)
+		if err == nil {
+			stats.Repaired++
+			log.Info().Str("chunk", id).Int("pieces", repaired).Msg("Repaired damaged chunk")
+			return
+		}
+		log.Error().Err(err).Str("chunk", id).Msg("Repair failed")
+		if !errors.Is(err, storage.ErrChunkNotRepairable) {
+			return
+		}
 	}
 
-	dst := filepath.Join(quarantineDir, hash)
-	if err := os.Rename(srcPath, dst); err != nil {
-		return fmt.Errorf("rename to quarantine: %w", err)
+	if err := backend.Quarantine(id); err != nil {
+		log.Error().Err(err).Str("chunk", id).Msg("Quarantine failed")
+		return
 	}
-
-	return nil
-}
-
-func verifyChunkFile(chunkHash, path string) (bool, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer file.Close()
-
-	valid, err := storage.VerifyStoredChunkStream(chunkHash, file)
-	if !errors.Is(err, storage.ErrChunkNotStreamable) {
-		return valid, err
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false, err
-	}
-	return storage.VerifyStoredChunk(chunkHash, data), nil
+	stats.Quarantined++
 }
 
 type recentRefs struct {

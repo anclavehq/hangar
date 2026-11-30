@@ -1,18 +1,14 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 
-	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/service/diskspace"
-	dbutils "github.com/sowahq/hangar/pkg/database"
 )
 
 var ErrDatabaseClosed = errors.New("database not initialized")
@@ -108,40 +104,17 @@ func SetChunkStore(s ChunkStore) {
 }
 
 func ForEachLocalChunkHash(fn func(hash string)) error {
-	root := config.ChunksPath()
 	seen := make(map[string]struct{})
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path == root {
-				return fs.SkipDir
-			}
-			return err
-		}
-
-		if strings.HasPrefix(d.Name(), ".") && path != root {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
+	return ActiveChunkBackend().Walk(context.Background(), func(entry ChunkEntry) error {
+		if entry.TempPath != "" {
 			return nil
 		}
-		if d.IsDir() {
+		if _, ok := seen[entry.ID]; ok {
 			return nil
 		}
-
-		hash := dbutils.GetChunkHashFromPath(path, root)
-		if hash == "" {
-			return nil
-		}
-		if _, ok := seen[hash]; ok {
-			return nil
-		}
-		seen[hash] = struct{}{}
-		fn(hash)
+		seen[entry.ID] = struct{}{}
+		fn(entry.ID)
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("walk local chunks %s: %w", root, err)
-	}
-	return nil
 }

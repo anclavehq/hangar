@@ -9,6 +9,7 @@ import (
 	"github.com/sowahq/hangar/internal/config"
 	"github.com/sowahq/hangar/internal/database"
 	scrubsvc "github.com/sowahq/hangar/internal/service/scrub"
+	"github.com/sowahq/hangar/internal/storage"
 )
 
 // Command returns `hangar scrub`.
@@ -33,6 +34,10 @@ func runCommand(rt *cmdutil.Runtime) *cobra.Command {
 			defer func() {
 				_ = database.Close() // read-mostly run: a close error leaves nothing to recover
 			}()
+
+			if _, err := storage.OpenChunkBackend(); err != nil {
+				return fmt.Errorf("open chunk storage: %w", err)
+			}
 
 			opts.Context = cmd.Context()
 			stats, err := scrubsvc.Run(opts)
