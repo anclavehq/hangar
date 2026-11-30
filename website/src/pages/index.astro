@@ -1,5 +1,4 @@
 ---
-import "../styles/tokens.css";
 import "../styles/landing.css";
 import ThemeProvider from "../components/ThemeProvider.astro";
 import ThemeSelect from "../components/ThemeSelect.astro";
@@ -44,6 +43,29 @@ const compatibility = [
 	"SSE-S3, SSE-KMS and SSE-C",
 	"Static website hosting",
 ] as const;
+
+const navLinks = [
+	{ label: "Docs", href: "/docs/start/introduction/" },
+	{ label: "Benchmarks", href: "/#benchmarks" },
+	{ label: "S3 compatibility", href: "/docs/reference/s3-compatibility/" },
+	{ label: "Changelog", href: "/docs/project/changelog/" },
+	{ label: "GitHub", href: repositoryUrl },
+];
+
+const brandName = "font-display font-extrabold font-stretch-80% text-[19px] tracking-[0.02em] uppercase";
+const button =
+	"inline-flex items-center gap-2.5 py-3 font-mono text-[13px] font-medium tracking-[0.04em] uppercase border";
+const buttonVariants = {
+	primary: `${button} px-[18px] bg-accent border-accent text-on-accent hover:brightness-108`,
+	outline: `${button} px-[18px] border-fg text-fg hover:bg-surface-2`,
+	ghost: `${button} px-1 border-transparent text-muted hover:text-fg`,
+};
+const bay = "border-b border-line";
+const bayBody = "wrap grid gap-9 py-18";
+const bayHead = "grid gap-3 max-w-[720px]";
+const bayTitle = "text-[clamp(28px,4vw,40px)] font-extrabold font-stretch-85% tracking-[-0.02em] leading-[1.05]";
+const panelGrid = "grid gap-px bg-line border border-line";
+const moreLink = "font-mono text-[12px] tracking-[0.04em] uppercase text-accent-ink hover:underline";
 ---
 
 <!doctype html>
@@ -63,107 +85,111 @@ const compatibility = [
 		<ThemeProvider />
 	</head>
 	<body>
-		<header class="topbar">
-			<div class="wrap topbar-row">
-				<a class="brand" href="/" aria-label="Hangar home">
-					<Logo class="brand-mark" />
-					<span>Hangar</span>
+		<header class="sticky top-0 z-5 bg-bg border-b border-line">
+			<div class="wrap flex items-center gap-5 h-15">
+				<a class="flex items-center gap-2.5" href="/" aria-label="Hangar home">
+					<Logo class="w-[30px] text-fg" />
+					<span class={brandName}>Hangar</span>
 				</a>
-				<span class="version">{latestRelease}</span>
-				<nav class="nav" aria-label="Primary">
-					<a href="/docs/start/introduction/">Docs</a>
-					<a href="/#benchmarks">Benchmarks</a>
-					<a href="/docs/reference/s3-compatibility/">S3 compatibility</a>
-					<a href="/docs/project/changelog/">Changelog</a>
-					<a href={repositoryUrl}>GitHub</a>
+				<span class="font-mono text-[11px] text-muted border border-line px-1.5 py-0.5">{latestRelease}</span>
+				<nav class="flex gap-[22px] ml-auto max-[720.98px]:hidden" aria-label="Primary">
+					{navLinks.map((link) => (
+						<a class="text-[14px] text-muted hover:text-fg" href={link.href}>{link.label}</a>
+					))}
 				</nav>
-				<ThemeSelect />
+				<ThemeSelect class="max-[720.98px]:ml-auto" />
 			</div>
 		</header>
 
 		<main>
-			<section class="hero">
-				<div class="hero-grid" aria-hidden="true"></div>
-				<div class="wrap hero-body">
-					<div class="hero-text">
-						<h1>Every byte<br />stored <em>once.</em></h1>
-						<p class="lede">
-							<strong>S3-compatible object storage in a single Go binary.</strong>
+			<section class="relative overflow-hidden border-b border-line">
+				<div class="blueprint-grid absolute inset-0 pointer-events-none opacity-50" aria-hidden="true"></div>
+				<div class="wrap relative grid gap-10 pt-20 pb-16">
+					<div class="grid gap-6 max-w-[820px] *:motion-safe:animate-rise">
+						<h1 class="text-[clamp(48px,8.6vw,108px)] font-black font-stretch-78% leading-[0.92] tracking-[-0.035em] uppercase">
+							Every byte<br />stored <em class="not-italic text-accent">once.</em>
+						</h1>
+						<p class="max-w-[60ch] text-[clamp(16px,1.6vw,19px)] text-muted [--rise-delay:0.08s]">
+							<strong class="text-fg font-medium">S3-compatible object storage in a single Go binary.</strong>
 							Inline deduplication, encryption at rest, versioning and Object Lock, on your own hardware.
 						</p>
-						<div class="cta">
-							<a class="btn primary" href="/docs/start/quickstart/">Get started →</a>
-							<a class="btn" href="/docs/start/introduction/">Read the docs</a>
-							<a class="btn ghost" href={repositoryUrl}>GitHub</a>
+						<div class="flex flex-wrap gap-3 items-center [--rise-delay:0.14s]">
+							<a class={buttonVariants.primary} href="/docs/start/quickstart/">Get started →</a>
+							<a class={buttonVariants.outline} href="/docs/start/introduction/">Read the docs</a>
+							<a class={buttonVariants.ghost} href={repositoryUrl}>GitHub</a>
 						</div>
 					</div>
 
-					<div class="term">
-						<div class="term-head">
+					<div class="min-w-0 max-w-[860px] bg-surface border border-line motion-safe:animate-rise [--rise-delay:0.2s]">
+						<div class="flex justify-between items-center px-3.5 py-2 border-b border-line">
 							<span class="label">Quickstart</span>
-							<button class="copy" type="button" data-copy-target="quickstart">Copy</button>
+							<button
+								class="font-mono text-[11px] leading-[normal] tracking-[0.08em] uppercase text-muted border border-line px-2 py-[3px] cursor-pointer hover:text-fg hover:border-fg"
+								type="button"
+								data-copy-target="quickstart"
+							>Copy</button>
 						</div>
-						<div class="commands" id="quickstart">
+						<div class="grid px-3.5 py-4 overflow-x-auto font-mono text-[13.5px] leading-[1.75]" id="quickstart">
 							{quickstartCommands.map((line) => (
-								<code class="line"><span class="prompt" aria-hidden="true">$ </span>{line}</code>
+								<code class="whitespace-pre" data-command><span class="text-accent-ink select-none" aria-hidden="true">$ </span>{line}</code>
 							))}
 						</div>
 					</div>
 				</div>
 			</section>
 
-			<div class="hazard" aria-hidden="true"></div>
+			<div class="hazard-stripes h-2" aria-hidden="true"></div>
 
-			<section class="bay" id="benchmarks">
-				<div class="wrap bay-body">
-					<div class="bay-head">
-						<h2>Less disk. Less memory. Faster writes.</h2>
-						<p>Measured against RustFS and MinIO on the same machine, each server capped at 2 CPUs and 2 GiB of memory. Run on {run.date}.</p>
+			<section class={bay} id="benchmarks">
+				<div class={bayBody}>
+					<div class={bayHead}>
+						<h2 class={bayTitle}>Less disk. Less memory. Faster writes.</h2>
+						<p class="text-muted">Measured against RustFS and MinIO on the same machine, each server capped at 2 CPUs and 2 GiB of memory. Run on {run.date}.</p>
 					</div>
 					<BenchHighlights />
-					<a class="more" href="/docs/project/benchmarks/">All results and methodology →</a>
+					<a class={moreLink} href="/docs/project/benchmarks/">All results and methodology →</a>
 				</div>
 			</section>
 
-			<section class="bay">
-				<div class="wrap bay-body">
-					<div class="bay-head">
-						<h2>One binary. Everything an S3 store needs.</h2>
-						<p>Hangar runs on a single node today, with a cluster mode in beta. No external database, no sidecar.</p>
+			<section class={bay}>
+				<div class={bayBody}>
+					<div class={bayHead}>
+						<h2 class={bayTitle}>One binary. Everything an S3 store needs.</h2>
+						<p class="text-muted">Hangar runs on a single node today, with a cluster mode in beta. No external database, no sidecar.</p>
 					</div>
-					<div class="cells">
+					<div class={`${panelGrid} grid-cols-[repeat(auto-fit,minmax(250px,1fr))]`}>
 						{features.map((feature) => (
-							<article class="cell">
+							<article class="grid content-start gap-3.5 min-w-0 p-6 bg-surface">
 								<span class="label">{feature.label}</span>
-								<h3>{feature.title}</h3>
-								<p>{feature.body}</p>
+								<h3 class="text-[22px] font-extrabold font-stretch-85% tracking-[-0.01em]">{feature.title}</h3>
+								<p class="text-muted text-[15px]">{feature.body}</p>
 							</article>
 						))}
 					</div>
 				</div>
 			</section>
 
-			<section class="bay">
-				<div class="wrap bay-body">
-					<div class="bay-head">
-						<h2>Works with the S3 tools you already use.</h2>
-						<p>Tested against the AWS CLI, the AWS SDK for Go and the MinIO client library. Point your existing tools at a new endpoint.</p>
+			<section class={bay}>
+				<div class={bayBody}>
+					<div class={bayHead}>
+						<h2 class={bayTitle}>Works with the S3 tools you already use.</h2>
+						<p class="text-muted">Tested against the AWS CLI, the AWS SDK for Go and the MinIO client library. Point your existing tools at a new endpoint.</p>
 					</div>
-					<ul class="compat">
+					<ul class={`${panelGrid} grid-cols-[repeat(auto-fit,minmax(320px,1fr))]`}>
 						{compatibility.map((feature) => (
-							<li><span class="tick" aria-hidden="true"></span>{feature}</li>
+							<li class="flex items-center gap-3 px-5 py-4 bg-surface"><span class="flex-none size-2.5 bg-accent" aria-hidden="true"></span>{feature}</li>
 						))}
 					</ul>
-					<a class="more" href="/docs/reference/s3-compatibility/">Full compatibility matrix →</a>
+					<a class={moreLink} href="/docs/reference/s3-compatibility/">Full compatibility matrix →</a>
 				</div>
 			</section>
 		</main>
 
-		<footer class="footer">
-			<div class="wrap footer-row">
-				<a class="brand" href="/" aria-label="Hangar home">
-					<Logo class="brand-mark small" />
-					<span>Hangar</span>
+		<footer>
+			<div class="wrap flex flex-wrap justify-between items-center gap-4 py-10">
+				<a class="flex items-center gap-2.5" href="/" aria-label="Hangar home">
+					<Logo class="w-6 text-fg" />
+					<span class={brandName}>Hangar</span>
 				</a>
 				<span class="label">AGPL-3.0 · {latestRelease}</span>
 			</div>
@@ -175,7 +201,7 @@ const compatibility = [
 					const target = document.getElementById(button.dataset.copyTarget ?? "");
 					if (!target) return;
 
-					const commands = Array.from(target.querySelectorAll(".line"))
+					const commands = Array.from(target.querySelectorAll("[data-command]"))
 						.map((line) => line.textContent?.replace(/^\$ /, "").trimEnd() ?? "")
 						.join("\n");
 

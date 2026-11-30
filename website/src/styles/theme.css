@@ -1,0 +1,46 @@
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
+@theme {
+  --color-*: initial;
+}
+
+@theme static {
+  --color-bg: #141414;
+  --color-surface: #1f1f1e;
+  --color-surface-2: #282826;
+  --color-line: #34332f;
+  --color-fg: #e8e6e1;
+  --color-muted: #8a8780;
+  --color-accent: #ff5f1f;
+  --color-accent-ink: #ff7a42;
+  --color-on-accent: #141414;
+  --color-ok: #7fb069;
+  --color-warn: #e8b931;
+
+  --font-display: "Archivo Variable", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --color-bg: #eeece7;
+  --color-surface: #f7f6f2;
+  --color-surface-2: #e3e0d9;
+  --color-line: #cfcbc2;
+  --color-fg: #1a1918;
+  --color-muted: #6b675f;
+  --color-accent-ink: #c2410c;
+  --color-ok: #3f7a2a;
+  --color-warn: #9a6b00;
+
+  color-scheme: light;
+}

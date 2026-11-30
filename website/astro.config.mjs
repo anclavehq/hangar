@@ -1,6 +1,7 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import mdx from "@astrojs/mdx";
+import tailwindcss from "@tailwindcss/vite";
 
 const movedPages = {
   "/introduction/": "/docs/start/introduction/",
@@ -38,6 +39,7 @@ const page = (label, slug) => ({ label, slug: `docs/${slug}` });
 
 export default defineConfig({
   site: "https://hangar.mth.lc",
+  compressHTML: true,
   redirects: {
     "/docs/": "/docs/start/introduction/",
     ...movedPages,
@@ -52,11 +54,11 @@ export default defineConfig({
         dark: "./src/assets/logo-dark.svg",
       },
       favicon: "/favicon.svg",
-      social: {
-        github: "https://github.com/sowahq/hangar",
-      },
+      social: [
+        { icon: "github", label: "GitHub", href: "https://github.com/anclavehq/hangar" },
+      ],
       editLink: {
-        baseUrl: "https://github.com/sowahq/hangar/edit/main/website/",
+        baseUrl: "https://github.com/anclavehq/hangar/edit/main/website/",
       },
       lastUpdated: true,
       pagination: true,
@@ -71,14 +73,14 @@ export default defineConfig({
         useStarlightUiThemeColors: true,
         styleOverrides: {
           borderRadius: "0",
-          borderColor: "var(--h-line)",
-          codeFontFamily: "var(--h-font-mono)",
-          uiFontFamily: "var(--h-font-mono)",
-          codeBackground: "var(--h-surface)",
+          borderColor: "var(--color-line)",
+          codeFontFamily: "var(--font-mono)",
+          uiFontFamily: "var(--font-mono)",
+          codeBackground: "var(--color-surface)",
           frames: {
             shadowColor: "transparent",
-            editorTabBarBackground: "var(--h-surface-2)",
-            terminalTitlebarBackground: "var(--h-surface-2)",
+            editorTabBarBackground: "var(--color-surface-2)",
+            terminalTitlebarBackground: "var(--color-surface-2)",
           },
         },
       },
@@ -98,6 +100,7 @@ export default defineConfig({
           items: [
             page("Docker", "deploy/docker"),
             page("Reverse proxy and TLS", "deploy/tls"),
+            page("Upgrading to 0.16", "deploy/upgrade"),
           ],
         },
         {
@@ -145,7 +148,7 @@ export default defineConfig({
         {
           label: "Cluster",
           badge: { text: "Beta", variant: "caution" },
-          autogenerate: { directory: "docs/cluster" },
+          items: [{ autogenerate: { directory: "docs/cluster" } }],
         },
         {
           label: "Reference",
@@ -167,4 +170,7 @@ export default defineConfig({
     }),
     mdx(),
   ],
+  vite: {
+    plugins: [tailwindcss()],
+  },
 });

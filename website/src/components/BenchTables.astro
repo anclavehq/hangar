@@ -74,34 +74,17 @@ const firstColumn = table === "throughput" ? "Workload" : "Measure";
 	<tbody>
 		{rows.map((row) => (
 			<tr>
-				<td>
+				<td class="tabular-nums">
 					{row.name}
-					{row.detail && <small>{row.detail}</small>}
+					{row.detail && <small class="block text-muted">{row.detail}</small>}
 				</td>
 				{row.cells.map((cell) => (
-					<td class:list={{ best: cell.isBest }}>
-						{cell.text}
-						{cell.detail && <small>{cell.detail}</small>}
+					<td class:list={["tabular-nums", { "text-accent-ink font-semibold": cell.isBest }]}>
+						<span class="whitespace-nowrap">{cell.text}</span>
+						{cell.detail && <small class="block text-muted">{cell.detail}</small>}
 					</td>
 				))}
 			</tr>
 		))}
 	</tbody>
 </table>
-
-<style>
-	td {
-		font-variant-numeric: tabular-nums;
-		vertical-align: top;
-	}
-
-	small {
-		display: block;
-		color: var(--h-muted);
-	}
-
-	.best {
-		color: var(--h-accent-ink);
-		font-weight: 600;
-	}
-</style>

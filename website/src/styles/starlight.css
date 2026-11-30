@@ -1,64 +1,67 @@
-@import "./tokens.css";
+@layer base, starlight, theme, components, utilities;
 
-:root,
-:root[data-theme="dark"] {
-  --sl-color-white: var(--h-fg);
+@import "@astrojs/starlight-tailwind";
+@import "tailwindcss/theme.css" layer(theme);
+@import "./theme.css";
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+@source "../components";
+
+:root {
+  --sl-color-white: var(--color-fg);
   --sl-color-gray-1: #d4d1ca;
   --sl-color-gray-2: #b5b2ab;
-  --sl-color-gray-3: var(--h-muted);
+  --sl-color-gray-3: var(--color-muted);
   --sl-color-gray-4: #5c5a55;
-  --sl-color-gray-5: var(--h-line);
-  --sl-color-gray-6: var(--h-surface);
-  --sl-color-black: var(--h-bg);
+  --sl-color-gray-5: var(--color-line);
+  --sl-color-gray-6: var(--color-surface);
+  --sl-color-black: var(--color-bg);
 
   --sl-color-accent-low: #3a1a0c;
-  --sl-color-accent: var(--h-accent);
+  --sl-color-accent: var(--color-accent);
   --sl-color-accent-high: #ffc2a6;
-  --sl-color-text-accent: var(--h-accent-ink);
+  --sl-color-text-accent: var(--color-accent-ink);
 
-  --sl-color-bg-nav: var(--h-bg);
-  --sl-color-bg-sidebar: var(--h-bg);
-  --sl-color-hairline: var(--h-line);
-  --sl-color-hairline-light: var(--h-line);
-  --sl-color-hairline-shade: var(--h-line);
-
-  --sl-font: var(--h-font-body);
-  --sl-font-mono: var(--h-font-mono);
+  --sl-color-bg-nav: var(--color-bg);
+  --sl-color-bg-sidebar: var(--color-bg);
+  --sl-color-hairline: var(--color-line);
+  --sl-color-hairline-light: var(--color-line);
+  --sl-color-hairline-shade: var(--color-line);
 }
 
 :root[data-theme="light"] {
-  --sl-color-white: var(--h-fg);
+  --sl-color-white: var(--color-fg);
   --sl-color-gray-1: #2b2926;
   --sl-color-gray-2: #45423d;
-  --sl-color-gray-3: var(--h-muted);
+  --sl-color-gray-3: var(--color-muted);
   --sl-color-gray-4: #9a968d;
-  --sl-color-gray-5: var(--h-line);
-  --sl-color-gray-6: var(--h-surface-2);
-  --sl-color-gray-7: var(--h-surface);
-  --sl-color-black: var(--h-bg);
+  --sl-color-gray-5: var(--color-line);
+  --sl-color-gray-6: var(--color-surface-2);
+  --sl-color-gray-7: var(--color-surface);
+  --sl-color-black: var(--color-bg);
 
   --sl-color-accent-low: #ffd9c7;
   --sl-color-accent: #c2410c;
   --sl-color-accent-high: #7a2a08;
-  --sl-color-text-accent: var(--h-accent-ink);
+  --sl-color-text-accent: var(--color-accent-ink);
 
-  --sl-color-bg-nav: var(--h-bg);
-  --sl-color-bg-sidebar: var(--h-bg);
+  --sl-color-bg-nav: var(--color-bg);
+  --sl-color-bg-sidebar: var(--color-bg);
 }
 
 body {
-  background: var(--h-bg);
+  background: var(--color-bg);
 }
 
 .site-title {
   gap: 0.6rem;
-  font-family: var(--h-font-display);
+  font-family: var(--font-display);
   font-weight: 800;
   font-stretch: 80%;
   font-size: 1.2rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: var(--h-fg);
+  color: var(--color-fg);
 }
 
 .site-title img {
@@ -67,7 +70,7 @@ body {
 }
 
 h1#_top {
-  font-family: var(--h-font-display);
+  font-family: var(--font-display);
   font-weight: 800;
   font-stretch: 85%;
   letter-spacing: -0.02em;
@@ -75,7 +78,7 @@ h1#_top {
 }
 
 .sl-markdown-content :is(h2, h3, h4) {
-  font-family: var(--h-font-display);
+  font-family: var(--font-display);
   letter-spacing: -0.01em;
 }
 
@@ -89,8 +92,8 @@ h1#_top {
 }
 
 .sl-markdown-content :not(pre) > code {
-  background: var(--h-surface);
-  border: 1px solid var(--h-line);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
   border-radius: 0;
   padding: 0.05em 0.35em;
 }
@@ -100,32 +103,32 @@ h1#_top {
 }
 
 .sl-markdown-content th {
-  font-family: var(--h-font-mono);
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   font-weight: 500;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--h-muted);
+  color: var(--color-muted);
 }
 
 .sl-markdown-content a {
-  color: var(--h-fg);
-  text-decoration-color: var(--h-accent);
+  color: var(--color-fg);
+  text-decoration-color: var(--color-accent);
   text-underline-offset: 0.2em;
 }
 
 .sl-markdown-content a:hover {
-  color: var(--h-accent-ink);
+  color: var(--color-accent-ink);
 }
 
 .sidebar-content .group-label .large,
 .sidebar-content summary .group-label {
-  font-family: var(--h-font-mono);
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   font-weight: 500;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--h-muted);
+  color: var(--color-muted);
 }
 
 .sidebar-content a {
@@ -136,42 +139,42 @@ h1#_top {
 .sidebar-content a[aria-current="page"],
 .sidebar-content a[aria-current="page"]:hover,
 .sidebar-content a[aria-current="page"]:focus {
-  background: var(--h-surface);
-  border-left-color: var(--h-accent);
-  color: var(--h-fg);
+  background: var(--color-surface);
+  border-left-color: var(--color-accent);
+  color: var(--color-fg);
   font-weight: 500;
 }
 
 .right-sidebar a[aria-current="true"] {
-  color: var(--h-accent-ink);
+  color: var(--color-accent-ink);
 }
 
 .starlight-aside {
   border-radius: 0;
   border-width: 0 0 0 3px;
-  background: var(--h-surface-2);
+  background: var(--color-surface-2);
 }
 
 .starlight-aside--note,
 .starlight-aside--tip {
-  border-color: var(--h-accent);
+  border-color: var(--color-accent);
 }
 
 .starlight-aside--note .starlight-aside__title,
 .starlight-aside--tip .starlight-aside__title {
-  color: var(--h-accent-ink);
+  color: var(--color-accent-ink);
 }
 
 .starlight-aside--caution {
-  border-color: var(--h-warn);
+  border-color: var(--color-warn);
 }
 
 .starlight-aside--caution .starlight-aside__title {
-  color: var(--h-warn);
+  color: var(--color-warn);
 }
 
 .starlight-aside__title {
-  font-family: var(--h-font-mono);
+  font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.12em;
@@ -181,11 +184,11 @@ h1#_top {
 .pagination-links a {
   border-radius: 0;
   box-shadow: none;
-  border-color: var(--h-line);
+  border-color: var(--color-line);
 }
 
 .pagination-links a:hover {
-  border-color: var(--h-fg);
+  border-color: var(--color-fg);
 }
 
 site-search button[data-open-modal],
@@ -195,7 +198,7 @@ starlight-tabs [role="tab"] {
 }
 
 .sl-badge {
-  font-family: var(--h-font-mono);
+  font-family: var(--font-mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
