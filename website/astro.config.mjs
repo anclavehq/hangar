@@ -100,6 +100,8 @@ export default defineConfig({
           items: [
             page("Docker", "deploy/docker"),
             page("Reverse proxy and TLS", "deploy/tls"),
+            page("FIPS 140 mode", "deploy/fips"),
+            page("Verify a release", "deploy/verify"),
             page("Upgrading to 0.16", "deploy/upgrade"),
           ],
         },

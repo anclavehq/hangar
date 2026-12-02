@@ -6,8 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   binaries:
@@ -73,6 +72,10 @@ jobs:
     name: publish github release
     needs: [binaries, docker]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -82,10 +85,31 @@ jobs:
           pattern: hangar-*
           merge-multiple: true
 
+      - name: sbom
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: artifacts/hangar_${{ github.ref_name }}_sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
       - name: checksums
         run: |
           cd artifacts
           sha256sum * > SHA256SUMS
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: sign the checksums
+        run: |
+          cd artifacts
+          cosign sign-blob --yes --output-signature SHA256SUMS.sig --output-certificate SHA256SUMS.pem SHA256SUMS
+
+      - name: attest the build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/hangar_v*
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -98,6 +122,11 @@ jobs:
   docker:
     name: build and push docker image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -123,7 +152,10 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
+      - uses: sigstore/cosign-installer@v3
+
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -132,5 +164,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_name }}
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: sign the image
+        run: cosign sign --yes ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
