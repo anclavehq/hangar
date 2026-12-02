@@ -43,7 +43,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetObjectLockConfiguration` / `PutObjectLockConfiguration` | Supported | Requires versioning (`409 InvalidBucketState` otherwise). Cannot be turned off once on. See [Object Lock](/docs/s3/object-lock/) |
 | `GetBucketLogging` / `PutBucketLogging` | Supported | An empty `BucketLoggingStatus` turns logging off. See [Bucket logging](/docs/s3/bucket-logging/) |
 | `GetBucketWebsite` / `PutBucketWebsite` / `DeleteBucketWebsite` | Supported | `IndexDocument`, `ErrorDocument`, `RedirectAllRequestsTo` and `RoutingRules`. See [Static website](/docs/s3/website/) |
-| `GetBucketAcl` / `PutBucketAcl` | Partial | `GET` returns owner `FULL_CONTROL`. `PUT` accepts only the `private` canned ACL or an owner `FULL_CONTROL` document and changes nothing; anything else gets `501 NotImplemented` |
+| `GetBucketAcl` / `PutBucketAcl` | Partial | `GET` returns owner `FULL_CONTROL`, plus `READ` for the `AllUsers` group while the bucket is public. `PUT` accepts the `private` and `public-read` canned ACLs or an owner `FULL_CONTROL` document. `public-read` makes the bucket public (anonymous `GET` and `HEAD` of objects, no listing), needs an access key with the `admin` permission and obeys the public access block; `private` makes it private again. Anything else gets `501 NotImplemented` |
 | `GetBucketPolicy` / `PutBucketPolicy` / `DeleteBucketPolicy` | Supported | AWS policy language with S3 access keys as principals. See [Bucket policies](/docs/s3/bucket-policies/) |
 | `GetBucketPolicyStatus` | Supported | `IsPublic` when a statement grants access to everyone |
 | `GetPublicAccessBlock` / `PutPublicAccessBlock` / `DeletePublicAccessBlock` | Supported | Per bucket. See [Bucket policies](/docs/s3/bucket-policies/#public-access-block) |
@@ -73,7 +73,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 | `GetObjectAttributes` | Supported | `ETag`, `Checksum`, `ObjectParts`, `StorageClass`, `ObjectSize` |
 | `GetObjectRetention` / `PutObjectRetention` | Supported | GOVERNANCE can be bypassed with an `admin` key and `x-amz-bypass-governance-retention: true`. COMPLIANCE cannot |
 | `GetObjectLegalHold` / `PutObjectLegalHold` | Supported | `ON` and `OFF` |
-| `GetObjectAcl` / `PutObjectAcl` | Partial | Same behaviour as the bucket ACL operations |
+| `GetObjectAcl` / `PutObjectAcl` | Partial | `GET` returns owner `FULL_CONTROL`. `PUT` accepts only the `private` canned ACL or an owner `FULL_CONTROL` document and changes nothing; anything else, including `public-read`, gets `501 NotImplemented`. Make objects public with the bucket ACL or a bucket policy |
 | `RestoreObject` | Not supported | Hangar has a single storage class, `STANDARD` |
 | `SelectObjectContent` | Not supported | |
 | Storage classes and transitions | Not supported | Every object is `STANDARD` |
