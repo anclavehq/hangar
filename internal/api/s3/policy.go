@@ -182,6 +182,10 @@ var bucketReadActions = map[string]string{
 	"notification":      "s3:GetBucketNotification",
 	"replication":       "s3:GetReplicationConfiguration",
 	"requestPayment":    "s3:GetBucketRequestPayment",
+	"ownershipControls": "s3:GetBucketOwnershipControls",
+	"analytics":         "s3:GetAnalyticsConfiguration",
+	"inventory":         "s3:GetInventoryConfiguration",
+	"metrics":           "s3:GetMetricsConfiguration",
 }
 
 var bucketWriteActions = map[string]string{
@@ -199,6 +203,10 @@ var bucketWriteActions = map[string]string{
 	"notification":      "s3:PutBucketNotification",
 	"replication":       "s3:PutReplicationConfiguration",
 	"requestPayment":    "s3:PutBucketRequestPayment",
+	"ownershipControls": "s3:PutBucketOwnershipControls",
+	"analytics":         "s3:PutAnalyticsConfiguration",
+	"inventory":         "s3:PutInventoryConfiguration",
+	"metrics":           "s3:PutMetricsConfiguration",
 }
 
 var bucketDeleteActions = map[string]string{
@@ -210,6 +218,10 @@ var bucketDeleteActions = map[string]string{
 	"tagging":           "s3:PutBucketTagging",
 	"website":           "s3:DeleteBucketWebsite",
 	"replication":       "s3:PutReplicationConfiguration",
+	"ownershipControls": "s3:PutBucketOwnershipControls",
+	"analytics":         "s3:PutAnalyticsConfiguration",
+	"inventory":         "s3:PutInventoryConfiguration",
+	"metrics":           "s3:PutMetricsConfiguration",
 }
 
 func bucketAction(method string, has func(string) bool) string {

@@ -339,6 +339,7 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		encryptionKey(name),
 		objectLockKey(name),
 		taggingKey(name),
+		ownershipKey(name),
 		loggingKey(name),
 		websiteKey(name),
 		policyKey(name),
@@ -349,6 +350,7 @@ func bucketRecordDeletions(name string) []database.BatchOp {
 		ReplicationHealKey(name),
 		bucketKey(name),
 	}
+	keys = append(keys, configurationKeys(name)...)
 
 	ops := make([]database.BatchOp, len(keys))
 	for i, key := range keys {

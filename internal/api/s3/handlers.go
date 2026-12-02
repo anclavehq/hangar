@@ -161,6 +161,12 @@ func handleCreateBucket(c *fiber.Ctx) error {
 	if c.Request().URI().QueryArgs().Has("tagging") {
 		return handlePutBucketTagging(c)
 	}
+	if c.Request().URI().QueryArgs().Has("ownershipControls") {
+		return handlePutBucketOwnershipControls(c)
+	}
+	if spec, ok := findBucketConfigurationSpec(c); ok {
+		return handleBucketConfiguration(c, spec)
+	}
 	if c.Request().URI().QueryArgs().Has("acl") {
 		return handlePutBucketACL(c)
 	}
@@ -223,6 +229,12 @@ func handleDeleteBucket(c *fiber.Ctx) error {
 	}
 	if c.Request().URI().QueryArgs().Has("tagging") {
 		return handleDeleteBucketTagging(c)
+	}
+	if c.Request().URI().QueryArgs().Has("ownershipControls") {
+		return handleDeleteBucketOwnershipControls(c)
+	}
+	if spec, ok := findBucketConfigurationSpec(c); ok {
+		return handleBucketConfiguration(c, spec)
 	}
 	if c.Request().URI().QueryArgs().Has("policy") {
 		return handleDeleteBucketPolicy(c)
@@ -911,6 +923,12 @@ func handleListObjectsV2(c *fiber.Ctx) error {
 	}
 	if c.Request().URI().QueryArgs().Has("tagging") {
 		return handleGetBucketTagging(c)
+	}
+	if c.Request().URI().QueryArgs().Has("ownershipControls") {
+		return handleGetBucketOwnershipControls(c)
+	}
+	if spec, ok := findBucketConfigurationSpec(c); ok {
+		return handleBucketConfiguration(c, spec)
 	}
 	if c.Request().URI().QueryArgs().Has("location") {
 		return handleGetBucketLocation(c)

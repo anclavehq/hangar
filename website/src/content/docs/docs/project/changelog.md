@@ -7,6 +7,10 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ## v0.17.0 (unreleased)
 
+### Added
+
+- Bucket Ownership Controls: `GetBucketOwnershipControls`, `PutBucketOwnershipControls` and `DeleteBucketOwnershipControls` store and return the rule, so tools that set it on every bucket, such as Terraform's `aws_s3_bucket_ownership_controls`, work. It changes no behaviour.
+- Bucket Analytics, Inventory and Metrics configurations are stored and returned instead of answering `501 NotImplemented`. Hangar produces no export, report or metrics from them, so they only keep tools that set them on every bucket from failing.
 ### Breaking
 
 - The configuration names deprecated in 0.16 are no longer read: `[garbage_collection] interval_hours`, `[scrub] interval_hours`, `[lifecycle] interval_hours`, `[rate_limit] window_sec`, `[security] master_key_b64`, `[cluster] listen` and `[cluster] heartbeat_ms`. The server refuses a file that still sets one and names the replacement in the error. Run `hangar config check` before you upgrade, see [Configuration](/docs/configure/configuration/#removed-names).

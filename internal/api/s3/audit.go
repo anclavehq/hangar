@@ -12,12 +12,16 @@ import (
 
 var auditedBucketSubresources = []string{
 	"acl",
+	"analytics",
 	"cors",
 	"encryption",
+	"inventory",
 	"lifecycle",
 	"logging",
+	"metrics",
 	"notification",
 	"object-lock",
+	"ownershipControls",
 	"policy",
 	"publicAccessBlock",
 	"replication",
