@@ -12,16 +12,15 @@ import (
 func Command(rt *cmdutil.Runtime) *cobra.Command {
 	return cmdutil.Group(&cobra.Command{Use: "lifecycle", Short: "Run the lifecycle sweep that applies every bucket's rules"},
 		cmdutil.Group(&cobra.Command{Use: "run", Short: "Start or follow a lifecycle sweep"},
-			StartCommand(rt, "start"),
+			startCommand(rt),
 			StatusCommand(rt),
 		),
 	)
 }
 
-// StartCommand starts a sweep; use names the command so the deprecated alias can reuse it.
-func StartCommand(rt *cmdutil.Runtime, use string) *cobra.Command {
+func startCommand(rt *cmdutil.Runtime) *cobra.Command {
 	return &cobra.Command{
-		Use:   use,
+		Use:   "start",
 		Short: "Start a lifecycle sweep across all buckets in the background",
 		Args:  cmdutil.ExactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -11,9 +11,9 @@ import (
 	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
-// Command returns `hangar bucket` and its subcommands; legacy are hidden deprecated aliases.
-func Command(rt *cmdutil.Runtime, legacy ...*cobra.Command) *cobra.Command {
-	cmd := cmdutil.Group(&cobra.Command{
+// Command returns `hangar bucket` and its subcommands.
+func Command(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{
 		Use:   "bucket",
 		Short: "Create, inspect and configure buckets",
 	},
@@ -34,8 +34,6 @@ func Command(rt *cmdutil.Runtime, legacy ...*cobra.Command) *cobra.Command {
 		versioningCommand(rt),
 		publicCommand(rt),
 	)
-	cmd.AddCommand(legacy...)
-	return cmd
 }
 
 func listCommand(rt *cmdutil.Runtime) *cobra.Command {

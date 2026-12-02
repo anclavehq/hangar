@@ -117,7 +117,12 @@ func newRunner(legacyBin, headBin, workDir string, apiPort, s3Port int) (*runner
 
 func (r *runner) start(binary, label string, compression bool) (*harness.Server, *Env, error) {
 	r.cfg.Compression = compression
-	srv, err := harness.StartServer(binary, r.configPath, r.logPath, r.cfg, label)
+	format := harness.ConfigCurrent
+	if binary == r.legacyBin {
+		format = harness.ConfigV015
+	}
+
+	srv, err := harness.StartServer(binary, r.configPath, r.logPath, r.cfg, format, label)
 	if err != nil {
 		return nil, nil, err
 	}

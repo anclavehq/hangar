@@ -328,11 +328,11 @@ Settings for [bucket replication](/docs/s3/replication/). Targets and rules are 
 
 Garbage collection reclaims the space of data no object uses any more, every `interval`. For the others see [Metrics](/docs/operate/metrics/), [Audit log](/docs/operate/audit/), [Lifecycle](/docs/s3/lifecycle/) and [Scrub](/docs/operate/scrub/).
 
-### Deprecated names
+### Removed names
 
-These names still load, with a warning at startup, and are removed in v0.17. Setting an old name and its new name together is an error.
+These names were renamed in 0.16 and are no longer read since v0.17. The server refuses a file that still sets one, with an error naming the replacement.
 
-| Old | New |
+| Removed | Use |
 |---|---|
 | `[garbage_collection] interval_hours = 24` | `[gc] interval = "24h"` |
 | `[scrub] interval_hours = 168` | `[scrub] interval = "168h"` |
@@ -341,8 +341,6 @@ These names still load, with a warning at startup, and are removed in v0.17. Set
 | `[security] master_key_b64` | `[security] master_key` |
 | `[cluster] listen` | `[cluster] bind_addr` |
 | `[cluster] heartbeat_ms = 500` | `[cluster] heartbeat = "500ms"` |
-
-A `0` keeps its old meaning: `[lifecycle] interval_hours = 0` runs the scheduler every 24 hours, `[scrub] interval_hours = 0` leaves the scheduled scrub off, `[cluster] heartbeat_ms = 0` uses 500 ms, and `[garbage_collection] interval_hours = 0` is still refused.
 
 ## Validation
 

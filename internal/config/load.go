@@ -7,7 +7,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -37,28 +36,6 @@ type LoadedConfig struct {
 	sources map[string]string
 }
 
-type legacyConfig struct {
-	GarbageCollection struct {
-		IntervalHours int `toml:"interval_hours"`
-	} `toml:"garbage_collection"`
-	Scrub struct {
-		IntervalHours int `toml:"interval_hours"`
-	} `toml:"scrub"`
-	Lifecycle struct {
-		IntervalHours int `toml:"interval_hours"`
-	} `toml:"lifecycle"`
-	RateLimit struct {
-		WindowSec int `toml:"window_sec"`
-	} `toml:"rate_limit"`
-	Security struct {
-		MasterKeyB64 string `toml:"master_key_b64"`
-	} `toml:"security"`
-	Cluster struct {
-		Listen      string `toml:"listen"`
-		HeartbeatMS int    `toml:"heartbeat_ms"`
-	} `toml:"cluster"`
-}
-
 // keptDefault is a setting whose default changed to true. A data directory that already holds a
 // store keeps the old default (false) unless the setting is given, so an upgrade does not turn
 // the feature on by surprise.
@@ -73,46 +50,16 @@ var keptDefaults = []keptDefault{
 	{path: "lifecycle.enabled", feature: "lifecycle scheduler", target: func(cfg *serverConfig) *bool { return &cfg.Lifecycle.Enabled }},
 }
 
-type deprecation struct {
-	old   string
-	new   string
-	apply func(legacy *legacyConfig, cfg *serverConfig) error
-}
-
-var deprecations = []deprecation{
-	{old: "garbage_collection.interval_hours", new: "gc.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		if l.GarbageCollection.IntervalHours < 1 {
-			return fmt.Errorf("garbage_collection.interval_hours must be at least 1 (got %d)", l.GarbageCollection.IntervalHours)
-		}
-		cfg.GC.Interval = Duration(time.Duration(l.GarbageCollection.IntervalHours) * time.Hour)
-		return nil
-	}},
-	{old: "scrub.interval_hours", new: "scrub.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		cfg.Scrub.Interval = Duration(time.Duration(l.Scrub.IntervalHours) * time.Hour)
-		return nil
-	}},
-	{old: "lifecycle.interval_hours", new: "lifecycle.interval", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		if l.Lifecycle.IntervalHours > 0 {
-			cfg.Lifecycle.Interval = Duration(time.Duration(l.Lifecycle.IntervalHours) * time.Hour)
-		}
-		return nil
-	}},
-	{old: "rate_limit.window_sec", new: "rate_limit.window", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		cfg.RateLimit.Window = Duration(time.Duration(l.RateLimit.WindowSec) * time.Second)
-		return nil
-	}},
-	{old: "security.master_key_b64", new: "security.master_key", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		cfg.Security.MasterKey = l.Security.MasterKeyB64
-		return nil
-	}},
-	{old: "cluster.listen", new: "cluster.bind_addr", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		cfg.Cluster.BindAddr = l.Cluster.Listen
-		return nil
-	}},
-	{old: "cluster.heartbeat_ms", new: "cluster.heartbeat", apply: func(l *legacyConfig, cfg *serverConfig) error {
-		cfg.Cluster.Heartbeat = Duration(time.Duration(l.Cluster.HeartbeatMS) * time.Millisecond)
-		return nil
-	}},
+// removedKeys maps the names 0.16 still accepted to their replacements. They are no longer read;
+// naming the replacement turns the "unknown key" error into a one-line migration.
+var removedKeys = map[string]string{
+	"garbage_collection.interval_hours": "gc.interval",
+	"scrub.interval_hours":              "scrub.interval",
+	"lifecycle.interval_hours":          "lifecycle.interval",
+	"rate_limit.window_sec":             "rate_limit.window",
+	"security.master_key_b64":           "security.master_key",
+	"cluster.listen":                    "cluster.bind_addr",
+	"cluster.heartbeat_ms":              "cluster.heartbeat",
 }
 
 // Load reads the optional file at path, then applies HANGAR_* environment overrides on top of
@@ -182,38 +129,6 @@ func (l *LoadedConfig) decodeFile() error {
 		return fmt.Errorf("config %q: %w", l.Path, err)
 	}
 
-	return l.applyDeprecated(body, md)
-}
-
-func (l *LoadedConfig) applyDeprecated(body []byte, md toml.MetaData) error {
-	var legacy legacyConfig
-	var used []deprecation
-
-	for _, d := range deprecations {
-		if md.IsDefined(strings.Split(d.old, ".")...) {
-			used = append(used, d)
-		}
-	}
-	if len(used) == 0 {
-		return nil
-	}
-
-	if _, err := toml.Decode(string(body), &legacy); err != nil {
-		return fmt.Errorf("parse config %q: %w", l.Path, err)
-	}
-
-	for _, d := range used {
-		if md.IsDefined(strings.Split(d.new, ".")...) {
-			return fmt.Errorf("config %q sets both %s and its deprecated name %s: keep only %s", l.Path, d.new, d.old, d.new)
-		}
-
-		if err := d.apply(&legacy, l.cfg); err != nil {
-			return fmt.Errorf("config %q: %w", l.Path, err)
-		}
-		l.sources[d.new] = fmt.Sprintf("file (deprecated %s)", d.old)
-		l.Warnings = append(l.Warnings, fmt.Sprintf("%s is deprecated and will be removed in the next release: use %s", d.old, d.new))
-	}
-
 	return nil
 }
 
@@ -223,7 +138,12 @@ func rejectUnknownKeys(undecoded []toml.Key) error {
 
 	for _, key := range undecoded {
 		path := key.String()
-		if isDeprecatedKey(path) {
+		if isRemovedSection(path) {
+			continue
+		}
+
+		if replacement, ok := removedKeys[path]; ok {
+			problems = append(problems, fmt.Sprintf("key %q was removed: use %q", path, replacement))
 			continue
 		}
 
@@ -246,9 +166,9 @@ func rejectUnknownKeys(undecoded []toml.Key) error {
 	return errors.New(strings.Join(problems, "; "))
 }
 
-func isDeprecatedKey(path string) bool {
-	for _, d := range deprecations {
-		if path == d.old || strings.HasPrefix(d.old, path+".") {
+func isRemovedSection(path string) bool {
+	for old := range removedKeys {
+		if strings.HasPrefix(old, path+".") {
 			return true
 		}
 	}

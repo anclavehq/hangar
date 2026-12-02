@@ -36,7 +36,6 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 	}{
 		{name: "trusted proxy not an address", extra: "trusted_proxies = [\"10.0.0.0/8\", \"proxy.local\"]\n", wantErr: "api.trusted_proxies"},
 		{name: "gc interval zero", extra: "\n[gc]\ninterval = \"0s\"\n", wantErr: "gc.interval"},
-		{name: "deprecated gc interval zero", extra: "\n[garbage_collection]\ninterval_hours = 0\n", wantErr: "garbage_collection.interval_hours must be at least 1"},
 		{name: "gc interval bare number", extra: "\n[gc]\ninterval = 24\n", wantErr: "not a duration"},
 		{name: "chunk size above 64 MiB", extra: "\n[storage]\nchunk_size = 67108865\n", wantErr: "storage.chunk_size"},
 		{name: "chunk size below 1 KiB", extra: "\n[storage]\nchunk_size = 1023\n", wantErr: "storage.chunk_size"},
@@ -53,7 +52,7 @@ func TestLoadServerConfigRejectsInvalidValues(t *testing.T) {
 		{name: "metrics bind bad port", extra: "\n[metrics]\nenabled = true\nbind_addr = \"127.0.0.1:99999\"\n", wantErr: "metrics.bind_addr"},
 		{name: "ec data without parity", extra: cluster + "ec_data_shards = 4\n", wantErr: "must both be 0 or both be positive"},
 		{name: "ec too many shards", extra: cluster + "ec_data_shards = 200\nec_parity_shards = 100\n", wantErr: "must be <= 256"},
-		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nlisten = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.bind_addr"},
+		{name: "cluster listen unparsable", extra: fmt.Sprintf("\n[cluster]\nenabled = true\nnode_id = \"n1\"\nbind_addr = \"nope\"\nshared_secret_b64 = %q\n", secret), wantErr: "cluster.bind_addr"},
 		{name: "notify concurrency too high", extra: "\n[notify]\nconcurrency = 1000\n", wantErr: "notify.concurrency"},
 		{name: "replication concurrency too high", extra: "\n[replication]\nconcurrency = 1000\n", wantErr: "replication.concurrency"},
 		{name: "replication negative queue limit", extra: "\n[replication]\nqueue_limit = -1\n", wantErr: "replication.queue_limit"},
@@ -101,8 +100,6 @@ func TestLoadServerConfigAcceptsBoundaryValues(t *testing.T) {
 		{name: "min free pct at 100", extra: "\n[storage]\nmin_free_pct = 100\n"},
 		{name: "rate limit disabled with zeros", extra: "\n[rate_limit]\nenabled = false\nmax = 0\nwindow = \"0s\"\n"},
 		{name: "s3 bind any host", extra: "\n[s3]\nenabled = true\nbind_addr = \":9000\"\n"},
-		{name: "deprecated lifecycle interval zero with the scheduler on", extra: "\n[lifecycle]\nenabled = true\ninterval_hours = 0\n"},
-		{name: "deprecated scrub interval zero", extra: "\n[scrub]\ninterval_hours = 0\n"},
 	}
 
 	for _, tt := range tests {
@@ -201,7 +198,7 @@ func TestLoadServerConfigInvalidKeepsPreviousConfig(t *testing.T) {
 		extra string
 	}{
 		{name: "validator failure", extra: "\n[storage]\nchunk_size = 10\n"},
-		{name: "bad master key", extra: "\n[security]\nmaster_key_b64 = \"!!!\"\n"},
+		{name: "bad master key", extra: "\n[security]\nmaster_key = \"!!!\"\n"},
 		{name: "tls half configured", extra: "\n[tls]\ncert_file = \"/nonexistent\"\n"},
 	}
 

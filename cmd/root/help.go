@@ -151,8 +151,9 @@ var helpTexts = map[string]helpText{
 	"access-key create": {
 		long: "Create an access key. The secret key is printed once, in both output formats: store it now, no command shows it again. " +
 			"Permissions are read, write, delete, admin and replication; replication lets a key write versions with the version id and time of a source bucket, for the key a replication source uses on this server. " +
-			"Without --bucket the key reaches every bucket.",
-		example: "hangar access-key create --perm read,write --bucket photos\nhangar access-key create --perm admin -o json",
+			"Without --bucket the key reaches every bucket. " +
+			"With --user the key belongs to that user and takes no permissions or buckets: only the policies of the user, and of its groups, authorize it.",
+		example: "hangar access-key create --perm read,write --bucket photos\nhangar access-key create --perm admin -o json\nhangar access-key create --user alice",
 	},
 	"access-key get": {example: "hangar access-key get GQ4DSNBTGI3TMOJQHA2T"},
 	"access-key update": {

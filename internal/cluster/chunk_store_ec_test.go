@@ -153,7 +153,7 @@ func TestClusteredChunkStorePutECInsufficientOwners(t *testing.T) {
 func TestClusteredChunkStoreDeleteCleansShardKeys(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.toml")
-	if err := writeFile(cfgPath, "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[garbage_collection]\ninterval_hours = 24\n"); err != nil {
+	if err := writeFile(cfgPath, "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[gc]\ninterval = \"24h\"\n"); err != nil {
 		t.Fatalf("write cfg: %v", err)
 	}
 	if err := config.LoadServerConfig(cfgPath); err != nil {
@@ -204,7 +204,7 @@ func TestClusteredChunkStoreDeleteCleansShardKeys(t *testing.T) {
 func TestClusteredChunkStoreExistsECThreshold(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.toml")
-	if err := writeFile(cfgPath, "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[garbage_collection]\ninterval_hours = 24\n"); err != nil {
+	if err := writeFile(cfgPath, "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[gc]\ninterval = \"24h\"\n"); err != nil {
 		t.Fatalf("write cfg: %v", err)
 	}
 	if err := config.LoadServerConfig(cfgPath); err != nil {

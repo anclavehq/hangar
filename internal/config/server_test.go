@@ -28,8 +28,8 @@ bind_addr = ":0"
 [storage]
 chunk_size = 1024
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `,
 			want: true,
 		},
@@ -44,8 +44,8 @@ bind_addr = ":0"
 chunk_size = 1024
 sync_writes = true
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `,
 			want: true,
 		},
@@ -60,8 +60,8 @@ bind_addr = ":0"
 chunk_size = 1024
 sync_writes = false
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `,
 			want: false,
 		},
@@ -102,8 +102,8 @@ bind_addr = ":0"
 [storage]
 chunk_size = 1024
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `
 
 	tests := []struct {
@@ -145,13 +145,13 @@ interval_hours = 24
 [cluster]
 enabled = true
 node_id = "n1"
-listen = ":7000"
+bind_addr = ":7000"
 shared_secret_b64 = %q
 seeds = ["10.0.0.2:7000", "10.0.0.3:7000"]
 ec_data_shards = 6
 ec_parity_shards = 3
 meta_shards = 512
-heartbeat_ms = 250
+heartbeat = "250ms"
 metadata_sync_quorum = true
 `, validSecret),
 			check: func(t *testing.T) {
@@ -194,7 +194,7 @@ metadata_sync_quorum = true
 			extra: fmt.Sprintf(`
 [cluster]
 enabled = true
-listen = ":7000"
+bind_addr = ":7000"
 shared_secret_b64 = %q
 `, validSecret),
 			check: func(t *testing.T) {
@@ -219,7 +219,7 @@ shared_secret_b64 = %q
 [cluster]
 enabled = true
 node_id = "n1"
-listen = ":7000"
+bind_addr = ":7000"
 `,
 			wantErr: "shared_secret_b64 required",
 		},
@@ -229,7 +229,7 @@ listen = ":7000"
 [cluster]
 enabled = true
 node_id = "n1"
-listen = ":7000"
+bind_addr = ":7000"
 shared_secret_b64 = "@@@not-base64@@@"
 `,
 			wantErr: "not valid base64",
@@ -240,7 +240,7 @@ shared_secret_b64 = "@@@not-base64@@@"
 [cluster]
 enabled = true
 node_id = "n1"
-listen = ":7000"
+bind_addr = ":7000"
 shared_secret_b64 = %q
 `, shortSecret),
 			wantErr: "must decode to 32 bytes",

@@ -37,7 +37,28 @@ func (c ServerConfig) S3URL() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", c.S3Port)
 }
 
-func (c ServerConfig) Write(path string) error {
+type ConfigFormat int
+
+const (
+	ConfigCurrent ConfigFormat = iota
+	ConfigV015
+)
+
+func (f ConfigFormat) gcSection() string {
+	if f == ConfigV015 {
+		return "[garbage_collection]\ninterval_hours = 1000"
+	}
+	return "[gc]\ninterval = \"1000h\""
+}
+
+func (f ConfigFormat) masterKeyName() string {
+	if f == ConfigV015 {
+		return "master_key_b64"
+	}
+	return "master_key"
+}
+
+func (c ServerConfig) Write(path string, format ConfigFormat) error {
 	content := fmt.Sprintf(`data_directory = %q
 
 [api]
@@ -49,17 +70,16 @@ chunk_size = 4194304
 enable_compression = %t
 sync_writes = %t
 
-[garbage_collection]
-interval_hours = 1000
+%s
 
 [security]
-master_key_b64 = %q
+%s = %q
 
 [s3]
 enabled = true
 bind_addr = "127.0.0.1:%d"
 region = "us-east-1"
-`, c.DataDir, c.APIPort, c.AdminToken, c.Compression, c.SyncWrites, c.MasterKeyB64, c.S3Port)
+`, c.DataDir, c.APIPort, c.AdminToken, c.Compression, c.SyncWrites, format.gcSection(), format.masterKeyName(), c.MasterKeyB64, c.S3Port)
 
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
@@ -78,8 +98,8 @@ type Server struct {
 	log    *os.File
 }
 
-func StartServer(binary, configPath, logPath string, cfg ServerConfig, label string) (*Server, error) {
-	if err := cfg.Write(configPath); err != nil {
+func StartServer(binary, configPath, logPath string, cfg ServerConfig, format ConfigFormat, label string) (*Server, error) {
+	if err := cfg.Write(configPath, format); err != nil {
 		return nil, err
 	}
 

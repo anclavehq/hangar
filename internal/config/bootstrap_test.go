@@ -372,7 +372,6 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 		{name: "webhook field", extra: "\n[[notify.webhook]]\nid = \"a\"\nendpiont = \"http://x/\"\n", wantErr: `unknown key "notify.webhook.endpiont" (did you mean "notify.webhook.endpoint"?)`},
 		{name: "no close match", extra: "\n[storage]\nwibble_wobble = 1\n", wantErr: `unknown key "storage.wibble_wobble"`},
 		{name: "wrong type names the key", extra: "allow_unauthenticated_admin = \"yes\"\n", wantErr: "api.allow_unauthenticated_admin"},
-		{name: "old and new name together", extra: "\n[gc]\ninterval = \"1h\"\n\n[garbage_collection]\ninterval_hours = 2\n", wantErr: "sets both gc.interval and its deprecated name garbage_collection.interval_hours"},
 	}
 
 	for _, tt := range tests {
@@ -387,51 +386,28 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
-func TestLoadMapsDeprecatedKeys(t *testing.T) {
+func TestLoadRejectsRemovedKeysWithTheirReplacement(t *testing.T) {
 	tests := []struct {
 		name  string
 		extra string
-		old   string
-		path  string
-		check func(cfg *serverConfig) bool
+		want  string
 	}{
-		{name: "gc interval hours", extra: "\n[garbage_collection]\ninterval_hours = 6\n", old: "garbage_collection.interval_hours", path: "gc.interval",
-			check: func(cfg *serverConfig) bool { return cfg.GC.Interval == Duration(6*time.Hour) }},
-		{name: "scrub interval hours", extra: "\n[scrub]\ninterval_hours = 12\n", old: "scrub.interval_hours", path: "scrub.interval",
-			check: func(cfg *serverConfig) bool { return cfg.Scrub.Interval == Duration(12*time.Hour) }},
-		{name: "lifecycle interval hours", extra: "\n[lifecycle]\ninterval_hours = 2\n", old: "lifecycle.interval_hours", path: "lifecycle.interval",
-			check: func(cfg *serverConfig) bool { return cfg.Lifecycle.Interval == Duration(2*time.Hour) }},
-		{name: "lifecycle interval hours zero keeps the default", extra: "\n[lifecycle]\ninterval_hours = 0\n", old: "lifecycle.interval_hours", path: "lifecycle.interval",
-			check: func(cfg *serverConfig) bool { return cfg.Lifecycle.Interval == Duration(24*time.Hour) }},
-		{name: "scrub interval hours zero keeps the scrub off", extra: "\n[scrub]\ninterval_hours = 0\n", old: "scrub.interval_hours", path: "scrub.interval",
-			check: func(cfg *serverConfig) bool { return cfg.Scrub.Interval == 0 }},
-		{name: "rate limit window seconds", extra: "\n[rate_limit]\nwindow_sec = 30\n", old: "rate_limit.window_sec", path: "rate_limit.window",
-			check: func(cfg *serverConfig) bool { return cfg.RateLimit.Window == Duration(30*time.Second) }},
-		{name: "master key b64", extra: "\n[security]\nmaster_key_b64 = \"abc\"\n", old: "security.master_key_b64", path: "security.master_key",
-			check: func(cfg *serverConfig) bool { return cfg.Security.MasterKey == "abc" }},
-		{name: "cluster listen", extra: "\n[cluster]\nlisten = \":7000\"\n", old: "cluster.listen", path: "cluster.bind_addr",
-			check: func(cfg *serverConfig) bool { return cfg.Cluster.BindAddr == ":7000" }},
-		{name: "cluster heartbeat ms", extra: "\n[cluster]\nheartbeat_ms = 250\n", old: "cluster.heartbeat_ms", path: "cluster.heartbeat",
-			check: func(cfg *serverConfig) bool { return cfg.Cluster.Heartbeat == Duration(250*time.Millisecond) }},
+		{name: "gc interval hours", extra: "\n[garbage_collection]\ninterval_hours = 6\n", want: `key "garbage_collection.interval_hours" was removed: use "gc.interval"`},
+		{name: "scrub interval hours", extra: "\n[scrub]\ninterval_hours = 12\n", want: `key "scrub.interval_hours" was removed: use "scrub.interval"`},
+		{name: "lifecycle interval hours", extra: "\n[lifecycle]\ninterval_hours = 2\n", want: `key "lifecycle.interval_hours" was removed: use "lifecycle.interval"`},
+		{name: "rate limit window seconds", extra: "\n[rate_limit]\nwindow_sec = 30\n", want: `key "rate_limit.window_sec" was removed: use "rate_limit.window"`},
+		{name: "master key b64", extra: "\n[security]\nmaster_key_b64 = \"abc\"\n", want: `key "security.master_key_b64" was removed: use "security.master_key"`},
+		{name: "cluster listen", extra: "\n[cluster]\nlisten = \":7000\"\n", want: `key "cluster.listen" was removed: use "cluster.bind_addr"`},
+		{name: "cluster heartbeat ms", extra: "\n[cluster]\nheartbeat_ms = 250\n", want: `key "cluster.heartbeat_ms" was removed: use "cluster.heartbeat"`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resetConfigForTest(t)
 
-			loaded, err := Load(writeConfigFile(t, t.TempDir(), tt.extra))
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-
-			if !tt.check(loaded.cfg) {
-				t.Errorf("%s not mapped to %s", tt.old, tt.path)
-			}
-			if got, want := loaded.source(tt.path), "file (deprecated "+tt.old+")"; got != want {
-				t.Errorf("source = %q, want %q", got, want)
-			}
-			if want := tt.old + " is deprecated"; !strings.Contains(strings.Join(loaded.Warnings, "\n"), want) {
-				t.Errorf("warnings = %v, want %q", loaded.Warnings, want)
+			_, err := Load(writeConfigFile(t, t.TempDir(), tt.extra))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Load: err=%v want substring %q", err, tt.want)
 			}
 		})
 	}

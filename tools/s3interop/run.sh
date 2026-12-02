@@ -34,11 +34,11 @@ admin_token = "$ADMIN_TOKEN"
 chunk_size = 4194304
 enable_compression = true
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 
 [security]
-master_key_b64 = "$(openssl rand -base64 32)"
+master_key = "$(openssl rand -base64 32)"
 
 [s3]
 enabled = true

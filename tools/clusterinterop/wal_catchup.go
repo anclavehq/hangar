@@ -96,8 +96,8 @@ allow_unauthenticated_admin = true
 bind_addr = "127.0.0.1:%d"
 [storage]
 chunk_size = 4194304
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 [s3]
 enabled = true
 bind_addr = ":%d"
@@ -105,9 +105,9 @@ region = "us-east-1"
 [cluster]
 enabled = true
 node_id = "%s"
-listen = "127.0.0.1:%d"
+bind_addr = "127.0.0.1:%d"
 shared_secret_b64 = "%s"
-%sheartbeat_ms = 200
+%sheartbeat = "200ms"
 `, dir, apiPort, s3Port, nodeID, rpcPort, secretB64, seedsLine)
 }
 
