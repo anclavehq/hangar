@@ -28,11 +28,11 @@ export interface FootprintRow {
 }
 
 export const run = {
-	date: "2026-11-30",
-	hangarVersion: "main at 85c6dd8",
-	host: "Apple M4, 24 GB, Colima VM (6 vCPU, 8 GiB), Docker 29.5",
-	limits: "each server capped at 2 CPUs and 2 GiB of memory",
-	client: "MinIO warp 1.8.2 on the host, 2 rounds of 5 s per workload, each server alone, median reported",
+	date: "2026-12-02",
+	hangarVersion: "main at a65859c",
+	host: "Intel N97 (4 cores) with 16 GB of memory, Debian 13, SATA SSD, Docker 29.9",
+	limits: "each server capped at 2 CPUs and 2 GiB of memory, pinned to cores 0-1",
+	client: "MinIO warp 1.3.1 pinned to cores 2-3, 5 rounds of 5 s per workload, each server alone, median reported",
 	command: "tools/bench/run.sh",
 } as const;
 
@@ -42,9 +42,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 32,
 		results: {
-			hangar: { value: 44.5, p50: 2.5, p99: 7.6 },
-			rustfs: { value: 12.8, p50: 9.3, p99: 21.6 },
-			minio: { value: 17.3, p50: 6.2, p99: 30.8 },
+			hangar: { value: 15.9, p50: 6.7, p99: 25.0 },
+			rustfs: { value: 4.7, p50: 24.2, p99: 50.2 },
+			minio: { value: 4.9, p50: 20.0, p99: 101.3 },
 		},
 	},
 	{
@@ -52,9 +52,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 32,
 		results: {
-			hangar: { value: 70.5, p50: 1.6, p99: 4.0 },
-			rustfs: { value: 74.1, p50: 1.6, p99: 3.4 },
-			minio: { value: 43.5, p50: 1.8, p99: 38.9 },
+			hangar: { value: 46.9, p50: 2.2, p99: 9.4 },
+			rustfs: { value: 22.9, p50: 5.2, p99: 13.8 },
+			minio: { value: 17.9, p50: 6.1, p99: 21.1 },
 		},
 	},
 	{
@@ -62,9 +62,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 16,
 		results: {
-			hangar: { value: 209.3, p50: 76.3, p99: 109.5 },
-			rustfs: { value: 196.9, p50: 80.5, p99: 130.1 },
-			minio: { value: 197.9, p50: 80.3, p99: 133.8 },
+			hangar: { value: 436.7, p50: 36.1, p99: 72.2 },
+			rustfs: { value: 213.4, p50: 77.3, p99: 134.8 },
+			minio: { value: 176.7, p50: 86.0, p99: 195.9 },
 		},
 	},
 	{
@@ -72,9 +72,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 16,
 		results: {
-			hangar: { value: 357.5, p50: 42.0, p99: 74.4 },
-			rustfs: { value: 351.7, p50: 45.2, p99: 68.2 },
-			minio: { value: 363.7, p50: 43.3, p99: 63.2 },
+			hangar: { value: 1978.6, p50: 7.7, p99: 19.3 },
+			rustfs: { value: 602.5, p50: 26.0, p99: 49.3 },
+			minio: { value: 1005.3, p50: 15.1, p99: 40.8 },
 		},
 	},
 	{
@@ -82,9 +82,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 4,
 		results: {
-			hangar: { value: 216.1, p50: 1200.4, p99: 1291.9 },
-			rustfs: { value: 200.6, p50: 1367.1, p99: 1442.5 },
-			minio: { value: 209.1, p50: 1295.7, p99: 1433.0 },
+			hangar: { value: 568.6, p50: 475.2, p99: 745.2 },
+			rustfs: { value: 194.6, p50: 1315.3, p99: 1348.7 },
+			minio: { value: 274.6, p50: 972.8, p99: 1092.3 },
 		},
 	},
 	{
@@ -92,9 +92,9 @@ export const workloads: readonly Workload[] = [
 		unit: "MiB/s",
 		concurrency: 4,
 		results: {
-			hangar: { value: 359.5, p50: 738.0, p99: 832.0 },
-			rustfs: { value: 325.1, p50: 782.2, p99: 836.5 },
-			minio: { value: 334.5, p50: 758.1, p99: 871.0 },
+			hangar: { value: 2406.6, p50: 104.4, p99: 154.2 },
+			rustfs: { value: 702.6, p50: 369.2, p99: 586.5 },
+			minio: { value: 774.4, p50: 385.3, p99: 564.1 },
 		},
 	},
 	{
@@ -102,22 +102,22 @@ export const workloads: readonly Workload[] = [
 		unit: "ops/s",
 		concurrency: 8,
 		results: {
-			hangar: { value: 375359, p50: 24.4, p99: 42.2 },
-			rustfs: { value: 85577, p50: 109.8, p99: 172.9 },
-			minio: { value: 93049, p50: 94.5, p99: 380.5 },
+			hangar: { value: 107987, p50: 90.0, p99: 123.0 },
+			rustfs: { value: 40763, p50: 243.8, p99: 311.1 },
+			minio: { value: 32162, p50: 453.7, p99: 535.5 },
 		},
 	},
 ];
 
 export const footprint: readonly FootprintRow[] = [
 	{ name: "Disk used for 1 GiB with 75% duplicates", unit: "MiB", values: { hangar: 257, rustfs: 1028, minio: 1026 } },
-	{ name: "Idle memory (RSS)", unit: "MiB", values: { hangar: 5, rustfs: 17, minio: 56 } },
-	{ name: "Peak memory, PUT 1 MiB", unit: "MiB", values: { hangar: 108, rustfs: 212, minio: 450 } },
-	{ name: "Peak memory, GET 1 MiB", unit: "MiB", values: { hangar: 123, rustfs: 221, minio: 591 } },
-	{ name: "Peak memory, PUT 64 MiB", unit: "MiB", values: { hangar: 160, rustfs: 242, minio: 676 } },
-	{ name: "Peak memory, GET 64 MiB", unit: "MiB", values: { hangar: 294, rustfs: 606, minio: 728 } },
-	{ name: "Container image", unit: "MB", values: { hangar: 10.1, rustfs: 132.7, minio: 40.8 } },
-	{ name: "Startup to first response", unit: "s", values: { hangar: 0.03, rustfs: 0.03, minio: 0.3 } },
+	{ name: "Idle memory (RSS)", unit: "MiB", values: { hangar: 10.7, rustfs: 23.2, minio: 70.3 } },
+	{ name: "Peak memory, PUT 1 MiB", unit: "MiB", values: { hangar: 89.0, rustfs: 180.0, minio: 384.0 } },
+	{ name: "Peak memory, GET 1 MiB", unit: "MiB", values: { hangar: 84.0, rustfs: 187.0, minio: 717.0 } },
+	{ name: "Peak memory, PUT 64 MiB", unit: "MiB", values: { hangar: 117.0, rustfs: 196.0, minio: 1054.0 } },
+	{ name: "Peak memory, GET 64 MiB", unit: "MiB", values: { hangar: 128.0, rustfs: 621.0, minio: 935.0 } },
+	{ name: "Container image", unit: "MB", values: { hangar: 40.7, rustfs: 501.0, minio: 161.8 } },
+	{ name: "Startup to first response", unit: "s", values: { hangar: 0.14, rustfs: 0.17, minio: 0.36 } },
 ];
 
 export interface Highlight {
@@ -140,18 +140,18 @@ export const highlights: readonly Highlight[] = [
 	},
 	{
 		label: "Peak memory · GET 1 MiB, 16 clients",
-		headline: "1.8×",
-		caption: "less memory than RustFS, 4.8× less than MinIO",
+		headline: "2.2×",
+		caption: "less memory than RustFS, 8.5× less than MinIO",
 		unit: "MiB",
 		lowerIsBetter: true,
-		values: { hangar: 123, rustfs: 221, minio: 591 },
+		values: { hangar: 84, rustfs: 187, minio: 717 },
 	},
 	{
 		label: "PUT throughput · 4 KiB objects, 32 clients",
-		headline: "2.6×",
-		caption: "MinIO, 3.5× RustFS",
+		headline: "3.2×",
+		caption: "MinIO, 3.4× RustFS",
 		unit: "MiB/s",
 		lowerIsBetter: false,
-		values: { hangar: 44.5, rustfs: 12.8, minio: 17.3 },
+		values: { hangar: 15.9, rustfs: 4.7, minio: 4.9 },
 	},
 ];
