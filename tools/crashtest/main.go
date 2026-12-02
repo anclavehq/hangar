@@ -127,7 +127,7 @@ func newCrashRunner(opts options) (*crashRunner, error) {
 }
 
 func (r *crashRunner) run() error {
-	srv, err := harness.StartServer(r.opts.binary, r.configPath, r.logPath, r.cfg, "cycle-0")
+	srv, err := harness.StartServer(r.opts.binary, r.configPath, r.logPath, r.cfg, harness.ConfigCurrent, "cycle-0")
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (r *crashRunner) run() error {
 		}
 
 		label := fmt.Sprintf("cycle-%d", cycle)
-		srv, err = harness.StartServer(r.opts.binary, r.configPath, r.logPath, r.cfg, label)
+		srv, err = harness.StartServer(r.opts.binary, r.configPath, r.logPath, r.cfg, harness.ConfigCurrent, label)
 		r.report.Check(label+" restart after kill -9", err)
 		if err != nil {
 			return err

@@ -110,7 +110,7 @@ func TestLoadServerConfigMasterKey(t *testing.T) {
 
 			tmp := t.TempDir()
 			path := filepath.Join(tmp, "config.toml")
-			body := fmt.Sprintf("data_directory = %q\n\n[api]\nbind_addr = \":0\"\n\n[security]\nmaster_key_b64 = %q\n", tmp, tc.key)
+			body := fmt.Sprintf("data_directory = %q\n\n[api]\nbind_addr = \":0\"\n\n[security]\nmaster_key = %q\n", tmp, tc.key)
 			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 				t.Fatalf("write config: %v", err)
 			}

@@ -10,8 +10,8 @@ import (
 	"github.com/anclavehq/hangar/internal/service/bucket"
 )
 
-func ruleCommand(rt *cmdutil.Runtime, use string) *cobra.Command {
-	return cmdutil.Group(&cobra.Command{Use: use, Short: "Manage the replication rules of a bucket"},
+func ruleCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "rule", Short: "Manage the replication rules of a bucket"},
 		ruleGetCommand(rt),
 		ruleSetCommand(rt),
 		ruleDeleteCommand(rt),

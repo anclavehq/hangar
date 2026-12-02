@@ -341,13 +341,13 @@ bind_addr = ":0"
 [storage]
 chunk_size = 1024
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 
 [cluster]
 enabled = true
 node_id = "gc-test"
-listen = "127.0.0.1:0"
+bind_addr = "127.0.0.1:0"
 shared_secret_b64 = "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `"
 `)
 	if err := os.WriteFile(cfg, contents, 0644); err != nil {

@@ -24,8 +24,8 @@ bind_addr = ":0"
 [storage]
 chunk_size = 1024
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `, tmp)
 	if err := os.WriteFile(cfg, []byte(contents), 0644); err != nil {
 		t.Fatalf("write config: %v", err)

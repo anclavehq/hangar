@@ -21,12 +21,11 @@ var objectLockSetting = setting{
 func objectLockCommand(rt *cmdutil.Runtime) *cobra.Command {
 	return settingGroup(objectLockSetting, "Manage object lock (WORM retention); it cannot be turned off once enabled",
 		settingGetCommand(rt, objectLockSetting),
-		objectLockSetCommand(rt, "set"),
-		cmdutil.Deprecate(rt, objectLockSetCommand(rt, "enable"), "hangar bucket object-lock set"),
+		objectLockSetCommand(rt),
 	)
 }
 
-func objectLockSetCommand(rt *cmdutil.Runtime, verb string) *cobra.Command {
+func objectLockSetCommand(rt *cmdutil.Runtime) *cobra.Command {
 	var (
 		mode  string
 		days  int
@@ -34,7 +33,7 @@ func objectLockSetCommand(rt *cmdutil.Runtime, verb string) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   verb + " <bucket>",
+		Use:   "set <bucket>",
 		Short: "Enable object lock on a versioned bucket, with an optional default retention",
 		Args:  cmdutil.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

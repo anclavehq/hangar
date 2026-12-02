@@ -5,6 +5,13 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## v0.17.0 (unreleased)
+
+### Breaking
+
+- The configuration names deprecated in 0.16 are no longer read: `[garbage_collection] interval_hours`, `[scrub] interval_hours`, `[lifecycle] interval_hours`, `[rate_limit] window_sec`, `[security] master_key_b64`, `[cluster] listen` and `[cluster] heartbeat_ms`. The server refuses a file that still sets one and names the replacement in the error. Run `hangar config check` before you upgrade, see [Configuration](/docs/configure/configuration/#removed-names).
+- The commands deprecated in 0.16 are removed and fail with a usage error: `hangar s3keys` (use `hangar access-key`), `hangar sse list|rotate` (use `hangar kms key get|rotate`), the pre-release `hangar kms create|list|show|rotate|enable|disable` (use `hangar kms key ...`), a bare `hangar kms rewrap` (use `kms rewrap start`), `hangar bucket remote ...` and `hangar bucket replication ...` (use `hangar replication target ...` and `hangar replication rule ...`), `hangar bucket lifecycle run` (use `hangar lifecycle run start|status`), `hangar bucket object-lock enable` (use `set`), `hangar cluster layout show` (use `get`) and `hangar cluster init --listen` (use `--bind-addr`).
+
 ## v0.16.0 (2026-11-30)
 
 This release reworks the CLI, the configuration and the admin API, and removes the native data plane and bucket tokens. Most changes need an action from you before or right after you upgrade: follow [Upgrading to 0.16](/docs/deploy/upgrade/) to move a 0.15 server, and read the Breaking list below for the details. Deprecated command and configuration names still work in this release, with a warning, and are removed in v0.17.

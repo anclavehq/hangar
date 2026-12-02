@@ -16,18 +16,6 @@ func Command(rt *cmdutil.Runtime) *cobra.Command {
 	return cmdutil.Group(&cobra.Command{Use: "access-key", Short: "Manage the S3 access keys clients sign requests with"}, commands(rt)...)
 }
 
-// LegacyCommand is the deprecated `hangar s3keys` tree.
-func LegacyCommand(rt *cmdutil.Runtime) *cobra.Command {
-	cmd := cmdutil.Group(&cobra.Command{Use: "s3keys", Short: "Manage S3 access keys"},
-		listCommand(rt),
-		createCommand(rt),
-		getCommand(rt),
-		legacyUpdateCommand(rt),
-		deleteCommand(rt),
-	)
-	return cmdutil.Deprecate(rt, cmd, "hangar access-key")
-}
-
 func commands(rt *cmdutil.Runtime) []*cobra.Command {
 	return []*cobra.Command{
 		listCommand(rt),
@@ -169,37 +157,6 @@ func updateCommand(rt *cmdutil.Runtime) *cobra.Command {
 	cmd.Flags().StringSliceVarP(&buckets, "bucket", "b", nil, "restrict the key to this bucket; repeat for several; replaces the current scope")
 	cmd.Flags().BoolVar(&allBuckets, "all-buckets", false, "let the key reach every bucket")
 	cmd.MarkFlagsMutuallyExclusive("bucket", "all-buckets")
-	return cmd
-}
-
-// legacyUpdateCommand keeps the replace semantics of `s3keys update`: no --bucket means all buckets.
-func legacyUpdateCommand(rt *cmdutil.Runtime) *cobra.Command {
-	var req client.UpdateS3KeyRequest
-
-	cmd := &cobra.Command{
-		Use:   "update <access-key-id>",
-		Short: "Replace the permissions and bucket scope of an access key",
-		Args:  cmdutil.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if req.Buckets == nil {
-				req.Buckets = []string{}
-			}
-
-			c, err := rt.Client()
-			if err != nil {
-				return err
-			}
-
-			key, err := c.UpdateS3Key(args[0], &req)
-			if err != nil {
-				return fmt.Errorf("update access key %s: %w", args[0], err)
-			}
-			return rt.PrintFields(key, keyFields(*key)...)
-		},
-	}
-	cmd.Flags().StringSliceVarP(&req.Permissions, "perm", "p", nil, permissionsHelp)
-	cmd.Flags().StringSliceVarP(&req.Buckets, "bucket", "b", nil, "restrict the key to this bucket; repeat for several (default: all buckets)")
-	_ = cmd.MarkFlagRequired("perm") // defined above, marking cannot fail
 	return cmd
 }
 

@@ -35,7 +35,7 @@ zone = "rack-a"
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--bind-addr` | `:7000` | Cluster address of this node. `--listen` still works. |
+| `--bind-addr` | `:7000` | Cluster address of this node. |
 | `--seed` | none | Address of an existing node, repeatable. Omit on the first node. |
 | `--node-id` | hostname | Node id. Left out of the block when unset. |
 | `--zone` | none | Zone label. |
@@ -123,7 +123,7 @@ tls_server_name = "hangar-cluster"
 | `zone` | none | Zone label. Copies and shards spread across zones first. |
 | `capacity` | none | Relative weight for data placement. Nodes without it count as equal. |
 | `tags` | none | Labels shown in the layout. They do not affect placement. |
-| `heartbeat` | `"500ms"` | Heartbeat interval, at least `10ms`. A node is `down` after three missed heartbeats. Replaces `heartbeat_ms`, which still loads with a warning. |
+| `heartbeat` | `"500ms"` | Heartbeat interval, at least `10ms`. A node is `down` after three missed heartbeats. |
 | `ec_data_shards` | `0` | Erasure coding `k`. `0` with `ec_parity_shards = 0` means replication. |
 | `ec_parity_shards` | `0` | Erasure coding `m`. |
 | `tls_cert` | none | Node certificate for cluster TLS. |

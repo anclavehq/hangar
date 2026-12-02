@@ -11,8 +11,8 @@ import (
 
 const remoteSecretEnv = "HANGAR_REMOTE_SECRET_KEY"
 
-func targetCommand(rt *cmdutil.Runtime, use string) *cobra.Command {
-	return cmdutil.Group(&cobra.Command{Use: use, Short: "Manage the remote S3 targets a bucket replicates to"},
+func targetCommand(rt *cmdutil.Runtime) *cobra.Command {
+	return cmdutil.Group(&cobra.Command{Use: "target", Short: "Manage the remote S3 targets a bucket replicates to"},
 		targetListCommand(rt),
 		targetAddCommand(rt),
 		targetDeleteCommand(rt),

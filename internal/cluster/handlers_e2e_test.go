@@ -17,7 +17,7 @@ func setupHandlerNode(t *testing.T, listen string, peers map[NodeID]string, id N
 	dir := t.TempDir()
 
 	cfgPath := filepath.Join(dir, "config.toml")
-	contents := "data_directory = \"" + dir + "\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[garbage_collection]\ninterval_hours = 24\n"
+	contents := "data_directory = \"" + dir + "\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[gc]\ninterval = \"24h\"\n"
 	if err := writeFileT(t, cfgPath, contents); err != nil {
 		t.Fatalf("write cfg: %v", err)
 	}

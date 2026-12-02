@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/anclavehq/hangar/cmd/cmdutil"
-	"github.com/anclavehq/hangar/cmd/lifecycle"
 	"github.com/anclavehq/hangar/internal/client"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 )
@@ -30,12 +29,5 @@ func lifecycleCommand(rt *cmdutil.Runtime) *cobra.Command {
 			return c.PutBucketLifecycle(name, &cfg)
 		}),
 		settingDeleteCommand(rt, lifecycleSetting),
-		legacyRunCommand(rt),
 	)
-}
-
-func legacyRunCommand(rt *cmdutil.Runtime) *cobra.Command {
-	run := lifecycle.StartCommand(rt, "run")
-	run.AddCommand(lifecycle.StatusCommand(rt))
-	return cmdutil.Deprecate(rt, run, "hangar lifecycle run start|status")
 }

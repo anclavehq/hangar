@@ -74,29 +74,6 @@ func Group(cmd *cobra.Command, children ...*cobra.Command) *cobra.Command {
 	return cmd
 }
 
-// Deprecate hides cmd and makes every command under it warn on stderr before running.
-func Deprecate(rt *Runtime, cmd *cobra.Command, replacement string) *cobra.Command {
-	cmd.Hidden = true
-
-	var wrap func(c *cobra.Command)
-	wrap = func(c *cobra.Command) {
-		if run := c.RunE; run != nil {
-			c.RunE = func(cc *cobra.Command, args []string) error {
-				if len(args) > 0 || !IsGroup(cc) {
-					rt.Warn("'%s' is deprecated and will be removed in the next release: use '%s'", cc.CommandPath(), replacement)
-				}
-				return run(cc, args)
-			}
-		}
-		for _, child := range c.Commands() {
-			wrap(child)
-		}
-	}
-	wrap(cmd)
-
-	return cmd
-}
-
 // ReadDocument reads the file named by a --file flag, or stdin for "-".
 func ReadDocument(rt *Runtime, path string) ([]byte, error) {
 	if path == "-" {

@@ -113,7 +113,7 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 		healthcheck.Command(rt),
 		versionCommand(rt),
 		configCmd.Command(rt),
-		bucket.Command(rt, replication.LegacyBucketCommands(rt)...),
+		bucket.Command(rt),
 		lifecycle.Command(rt),
 		replication.Command(rt),
 		accesskey.Command(rt),
@@ -123,8 +123,6 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 		scrub.Command(rt),
 		storageCmd.Command(rt),
 		cluster.Command(rt),
-		accesskey.LegacyCommand(rt),
-		kms.LegacySSECommand(rt),
 		docsCommand(),
 	)
 

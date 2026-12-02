@@ -144,8 +144,8 @@ admin_token = "$HANGAR_ADMIN_TOKEN"
 chunk_size = 4194304
 enable_compression = true
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 
 [s3]
 enabled = true

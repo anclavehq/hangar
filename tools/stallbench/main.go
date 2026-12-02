@@ -160,8 +160,8 @@ bind_addr = ":0"
 chunk_size = %d
 enable_compression = true
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `, dataDir, chunkSize)
 
 	if err := os.WriteFile(cfgPath, []byte(contents), 0o644); err != nil {

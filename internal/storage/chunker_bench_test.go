@@ -37,8 +37,8 @@ bind_addr = ":0"
 chunk_size = 4096
 enable_compression = %t
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `, tmp, compress)
 	if err := os.WriteFile(cfgPath, []byte(contents), 0644); err != nil {
 		tb.Fatalf("write config: %v", err)

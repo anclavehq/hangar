@@ -17,7 +17,7 @@ import (
 
 func TestRunDeepScrubNoEC(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeFile(dir+"/config.toml", "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[garbage_collection]\ninterval_hours = 24\n"); err != nil {
+	if err := writeFile(dir+"/config.toml", "data_directory = \""+dir+"\"\n[api]\nbind_addr = \":0\"\n[storage]\nchunk_size = 4194304\n[gc]\ninterval = \"24h\"\n"); err != nil {
 		t.Fatalf("write cfg: %v", err)
 	}
 	rt := setupSingleECRuntime(t, 0, 0)

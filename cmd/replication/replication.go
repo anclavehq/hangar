@@ -12,29 +12,11 @@ import (
 // Command returns `hangar replication`: remote targets, rules, resync and status.
 func Command(rt *cmdutil.Runtime) *cobra.Command {
 	return cmdutil.Group(&cobra.Command{Use: "replication", Short: "Replicate buckets to remote S3 targets"},
-		targetCommand(rt, "target"),
-		ruleCommand(rt, "rule"),
+		targetCommand(rt),
+		ruleCommand(rt),
 		resyncCommand(rt),
 		statusCommand(rt),
 	)
-}
-
-// LegacyBucketCommands are the deprecated `hangar bucket remote` and `hangar bucket replication` trees.
-func LegacyBucketCommands(rt *cmdutil.Runtime) []*cobra.Command {
-	remote := targetCommand(rt, "remote")
-	for _, child := range remote.Commands() {
-		if child.Name() == "delete" {
-			child.Use = "remove <bucket> <target-id>"
-		}
-	}
-
-	rules := ruleCommand(rt, "replication")
-	rules.AddCommand(resyncCommand(rt), statusCommand(rt))
-
-	return []*cobra.Command{
-		cmdutil.Deprecate(rt, remote, "hangar replication target"),
-		cmdutil.Deprecate(rt, rules, "hangar replication"),
-	}
 }
 
 func resyncCommand(rt *cmdutil.Runtime) *cobra.Command {

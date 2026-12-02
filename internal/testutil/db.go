@@ -41,8 +41,8 @@ chunk_size = 1024
 enable_compression = false
 sync_writes = false
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `)
 	if err := os.WriteFile(cfg, contents, 0644); err != nil {
 		t.Fatalf("write config: %v", err)

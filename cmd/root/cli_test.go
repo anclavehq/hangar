@@ -434,63 +434,26 @@ func TestPolicySetReadsStdin(t *testing.T) {
 	}
 }
 
-func TestDeprecatedAliasesWarnAndWork(t *testing.T) {
+func TestRemovedCommandsFailWithAUsageError(t *testing.T) {
 	s := newCLIServer(t)
-	s.mustRun(t, "bucket", "create", "old")
 
-	tests := []struct {
-		name        string
-		args        []string
-		replacement string
-	}{
-		{name: "s3keys", args: []string{"s3keys", "list"}, replacement: "hangar access-key"},
-		{name: "bucket remote", args: []string{"bucket", "remote", "list", "old"}, replacement: "hangar replication target"},
+	tests := [][]string{
+		{"s3keys", "list"},
+		{"sse", "list"},
+		{"kms", "list"},
+		{"bucket", "remote", "list", "old"},
+		{"bucket", "replication", "get", "old"},
+		{"bucket", "lifecycle", "run"},
+		{"bucket", "object-lock", "enable", "old"},
+		{"cluster", "layout", "show"},
+		{"cluster", "init", "--listen", ":7000"},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			res := s.run(t, append(tt.args, "-o", "json")...)
-			if res.exit != cmdutil.ExitOK {
-				t.Fatalf("exit %d stderr %q", res.exit, res.stderr)
+	for _, args := range tests {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			if res := s.run(t, args...); res.exit != cmdutil.ExitUsage {
+				t.Errorf("exit %d stderr %q, want a usage error", res.exit, res.stderr)
 			}
-			if !strings.Contains(res.stderr, "deprecated") || !strings.Contains(res.stderr, tt.replacement) {
-				t.Errorf("stderr = %q, want a deprecation notice naming %q", res.stderr, tt.replacement)
-			}
-
-			var items []any
-			decodeOne(t, res.stdout, &items)
 		})
-	}
-}
-
-func TestDeprecatedS3KeysUpdateKeepsReplaceSemantics(t *testing.T) {
-	s := newCLIServer(t)
-	s.mustRun(t, "bucket", "create", "scoped")
-
-	var created struct {
-		AccessKeyID string `json:"access_key_id"`
-	}
-	decodeOne(t, s.mustRun(t, "access-key", "create", "-p", "read", "-b", "scoped", "-o", "json").stdout, &created)
-
-	s.mustRun(t, "s3keys", "update", created.AccessKeyID, "--perm", "read,write")
-
-	var got struct {
-		Buckets []string `json:"buckets"`
-	}
-	decodeOne(t, s.mustRun(t, "access-key", "get", created.AccessKeyID, "-o", "json").stdout, &got)
-	if len(got.Buckets) != 0 {
-		t.Errorf("buckets = %v, want every bucket as with the old s3keys update", got.Buckets)
-	}
-}
-
-func TestBareKMSRewrapStillStartsAJob(t *testing.T) {
-	s := newCLIServer(t)
-
-	res := s.run(t, "kms", "rewrap", "--bucket", "ghost")
-	if !strings.Contains(res.stderr, "deprecated") || !strings.Contains(res.stderr, "kms rewrap start") {
-		t.Errorf("stderr = %q, want a deprecation notice naming kms rewrap start", res.stderr)
-	}
-	if res.exit == cmdutil.ExitUsage || res.exit == cmdutil.ExitOK && strings.Contains(res.stdout, "Usage:") {
-		t.Errorf("exit %d stdout %q: the bare command must call the rewrap API, not print help", res.exit, res.stdout)
 	}
 }

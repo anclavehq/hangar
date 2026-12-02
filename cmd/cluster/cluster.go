@@ -25,7 +25,6 @@ func Command(rt *cmdutil.Runtime) *cobra.Command {
 		cmdutil.Group(&cobra.Command{Use: "layout", Short: "Inspect and apply the cluster layout"},
 			callCommand(rt, "get", "Show the applied layout", (*client.Client).GetClusterLayout),
 			layoutApplyCommand(rt),
-			cmdutil.Deprecate(rt, callCommand(rt, "show", "Show the applied layout", (*client.Client).GetClusterLayout), "hangar cluster layout get"),
 		),
 		cmdutil.Group(&cobra.Command{Use: "anti-entropy", Short: "Repair diverging replicas"},
 			callCommand(rt, "run", "Run an anti-entropy scan and repair pass and wait for it", (*client.Client).RunClusterAntiEntropy),
@@ -151,8 +150,6 @@ func initCommand(rt *cmdutil.Runtime) *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.StringVar(&opts.bindAddr, "bind-addr", ":7000", "cluster RPC address, also advertised to peers")
-	flags.StringVar(&opts.bindAddr, "listen", ":7000", "deprecated alias of --bind-addr")
-	_ = flags.MarkHidden("listen") // defined above, marking cannot fail
 	flags.StringSliceVar(&opts.seeds, "seed", nil, "seed host:port; repeat for several, omit on the bootstrap node")
 	flags.StringVar(&opts.nodeID, "node-id", "", "node id (default: the hostname)")
 	flags.StringVar(&opts.zone, "zone", "", "zone label")

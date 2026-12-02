@@ -39,8 +39,8 @@ bind_addr = ":0"
 chunk_size = %d
 enable_compression = true
 
-[garbage_collection]
-interval_hours = 24
+[gc]
+interval = "24h"
 `, tmp, benchChunkSize)
 
 	if err := os.WriteFile(cfg, []byte(contents), 0o644); err != nil {
