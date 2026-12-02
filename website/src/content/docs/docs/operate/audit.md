@@ -53,7 +53,7 @@ Rotation renames the active file to `<path>.<unix-nanoseconds>` and starts a new
 | `ts` | Unix time in milliseconds. |
 | `actor`, `actor_type` | `admin` for admin API calls. For bucket changes made through the S3 API, `actor_type` is `s3key` and `actor` is the access key ID (empty for an anonymous request). Server events have `actor_type` `system` and no `actor`. |
 | `action` | What happened. See the list below. |
-| `target_type`, `target` | What it happened to: `bucket`, `s3key`, `kms_key`, `cluster_layout`, `cluster_node`, `cluster` or `system`, and its name, id or layout version. |
+| `target_type`, `target` | What it happened to: `bucket`, `s3key`, `iam_user`, `iam_group`, `iam_policy`, `kms_key`, `cluster_layout`, `cluster_node`, `cluster` or `system`, and its name, id or layout version. |
 | `result` | `success` or `error`. On `error`, `error` carries the message. |
 | `ip`, `user_agent` | Client of the admin request. |
 | `request_id` | The request's `X-Request-ID` header, when the client sent one. |
@@ -66,6 +66,8 @@ Recorded actions:
 - Buckets: `bucket.create`, `bucket.delete`, `bucket.public`, `bucket.quota`, `bucket.versioning`.
 - Bucket configuration: `cors.set`, `cors.delete`, `encryption.set`, `encryption.delete`, `lifecycle.set`, `lifecycle.delete`, `logging.set`, `logging.delete`, `objectlock.set`, `tagging.set`, `tagging.delete`, `website.set`, `website.delete`.
 - Access: `s3key.create`, `s3key.update`, `s3key.delete`.
+- Identity: `iam.user.create`, `iam.user.delete`, `iam.user.enable`, `iam.user.disable`, `iam.user.policy.attach`, `iam.user.policy.detach`, `iam.user.key.create`, `iam.group.create`, `iam.group.delete`, `iam.group.member.add`, `iam.group.member.remove`, `iam.group.policy.attach`, `iam.group.policy.detach`, `iam.policy.create`, `iam.policy.delete`, `iam.role.create`, `iam.role.delete`, `iam.role.policy.attach`, `iam.role.policy.detach`, `iam.role.trust.set`, `iam.session.revoke`. See [Users, groups and policies](/docs/operate/iam/).
+- Temporary credentials: `sts.assume_role` and `sts.assume_role_with_web_identity`, for every issuance and every refusal. The event names the role, the session name, the access key ID of the session and, for a web identity, the provider, the subject and the claims that decided; a refusal has `result` `error` and the reason. Tokens, secrets and policies are never recorded. See [Temporary credentials and OIDC sign-in](/docs/operate/sts/).
 - S3 API bucket changes: `s3.bucket.create`, `s3.bucket.delete`, and `s3.bucket.<setting>.put` or `s3.bucket.<setting>.delete` for `acl`, `cors`, `encryption`, `lifecycle`, `logging`, `notification`, `object-lock`, `policy`, `publicaccessblock`, `replication`, `requestpayment`, `tagging`, `versioning` and `website`. A refused or failed request is recorded with `result` `error` and its HTTP status.
 - Encryption keys: `sse.rotate`, `kms.create`, `kms.rotate`, `kms.enable`, `kms.disable`, `kms.rewrap`.
 - Jobs: `lifecycle.run`.

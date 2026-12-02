@@ -14,8 +14,8 @@ const (
 )
 
 var (
-	ErrMalformedPolicy = errors.New("malformed bucket policy")
-	ErrPolicyTooLarge  = errors.New("bucket policy exceeds 20 KiB")
+	ErrMalformedPolicy = errors.New("malformed policy")
+	ErrPolicyTooLarge  = errors.New("policy exceeds 20 KiB")
 )
 
 type Effect string
@@ -94,6 +94,21 @@ func ParseStored(raw []byte) (*Document, error) {
 }
 
 func Parse(raw []byte, bucket string) (*Document, error) {
+	return parseDocument(raw, parseOptions{bucket: bucket})
+}
+
+// ParseIdentity reads an identity policy: the same language as a bucket policy, without a
+// Principal element and with "*" accepted as a resource.
+func ParseIdentity(raw []byte) (*Document, error) {
+	return parseDocument(raw, parseOptions{identity: true})
+}
+
+type parseOptions struct {
+	bucket   string
+	identity bool
+}
+
+func parseDocument(raw []byte, opts parseOptions) (*Document, error) {
 	if len(raw) > maxPolicyBytes {
 		return nil, ErrPolicyTooLarge
 	}
@@ -120,7 +135,7 @@ func Parse(raw []byte, bucket string) (*Document, error) {
 
 	parsed := &Document{Statements: make([]Statement, 0, len(statements))}
 	for i, rs := range statements {
-		st, err := parseStatement(rs, bucket)
+		st, err := parseStatement(rs, opts)
 		if err != nil {
 			return nil, fmt.Errorf("statement %d: %w", i, err)
 		}
@@ -153,18 +168,25 @@ func strictUnmarshal(raw []byte, out any) error {
 	return decoder.Decode(out)
 }
 
-func parseStatement(rs rawStatement, bucket string) (Statement, error) {
+func parseStatement(rs rawStatement, opts parseOptions) (Statement, error) {
 	st := Statement{Sid: rs.Sid, Effect: Effect(rs.Effect)}
 
 	if st.Effect != EffectAllow && st.Effect != EffectDeny {
 		return Statement{}, malformed("Effect must be Allow or Deny")
 	}
 
-	principals, notPrincipal, err := parsePrincipalFields(rs.Principal, rs.NotPrincipal)
-	if err != nil {
-		return Statement{}, err
+	if opts.identity {
+		if len(rs.Principal) > 0 || len(rs.NotPrincipal) > 0 {
+			return Statement{}, malformed("an identity policy cannot have a Principal or NotPrincipal")
+		}
+		st.Principals = principalSet{anyone: true}
+	} else {
+		principals, notPrincipal, err := parsePrincipalFields(rs.Principal, rs.NotPrincipal)
+		if err != nil {
+			return Statement{}, err
+		}
+		st.Principals, st.NotPrincipal = principals, notPrincipal
 	}
-	st.Principals, st.NotPrincipal = principals, notPrincipal
 
 	actions, notAction, err := pickExclusive(rs.Action, rs.NotAction, "Action")
 	if err != nil {
@@ -182,7 +204,7 @@ func parseStatement(rs rawStatement, bucket string) (Statement, error) {
 		return Statement{}, err
 	}
 	for _, r := range resources {
-		if err := validateResource(r, bucket); err != nil {
+		if err := validateResource(r, opts); err != nil {
 			return Statement{}, err
 		}
 	}
@@ -270,19 +292,23 @@ func validateAction(action string) error {
 	return malformed("action %q is not an s3 action", action)
 }
 
-func validateResource(resource, bucket string) error {
+func validateResource(resource string, opts parseOptions) error {
+	if opts.identity && resource == "*" {
+		return nil
+	}
+
 	if !strings.HasPrefix(resource, resourcePrefix) {
 		return malformed("resource %q must start with %s", resource, resourcePrefix)
 	}
 
-	if bucket == "" {
+	if opts.bucket == "" {
 		return nil
 	}
 
 	path := strings.TrimPrefix(resource, resourcePrefix)
 	name, _, _ := strings.Cut(path, "/")
-	if !wildcardMatch(name, bucket) {
-		return malformed("resource %q is outside bucket %s", resource, bucket)
+	if !wildcardMatch(name, opts.bucket) {
+		return malformed("resource %q is outside bucket %s", resource, opts.bucket)
 	}
 
 	return nil

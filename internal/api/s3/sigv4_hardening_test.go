@@ -70,6 +70,8 @@ func TestVerifyHeaderAuthHardening(t *testing.T) {
 		{name: "all amz headers signed", scopeDate: "20260515", signed: append(base, "x-amz-acl"), values: map[string]string{"x-amz-acl": "private"}},
 		{name: "unsigned amz header rejected", scopeDate: "20260515", signed: base, unsigned: map[string]string{"x-amz-acl": "public-read"}, wantErr: ErrSigV4UnsignedHeaders},
 		{name: "unsigned copy source rejected", scopeDate: "20260515", signed: base, unsigned: map[string]string{"x-amz-copy-source": "/other/secret"}, wantErr: ErrSigV4UnsignedHeaders},
+		{name: "signed security token accepted", scopeDate: "20260515", signed: append(base, "x-amz-security-token"), values: map[string]string{"x-amz-security-token": "tok"}},
+		{name: "unsigned security token rejected", scopeDate: "20260515", signed: base, unsigned: map[string]string{"X-Amz-Security-Token": "tok"}, wantErr: ErrSigV4UnsignedHeaders},
 		{name: "unsigned non amz header allowed", scopeDate: "20260515", signed: base, unsigned: map[string]string{"User-Agent": "test"}},
 		{name: "host not signed", scopeDate: "20260515", signed: []string{"x-amz-content-sha256", "x-amz-date"}, wantErr: ErrSigV4HostNotSigned},
 		{name: "scope date differs from request date", scopeDate: "20260514", signed: base, wantErr: ErrSigV4ScopeDate},
@@ -156,4 +158,58 @@ func TestVerifyPresignedHardening(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSigningServiceScopes(t *testing.T) {
+	base := []string{"host", "x-amz-content-sha256", "x-amz-date"}
+	signedFor := func(service string) *Request {
+		return resignedWithService(t, headerSignedRequest(t, "20260515", base, nil, nil), service)
+	}
+
+	tests := []struct {
+		name    string
+		verify  func(*Request, SecretLookup, time.Time) (*AuthHeader, error)
+		service string
+		wantErr bool
+	}{
+		{name: "s3 scope on the S3 verifier", verify: Verify, service: "s3"},
+		{name: "sts scope on the S3 verifier", verify: Verify, service: "sts", wantErr: true},
+		{name: "sts scope on the STS verifier", verify: VerifySTS, service: "sts"},
+		{name: "s3 scope on the STS verifier", verify: VerifySTS, service: "s3", wantErr: true},
+		{name: "another scope on the STS verifier", verify: VerifySTS, service: "ec2", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.verify(signedFor(tc.service), hardeningLookup, hardeningNow(t))
+			if tc.wantErr && !errors.Is(err, ErrSigV4Malformed) {
+				t.Fatalf("err = %v, want ErrSigV4Malformed", err)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestSTSVerifierRefusesPresignedRequests(t *testing.T) {
+	r := presignedRequest(t, "20260515", []string{"host"}, map[string]string{"host": "example.com"}, nil)
+
+	if _, err := VerifySTS(r, hardeningLookup, hardeningNow(t)); !errors.Is(err, ErrSigV4Malformed) {
+		t.Fatalf("err = %v, want ErrSigV4Malformed", err)
+	}
+}
+
+// resignedWithService signs the request again for the given service scope.
+func resignedWithService(t *testing.T, r *Request, service string) *Request {
+	t.Helper()
+
+	signedList := "host;x-amz-content-sha256;x-amz-date"
+	cr, _, err := CanonicalRequest(r, strings.Split(signedList, ";"), emptyStringSHA256)
+	if err != nil {
+		t.Fatalf("canonical: %v", err)
+	}
+	sig := Sign(StringToSign(hardeningAmzDate, "20260515", hardeningRegion, service, sha256Hex(cr)), DeriveSigningKey(hardeningSecret, "20260515", hardeningRegion, service))
+
+	r.Headers.Set(headerAuthorization, "AWS4-HMAC-SHA256 Credential="+hardeningAccessKey+"/20260515/"+hardeningRegion+"/"+service+"/aws4_request, SignedHeaders="+signedList+", Signature="+sig)
+	return r
 }

@@ -305,3 +305,49 @@ func TestGetS3KeyFollowsMasterKeyChange(t *testing.T) {
 		t.Fatalf("err = %v, want ErrS3KeyMasterMissing", err)
 	}
 }
+
+type recordingHook struct {
+	deleted []string
+}
+
+func (h *recordingHook) OnPut(key, value []byte) {}
+
+func (h *recordingHook) OnDelete(key []byte) { h.deleted = append(h.deleted, string(key)) }
+
+func TestRevokeUserS3KeysReachesTheReplicationHook(t *testing.T) {
+	testutil.SetupDB(t)
+
+	first, err := CreateUserS3Key("alice")
+	if err != nil {
+		t.Fatalf("CreateUserS3Key: %v", err)
+	}
+	second, err := CreateUserS3Key("alice")
+	if err != nil {
+		t.Fatalf("CreateUserS3Key: %v", err)
+	}
+	other, err := CreateUserS3Key("bob")
+	if err != nil {
+		t.Fatalf("CreateUserS3Key: %v", err)
+	}
+
+	hook := &recordingHook{}
+	database.LocalStore().SetHook(hook)
+	t.Cleanup(database.LocalStore().ClearHook)
+
+	if err := RevokeUserS3Keys("alice"); err != nil {
+		t.Fatalf("RevokeUserS3Keys: %v", err)
+	}
+
+	want := map[string]bool{string(s3KeyKey(first.AccessKeyID)): true, string(s3KeyKey(second.AccessKeyID)): true}
+	if len(hook.deleted) != len(want) {
+		t.Fatalf("hook saw %d deletions, want %d: %v", len(hook.deleted), len(want), hook.deleted)
+	}
+	for _, key := range hook.deleted {
+		if !want[key] {
+			t.Errorf("hook saw an unexpected deletion %q", key)
+		}
+	}
+	if _, err := GetS3Key(other.AccessKeyID); err != nil {
+		t.Errorf("the key of another user was removed: %v", err)
+	}
+}

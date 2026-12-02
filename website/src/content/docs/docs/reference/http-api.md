@@ -34,9 +34,9 @@ Every error is JSON with the shape `{"error": "<message>", "code": "<code>"}`. T
 | `400` | `InvalidArgument` (a value fails validation), `InvalidRequestBody` (missing body or malformed JSON), `InvalidBucketName`, `MalformedPolicy`, `PolicyTooLarge`, `VersioningRequired` (replication rules on an unversioned bucket), `TargetNotVersioned` (the replication target bucket) |
 | `401` | `Unauthorized` |
 | `403` | `PublicAccessBlocked`, `Forbidden` |
-| `404` | `BucketNotFound`, `AccessKeyNotFound`, `KMSKeyNotFound`, `RemoteTargetNotFound`, `NoReplicationStream` (no enabled rule sends to the target), `LayoutNotFound`, `NodeNotInLayout`, `NoLayout`, `DriveNotFound`, `NotFound` (unknown route). An unset bucket setting answers `NoSuchBucketPolicy`, `NoSuchPublicAccessBlock`, `NoSuchCORSConfiguration`, `NoSuchEncryptionConfiguration`, `NoSuchLifecycleConfiguration`, `NoSuchLoggingConfiguration`, `NoSuchObjectLockConfiguration`, `NoSuchReplicationConfiguration`, `NoSuchTagSet` or `NoSuchWebsiteConfiguration` |
+| `404` | `BucketNotFound`, `AccessKeyNotFound`, `UserNotFound`, `GroupNotFound`, `PolicyNotFound`, `KMSKeyNotFound`, `RemoteTargetNotFound`, `NoReplicationStream` (no enabled rule sends to the target), `LayoutNotFound`, `NodeNotInLayout`, `NoLayout`, `DriveNotFound`, `NotFound` (unknown route). An unset bucket setting answers `NoSuchBucketPolicy`, `NoSuchPublicAccessBlock`, `NoSuchCORSConfiguration`, `NoSuchEncryptionConfiguration`, `NoSuchLifecycleConfiguration`, `NoSuchLoggingConfiguration`, `NoSuchObjectLockConfiguration`, `NoSuchReplicationConfiguration`, `NoSuchTagSet` or `NoSuchWebsiteConfiguration` |
 | `405` | `MethodNotAllowed` |
-| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `NoDriveSet` (the node keeps its chunks in a single directory), `DriveNotMissing`, `DriveNotEmpty`, `DriveNotMounted`, `Conflict` |
+| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `UserExists`, `GroupExists`, `PolicyExists`, `PolicyInUse` (a user or a group still carries the policy), `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `NoDriveSet` (the node keeps its chunks in a single directory), `DriveNotMissing`, `DriveNotEmpty`, `DriveNotMounted`, `Conflict` |
 | `413` | `EntityTooLarge` |
 | `429` | `TooManyRequests` |
 | `500` | `InternalError` |
@@ -140,7 +140,7 @@ Encryption accepts `AES256` or `aws:kms`; `kms_key_id` and `bucket_key_enabled` 
 | `PATCH`  | `/admin/s3keys/:id` | Replace the permissions and bucket scope of a key |
 | `DELETE` | `/admin/s3keys/:id` | Delete a key, `204` |
 
-The body of `POST` and `PATCH` is `{"permissions": [...], "buckets": [...]}`. `permissions` is required: `read`, `write`, `delete`, `admin` (grants the other three) and `replication` (for a replication target, see [Bucket replication](/docs/s3/replication/)). `buckets` is optional; an empty list gives access to every bucket. `PATCH` replaces both lists.
+The body of `POST` and `PATCH` is `{"permissions": [...], "buckets": [...]}`. `POST` also takes `{"user": "alice"}` to issue a key to a [user](/docs/operate/iam/), with no `permissions` or `buckets`; `PATCH` refuses a user key. `permissions` is required otherwise: `read`, `write`, `delete`, `admin` (grants the other three) and `replication` (for a replication target, see [Bucket replication](/docs/s3/replication/)). `buckets` is optional; an empty list gives access to every bucket. `PATCH` replaces both lists.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:8080/admin/s3keys \
@@ -148,7 +148,46 @@ curl -X POST -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" http://localhost:808
   -d '{"permissions": ["read", "write"], "buckets": ["photos"]}'
 ```
 
-The response holds `access_key_id`, `secret_key`, `permissions`, `buckets` and `created_at`. The `secret_key` appears only in the create response. In the list response, a key whose last bucket was deleted carries `"buckets_revoked": true` and works on no bucket; a `PATCH` clears it.
+The response holds `access_key_id`, `secret_key`, `permissions`, `buckets`, `created_at` and, for a user key, `user`. The `secret_key` appears only in the create response. In the list response, a key whose last bucket was deleted carries `"buckets_revoked": true` and works on no bucket; a `PATCH` clears it.
+
+## Admin: IAM users, groups and policies
+
+See [Users, groups and policies](/docs/operate/iam/) for the concepts. Names are 1 to 64 characters among letters, digits and `+ = , . @ _ -`; an invalid name is `400 InvalidArgument`.
+
+| Method   | Path                                       | Body | Purpose |
+|----------|--------------------------------------------|------|---------|
+| `POST`   | `/admin/iam/users`                         | `{"name"}` | Create a user, `201`; `409 UserExists` |
+| `GET`    | `/admin/iam/users`                         | | List users: `{"users": [...], "count"}` |
+| `GET`    | `/admin/iam/users/:name`                   | | Show a user: `name`, `created_at`, `disabled`, `policies`, `groups` |
+| `DELETE` | `/admin/iam/users/:name`                   | | Delete the user and its access keys, `204` |
+| `POST`   | `/admin/iam/users/:name/enable`, `/disable` | | Enable or disable a user |
+| `PUT`    | `/admin/iam/users/:name/policies/:policy`  | | Attach a policy; attaching twice is not an error |
+| `DELETE` | `/admin/iam/users/:name/policies/:policy`  | | Detach a policy; `404 NotFound` if it is not attached |
+| `POST`   | `/admin/iam/groups`                        | `{"name"}` | Create a group, `201`; `409 GroupExists` |
+| `GET`    | `/admin/iam/groups`, `/admin/iam/groups/:name` | | List or show groups: `name`, `created_at`, `policies`, `members` |
+| `DELETE` | `/admin/iam/groups/:name`                  | | Delete a group; its members stay users |
+| `PUT`    | `/admin/iam/groups/:name/members/:user`    | | Add a member |
+| `DELETE` | `/admin/iam/groups/:name/members/:user`    | | Remove a member; `404 NotFound` if it is not one |
+| `PUT`    | `/admin/iam/groups/:name/policies/:policy` | | Attach a policy to a group |
+| `DELETE` | `/admin/iam/groups/:name/policies/:policy` | | Detach a policy from a group |
+| `POST`   | `/admin/iam/policies`                      | `{"name", "document"}` | Create a policy from an identity policy document, `201`; `400 MalformedPolicy` or `PolicyTooLarge`; `409 PolicyExists` |
+| `GET`    | `/admin/iam/policies`, `/admin/iam/policies/:name` | | List or show policies, with their `document` |
+| `DELETE` | `/admin/iam/policies/:name`                | | Delete a policy, `204`; `409 PolicyInUse` while it is attached |
+
+## Admin: IAM roles and sessions
+
+See [Temporary credentials and OIDC sign-in](/docs/operate/sts/) for the concepts. The role endpoints work whether or not `[sts] enabled` is set.
+
+| Method   | Path                                       | Body | Purpose |
+|----------|--------------------------------------------|------|---------|
+| `POST`   | `/admin/iam/roles`                         | `{"name", "max_session_seconds"}` | Create a role, `201`; `max_session_seconds` is 900 to 43200 and defaults to 3600; `409 RoleExists` |
+| `GET`    | `/admin/iam/roles`, `/admin/iam/roles/:name` | | List or show roles: `name`, `created_at`, `policies`, `max_session_seconds`, `trust` |
+| `DELETE` | `/admin/iam/roles/:name`                   | | Delete the role and its live sessions, `204` |
+| `PUT`    | `/admin/iam/roles/:name/policies/:policy`  | | Attach a policy to a role; the policy then counts as in use |
+| `DELETE` | `/admin/iam/roles/:name/policies/:policy`  | | Detach a policy from a role |
+| `PUT`    | `/admin/iam/roles/:name/trust`             | `{"trust": [...]}` | Replace the trust list. An entry is `{"type":"user","name"}` or `{"type":"oidc","provider","claims":{"<claim>":["value"]}}`; unknown fields are `400` |
+| `GET`    | `/admin/iam/sessions`                      | | List the sessions: `access_key_id`, `role`, `session_name`, `source`, `created_at`, `expires_at`. Never a secret or a token |
+| `DELETE` | `/admin/iam/sessions/:id`                  | | Revoke the session whose access key ID is `:id`, `204`; `404 SessionNotFound` |
 
 ## Admin: SSE keys
 

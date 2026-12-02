@@ -23,6 +23,7 @@ import (
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/events"
 	gcService "github.com/anclavehq/hangar/internal/service/gc"
+	"github.com/anclavehq/hangar/internal/service/iam"
 	lifecycleService "github.com/anclavehq/hangar/internal/service/lifecycle"
 	metricsService "github.com/anclavehq/hangar/internal/service/metrics"
 	"github.com/anclavehq/hangar/internal/service/notify"
@@ -308,6 +309,9 @@ func runServer(configPath string) error {
 	}
 
 	accesslog.Start()
+	if config.STSEnabled() {
+		jobs.Go(func() { iam.RunSessionSweeper(ctx) })
+	}
 	jobs.Schedule(ctx, gcService.StartScheduledGC)
 	jobs.Schedule(ctx, scrubService.StartScheduledScrub)
 	jobs.Schedule(ctx, lifecycleService.StartScheduled)

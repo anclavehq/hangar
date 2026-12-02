@@ -67,6 +67,8 @@ S3 keys take five permissions:
 
 The `admin` permission on an S3 key does not open the admin API. Only the admin token does.
 
+To authorize people or teams with named users, groups and policies instead of these permissions, see [Users, groups and policies](/docs/operate/iam/).
+
 ## S3 keys
 
 An S3 key is an access key ID and a secret key, used by S3 clients to sign requests with SigV4.

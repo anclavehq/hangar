@@ -17,7 +17,12 @@ This page answers "does Hangar support this S3 feature?". Each row has one statu
 | POST policy browser uploads | Supported | Conditions: exact match, `eq` and `starts-with` on any form field, `content-length-range`. SSE-S3, SSE-KMS, SSE-C, `tagging`, Object Lock and `success_action_redirect` fields. See [POST policy](/docs/s3/post-policy/) |
 | Anonymous access | Partial | `GET` and `HEAD` on public buckets only |
 | SigV2 | Not supported | |
-| IAM, STS, temporary credentials | Not supported | Access keys have `read`, `write`, `delete`, `admin` permissions and an optional bucket list |
+| IAM users, groups and identity policies | Supported | Named users with access keys, groups and AWS-style policies, evaluated for the S3 actions Hangar implements. A policy cannot grant bucket policy changes, Governance bypass or replica writes. See [Users, groups and policies](/docs/operate/iam/) |
+| Access keys with permissions | Supported | `read`, `write`, `delete`, `admin` and `replication` permissions and an optional bucket list, for keys not tied to a user |
+| STS `AssumeRole` | Supported | Needs `[sts] enabled = true`. Called with the access key of an IAM user that the role trusts, signed for the `sts` service. Legacy keys and session credentials cannot call it. See [Temporary credentials and OIDC sign-in](/docs/operate/sts/) |
+| STS `AssumeRoleWithWebIdentity` | Supported | Needs `[sts] enabled = true`. The token of a configured OpenID Connect provider (RS256, ES256 or EdDSA) is the credential. The role must trust the provider and the claims of the token |
+| Temporary credentials (`X-Amz-Security-Token`) | Supported | The session policy of `AssumeRole*` can only narrow the role. A session key needs its token on every request, presigned URLs and POST uploads included. 15 minutes to 12 hours, bounded by the role |
+| Other STS actions (`GetSessionToken`, `AssumeRoleWithSAML`, `GetCallerIdentity`, `DecodeAuthorizationMessage`) | Not supported | `400 InvalidAction` |
 
 ## Object keys
 
@@ -29,7 +34,7 @@ Releases up to v0.15.0 stored objects under the still-escaped path. A single-nod
 
 | Operation | Status | Notes |
 |-----------|--------|-------|
-| `ListBuckets` | Supported | Lists only the buckets the key may access |
+| `ListBuckets` | Supported | Lists only the buckets the key may access. A user key needs `s3:ListAllMyBuckets` and then sees every bucket |
 | `CreateBucket` | Supported | `x-amz-bucket-object-lock-enabled: true` creates the bucket with versioning and Object Lock on. Location constraint and ACL headers are ignored. Creating a bucket that exists returns `200` |
 | `DeleteBucket` | Supported | Bucket must be empty, otherwise `409 BucketNotEmpty` |
 | `HeadBucket` | Supported | Returns `x-amz-bucket-region` |
@@ -163,6 +168,7 @@ See [Conditional requests](/docs/s3/conditional-requests/).
 
 - Configuration bodies (CORS, lifecycle, tagging, ACL, DeleteObjects and similar XML documents) are limited to 8 MiB.
 - `max-keys`, `max-uploads` and `max-parts` are capped at 1000.
+- A request that names two subresources (`?tagging&retention`), or carries an empty `uploadId`, `versionId` or `partNumber`, is refused with `400`. No client sends one, and refusing it keeps the action checked by a policy identical to the action that runs.
 
 ## Errors
 

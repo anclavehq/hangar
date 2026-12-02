@@ -13,9 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/events"
+	"github.com/anclavehq/hangar/internal/service/iam"
 	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/gofiber/fiber/v2"
@@ -78,15 +80,19 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", err.Error(), "/"+bucketName)
 	}
 
-	k, kErr := auth.GetS3Key(accessKey)
+	k, secret, session, kErr := loadCredentials(accessKey, config.STSEnabled())
 	if kErr != nil {
 		return writeError(c, fiber.StatusForbidden, "InvalidAccessKeyId", "unknown access key", "/"+bucketName)
 	}
 
-	signingKey := DeriveSigningKey(k.SecretKey, date, region, service)
+	signingKey := DeriveSigningKey(secret, date, region, service)
 	expected := hex.EncodeToString(hmacSHA256(signingKey, []byte(policyB64)))
 	if !hmac.Equal([]byte(expected), []byte(signature)) {
 		return writeError(c, fiber.StatusForbidden, "SignatureDoesNotMatch", "signature mismatch", "/"+bucketName)
+	}
+
+	if tokenErr := checkPostPolicyToken(c, session, get("x-amz-security-token")); tokenErr != nil {
+		return sessionCredentialsError(c, tokenErr)
 	}
 
 	rawPolicy, decErr := base64.StdEncoding.DecodeString(policyB64)
@@ -127,6 +133,14 @@ func handlePostPolicy(c *fiber.Ctx) error {
 	redirectField, redirectTarget := postRedirectField(get)
 	if redirectField != "" && !policyCoversField(doc.Conditions, redirectField) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Invalid according to Policy: Extra input fields: "+redirectField, "/"+bucketName+"/"+objectKey)
+	}
+
+	if k.IsIdentityBound() {
+		identity, err := resolveIdentity(k)
+		if err != nil {
+			return identityError(c, err)
+		}
+		c.Locals(identityLocal, identity)
 	}
 
 	keyAllowed := (k.HasPermission(auth.PermAdmin) || k.HasPermission(auth.PermWrite)) && k.AllowsBucket(bucketName)
@@ -469,4 +483,39 @@ func toInt64(v interface{}) (int64, bool) {
 		return t, true
 	}
 	return 0, false
+}
+
+// loadCredentials loads the key that signed a request and its secret. A session key exists only
+// while STS is enabled, and its session is returned with it. A stored key always works: an id
+// that has the session prefix but no session is looked up as an ordinary key.
+func loadCredentials(accessKey string, sessionsEnabled bool) (*auth.S3Key, string, *iam.ActiveSession, error) {
+	if sessionsEnabled && strings.HasPrefix(accessKey, auth.SessionKeyPrefix) {
+		session, err := iam.LookupSession(accessKey)
+		if err == nil {
+			return sessionKeyOf(session), session.Secret(), session, nil
+		}
+		if !errors.Is(err, iam.ErrSessionNotFound) {
+			return nil, "", nil, err
+		}
+	}
+
+	k, err := auth.GetS3Key(accessKey)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return k, k.SecretKey, nil, nil
+}
+
+// checkPostPolicyToken applies to a form the rule of the other requests: a session key needs its
+// security token, once the signature is known good, and no other key may carry one.
+func checkPostPolicyToken(c *fiber.Ctx, session *iam.ActiveSession, token string) error {
+	if session == nil {
+		if token != "" {
+			return errSessionTokenInvalid
+		}
+		return nil
+	}
+
+	_, err := sessionCredentials(session, token, requestClock(c))
+	return err
 }

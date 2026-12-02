@@ -7,6 +7,7 @@ import (
 	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/iam"
 	"github.com/anclavehq/hangar/internal/service/lifecycle"
 	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/anclavehq/hangar/internal/service/policy"
@@ -39,6 +40,11 @@ const (
 	CodeBucketNotFound       Code = "BucketNotFound"
 	CodeAccessKeyNotFound    Code = "AccessKeyNotFound"
 	CodeKMSKeyNotFound       Code = "KMSKeyNotFound"
+	CodeUserNotFound         Code = "UserNotFound"
+	CodeGroupNotFound        Code = "GroupNotFound"
+	CodePolicyNotFound       Code = "PolicyNotFound"
+	CodeRoleNotFound         Code = "RoleNotFound"
+	CodeSessionNotFound      Code = "SessionNotFound"
 	CodeRemoteTargetNotFound Code = "RemoteTargetNotFound"
 	CodeNoReplicationStream  Code = "NoReplicationStream"
 	CodeLayoutNotFound       Code = "LayoutNotFound"
@@ -65,6 +71,11 @@ const (
 	CodeRemoteTargetExists      Code = "RemoteTargetExists"
 	CodeRemoteTargetInUse       Code = "RemoteTargetInUse"
 	CodeKMSKeyExists            Code = "KMSKeyExists"
+	CodeUserExists              Code = "UserExists"
+	CodeGroupExists             Code = "GroupExists"
+	CodePolicyExists            Code = "PolicyExists"
+	CodeRoleExists              Code = "RoleExists"
+	CodePolicyInUse             Code = "PolicyInUse"
 	CodeKMSKeyDisabled          Code = "KMSKeyDisabled"
 	CodeRewrapInProgress        Code = "RewrapInProgress"
 	CodeLifecycleRunInProgress  Code = "LifecycleRunInProgress"
@@ -128,6 +139,13 @@ var serviceErrors = []errorMapping{
 	{bucket.ErrTaggingNotFound, fiber.StatusNotFound, CodeNoSuchTagSet},
 	{bucket.ErrWebsiteNotFound, fiber.StatusNotFound, CodeNoSuchWebsiteConfiguration},
 	{auth.ErrS3KeyNotFound, fiber.StatusNotFound, CodeAccessKeyNotFound},
+	{iam.ErrUserNotFound, fiber.StatusNotFound, CodeUserNotFound},
+	{iam.ErrGroupNotFound, fiber.StatusNotFound, CodeGroupNotFound},
+	{iam.ErrPolicyNotFound, fiber.StatusNotFound, CodePolicyNotFound},
+	{iam.ErrRoleNotFound, fiber.StatusNotFound, CodeRoleNotFound},
+	{iam.ErrSessionNotFound, fiber.StatusNotFound, CodeSessionNotFound},
+	{iam.ErrNotAttached, fiber.StatusNotFound, CodeNotFound},
+	{iam.ErrNotMember, fiber.StatusNotFound, CodeNotFound},
 	{sse.ErrKMSKeyNotFound, fiber.StatusNotFound, CodeKMSKeyNotFound},
 	{object.ErrRewrapBucketNotFound, fiber.StatusNotFound, CodeBucketNotFound},
 	{replication.ErrNoActiveStream, fiber.StatusNotFound, CodeNoReplicationStream},
@@ -145,6 +163,11 @@ var serviceErrors = []errorMapping{
 	{bucket.ErrVersioningReplicated, fiber.StatusConflict, CodeInvalidBucketState},
 	{bucket.ErrRemoteTargetExists, fiber.StatusConflict, CodeRemoteTargetExists},
 	{bucket.ErrRemoteTargetInUse, fiber.StatusConflict, CodeRemoteTargetInUse},
+	{iam.ErrUserExists, fiber.StatusConflict, CodeUserExists},
+	{iam.ErrGroupExists, fiber.StatusConflict, CodeGroupExists},
+	{iam.ErrPolicyExists, fiber.StatusConflict, CodePolicyExists},
+	{iam.ErrRoleExists, fiber.StatusConflict, CodeRoleExists},
+	{iam.ErrPolicyInUse, fiber.StatusConflict, CodePolicyInUse},
 	{sse.ErrKMSKeyExists, fiber.StatusConflict, CodeKMSKeyExists},
 	{sse.ErrKMSKeyDisabled, fiber.StatusConflict, CodeKMSKeyDisabled},
 	{object.ErrRewrapRunning, fiber.StatusConflict, CodeRewrapInProgress},
@@ -170,6 +193,10 @@ var serviceErrors = []errorMapping{
 	{bucket.ErrReplicationNeedsVersioning, fiber.StatusBadRequest, CodeVersioningRequired},
 	{auth.ErrPermissionRequired, fiber.StatusBadRequest, CodeInvalidArgument},
 	{auth.ErrInvalidPermission, fiber.StatusBadRequest, CodeInvalidArgument},
+	{auth.ErrUserKeyPermissions, fiber.StatusBadRequest, CodeInvalidArgument},
+	{iam.ErrInvalidName, fiber.StatusBadRequest, CodeInvalidArgument},
+	{iam.ErrInvalidTrust, fiber.StatusBadRequest, CodeInvalidArgument},
+	{iam.ErrInvalidDuration, fiber.StatusBadRequest, CodeInvalidArgument},
 	{policy.ErrMalformedPolicy, fiber.StatusBadRequest, CodeMalformedPolicy},
 	{policy.ErrPolicyTooLarge, fiber.StatusBadRequest, CodePolicyTooLarge},
 	{sse.ErrKMSKeyIDInvalid, fiber.StatusBadRequest, CodeInvalidArgument},

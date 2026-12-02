@@ -85,6 +85,10 @@ func recordBucketChange(c *fiber.Ctx, name, action string) {
 		ev.RequestID = reqID
 	}
 
+	if extra := auditIdentity(c); extra != nil {
+		ev.Extra = extra
+	}
+
 	if status >= fiber.StatusBadRequest {
 		ev.Result = audit.ResultError
 		ev.Error = "HTTP " + strconv.Itoa(status)
