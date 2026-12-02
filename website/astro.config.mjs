@@ -143,6 +143,8 @@ export default defineConfig({
             page("Disk safeguards", "operate/disk-safeguards"),
             page("Encryption key rotation", "operate/key-rotation"),
             page("KMS backends and keys", "operate/kms-keys"),
+            page("Users, groups and policies", "operate/iam"),
+            page("Temporary credentials and OIDC sign-in", "operate/sts"),
             page("Audit log", "operate/audit"),
             page("Metrics", "operate/metrics"),
           ],

@@ -23,6 +23,7 @@ const (
 	signingAlgorithm        = "AWS4-HMAC-SHA256"
 	scopeTerminator         = "aws4_request"
 	scopeService            = "s3"
+	scopeServiceSTS         = "sts"
 	maxClockSkew            = 15 * time.Minute
 	maxPresignExpirySeconds = 604800
 
@@ -786,10 +787,24 @@ func parseAmzDate(s string) (time.Time, error) {
 type SecretLookup func(accessKeyID string) (secret string, err error)
 
 func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error) {
+	return verify(r, lookup, now, scopeService)
+}
+
+// VerifySTS verifies a header-signed request for the STS endpoint, whose credential scope names
+// the sts service. It is the only entry point that accepts that scope, and it takes no presigned
+// URLs.
+func VerifySTS(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error) {
+	return verify(r, lookup, now, scopeServiceSTS)
+}
+
+func verify(r *Request, lookup SecretLookup, now time.Time, service string) (*AuthHeader, error) {
 	src := r.headerSource()
 
 	authVal := src.first(headerAuthorization)
 	if authVal == "" && queryFirst(r.RawQuery, signatureQueryParam) != "" {
+		if service != scopeService {
+			return nil, fmt.Errorf("%w: presigned requests are not accepted here", ErrSigV4Malformed)
+		}
 		return verifyPresigned(r, lookup, now)
 	}
 
@@ -797,7 +812,7 @@ func Verify(r *Request, lookup SecretLookup, now time.Time) (*AuthHeader, error)
 	if err != nil {
 		return nil, err
 	}
-	if ah.Service != scopeService {
+	if ah.Service != service {
 		return nil, fmt.Errorf("%w: wrong service %q", ErrSigV4Malformed, ah.Service)
 	}
 

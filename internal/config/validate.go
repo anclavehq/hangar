@@ -100,6 +100,10 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 		return loadedSecrets{}, err
 	}
 
+	if err := validateSTS(cfg); err != nil {
+		return loadedSecrets{}, err
+	}
+
 	if err := validateKMS(cfg); err != nil {
 		return loadedSecrets{}, err
 	}
@@ -126,6 +130,9 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	key, err := decodeMasterKey(cfg)
 	if err != nil {
 		return loadedSecrets{}, err
+	}
+	if cfg.STS.Enabled && key == nil {
+		return loadedSecrets{}, errors.New("sts.enabled requires security.master_key: session secrets are replicated and must be encrypted at rest")
 	}
 	secrets.masterKey = key
 

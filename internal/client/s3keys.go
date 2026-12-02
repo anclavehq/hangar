@@ -11,6 +11,7 @@ import (
 type CreateS3KeyRequest struct {
 	Permissions []string `json:"permissions"`
 	Buckets     []string `json:"buckets,omitempty"`
+	User        string   `json:"user,omitempty"`
 }
 
 type UpdateS3KeyRequest struct {
@@ -25,6 +26,7 @@ type S3KeyResponse struct {
 	Buckets        []string `json:"buckets"`
 	BucketsRevoked bool     `json:"buckets_revoked,omitempty"`
 	CreatedAt      int64    `json:"created_at"`
+	User           string   `json:"user,omitempty"`
 }
 
 type ListS3KeysResponse struct {

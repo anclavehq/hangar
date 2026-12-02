@@ -325,3 +325,46 @@ func TestWildcardMatch(t *testing.T) {
 		})
 	}
 }
+
+func TestParseIdentity(t *testing.T) {
+	statement := func(extra string) string {
+		return `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` + extra + `"Action":"s3:GetObject","Resource":"arn:aws:s3:::data/*"}]}`
+	}
+
+	tests := []struct {
+		name     string
+		document string
+		wantErr  bool
+	}{
+		{"plain statement", statement(``), false},
+		{"principal is refused", statement(`"Principal":"*",`), true},
+		{"not principal is refused", statement(`"NotPrincipal":{"AWS":"x"},`), true},
+		{"star resource", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}`, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseIdentity([]byte(tt.document))
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ParseIdentity error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !errors.Is(err, ErrMalformedPolicy) {
+				t.Errorf("error %v does not wrap ErrMalformedPolicy", err)
+			}
+		})
+	}
+}
+
+func TestIdentityDocumentMatchesAnyCaller(t *testing.T) {
+	doc, err := ParseIdentity([]byte(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::data/*"}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	for _, principal := range []string{"", "AKIA1", "other"} {
+		got := doc.Evaluate(Request{Principal: principal, Action: "s3:GetObject", Resource: ObjectResource("data", "k")})
+		if got != Allowed {
+			t.Errorf("principal %q: %v, want Allowed", principal, got)
+		}
+	}
+}

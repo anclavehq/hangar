@@ -1047,6 +1047,7 @@ hangar access-key create [flags]
 |---|---|---|
 | `--bucket`, `-b` |  | Restrict the key to this bucket; repeat for several (default: all buckets). |
 | `--perm`, `-p` |  | Permission: read, write, delete, admin or replication; repeat or separate with commas. |
+| `--user` |  | Issue the key to this user: its policies decide what the key can do. |
 
 Examples:
 
@@ -1103,6 +1104,466 @@ Examples:
 
 ```sh
 hangar access-key delete GQ4DSNBTGI3TMOJQHA2T --yes
+```
+
+## iam
+
+Manage users, groups, roles and the policies that authorize them. See [Identity and access management](/docs/operate/iam/).
+
+### iam user
+
+Create and manage users.
+
+#### iam user create
+
+Create a user; it can do nothing until a policy is attached and an access key issued.
+
+```sh
+hangar iam user create <name>
+```
+
+Examples:
+
+```sh
+hangar iam user create alice
+```
+
+#### iam user list
+
+List users.
+
+```sh
+hangar iam user list
+```
+
+Examples:
+
+```sh
+hangar iam user list
+```
+
+#### iam user get
+
+Show a user with its groups and attached policies.
+
+```sh
+hangar iam user get <name>
+```
+
+Examples:
+
+```sh
+hangar iam user get alice
+```
+
+#### iam user delete
+
+Delete a user and its access keys.
+
+```sh
+hangar iam user delete <name>
+```
+
+Examples:
+
+```sh
+hangar iam user delete alice --yes
+```
+
+#### iam user enable
+
+Enable a user.
+
+```sh
+hangar iam user enable <name>
+```
+
+Examples:
+
+```sh
+hangar iam user enable alice
+```
+
+#### iam user disable
+
+Disable a user: its access keys are refused at once.
+
+```sh
+hangar iam user disable <name>
+```
+
+Examples:
+
+```sh
+hangar iam user disable alice
+```
+
+#### iam user attach-policy
+
+Attach a policy to a user.
+
+```sh
+hangar iam user attach-policy <user> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam user attach-policy alice photos-read
+```
+
+#### iam user detach-policy
+
+Detach a policy from a user.
+
+```sh
+hangar iam user detach-policy <user> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam user detach-policy alice photos-read
+```
+
+### iam group
+
+Create and manage groups of users.
+
+#### iam group create
+
+Create an empty group.
+
+```sh
+hangar iam group create <name>
+```
+
+Examples:
+
+```sh
+hangar iam group create analysts
+```
+
+#### iam group list
+
+List groups.
+
+```sh
+hangar iam group list
+```
+
+Examples:
+
+```sh
+hangar iam group list
+```
+
+#### iam group get
+
+Show a group with its members and attached policies.
+
+```sh
+hangar iam group get <name>
+```
+
+Examples:
+
+```sh
+hangar iam group get analysts
+```
+
+#### iam group delete
+
+Delete a group: its members lose the policies it carried.
+
+```sh
+hangar iam group delete <name>
+```
+
+Examples:
+
+```sh
+hangar iam group delete analysts --yes
+```
+
+#### iam group add-member
+
+Add a user to a group.
+
+```sh
+hangar iam group add-member <group> <user>
+```
+
+Examples:
+
+```sh
+hangar iam group add-member analysts alice
+```
+
+#### iam group remove-member
+
+Remove a user from a group.
+
+```sh
+hangar iam group remove-member <group> <user>
+```
+
+Examples:
+
+```sh
+hangar iam group remove-member analysts alice
+```
+
+#### iam group attach-policy
+
+Attach a policy to a group: every member gets it.
+
+```sh
+hangar iam group attach-policy <group> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam group attach-policy analysts photos-read
+```
+
+#### iam group detach-policy
+
+Detach a policy from a group.
+
+```sh
+hangar iam group detach-policy <group> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam group detach-policy analysts photos-read
+```
+
+### iam policy
+
+Create and manage identity policies.
+
+#### iam policy create
+
+Create a named identity policy from a JSON document in the IAM policy language, without a Principal element. Attach it to a user or a group to take effect. A policy cannot be changed: create another one, attach it, then detach and delete the old one.
+
+```sh
+hangar iam policy create <name> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--file`, `-f` |  | Path to the policy JSON document, or - for stdin. |
+
+Examples:
+
+```sh
+hangar iam policy create photos-read -f photos-read.json
+```
+
+#### iam policy update
+
+Replace the document of an identity policy; the change applies to the next request.
+
+```sh
+hangar iam policy update <name> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--file`, `-f` |  | Path to the policy JSON document, or - for stdin. |
+
+Examples:
+
+```sh
+hangar iam policy update photos-read -f photos-read.json
+```
+
+#### iam policy list
+
+List identity policies.
+
+```sh
+hangar iam policy list
+```
+
+Examples:
+
+```sh
+hangar iam policy list
+```
+
+#### iam policy get
+
+Print the document of an identity policy.
+
+```sh
+hangar iam policy get <name>
+```
+
+Examples:
+
+```sh
+hangar iam policy get photos-read
+```
+
+#### iam policy delete
+
+Delete an identity policy; refused while a user or a group still carries it.
+
+```sh
+hangar iam policy delete <name>
+```
+
+Examples:
+
+```sh
+hangar iam policy delete photos-read --yes
+```
+
+### iam role
+
+Create and manage roles that STS sessions assume.
+
+#### iam role create
+
+Create a role; it cannot be assumed until a trust is set.
+
+```sh
+hangar iam role create <name> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--max-session-seconds` | `0` | Longest session the role allows, 900 to 43200 (default 3600). |
+
+Examples:
+
+```sh
+hangar iam role create analysts --max-session-seconds 7200
+```
+
+#### iam role list
+
+List roles.
+
+```sh
+hangar iam role list
+```
+
+Examples:
+
+```sh
+hangar iam role list
+```
+
+#### iam role get
+
+Show a role with its policies and trust.
+
+```sh
+hangar iam role get <name>
+```
+
+Examples:
+
+```sh
+hangar iam role get analysts
+```
+
+#### iam role delete
+
+Delete a role and end its live sessions.
+
+```sh
+hangar iam role delete <name>
+```
+
+Examples:
+
+```sh
+hangar iam role delete analysts --yes
+```
+
+#### iam role attach-policy
+
+Attach a policy to a role.
+
+```sh
+hangar iam role attach-policy <role> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam role attach-policy analysts photos-read
+```
+
+#### iam role detach-policy
+
+Detach a policy from a role.
+
+```sh
+hangar iam role detach-policy <role> <policy>
+```
+
+Examples:
+
+```sh
+hangar iam role detach-policy analysts photos-read
+```
+
+#### iam role set-trust
+
+Replace the whole trust list of a role. The file is a JSON array. A user entry is {"type":"user","name":"alice"}; an oidc entry names a provider from [[sts.oidc]] and the claims a token must carry, each matched exactly against one of the listed values.
+
+```sh
+hangar iam role set-trust <role> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--file`, `-f` |  | Path to the trust JSON document, or - for stdin. |
+
+Examples:
+
+```sh
+hangar iam role set-trust analysts -f trust.json
+```
+
+### iam session
+
+List and revoke temporary credentials issued by STS.
+
+#### iam session list
+
+List the temporary credentials issued by STS that have not expired.
+
+```sh
+hangar iam session list
+```
+
+Examples:
+
+```sh
+hangar iam session list
+```
+
+#### iam session revoke
+
+Revoke a session: its credentials stop working at once.
+
+```sh
+hangar iam session revoke <access-key-id>
+```
+
+Examples:
+
+```sh
+hangar iam session revoke HSTSABCDEFGHIJKLMNOP
 ```
 
 ## kms

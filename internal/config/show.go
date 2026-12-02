@@ -37,6 +37,11 @@ func (l *LoadedConfig) Render(w io.Writer) error {
 			hook.ID, hook.Endpoint, renderSecret(hook.AuthToken), hook.QueueLimit)
 	}
 
+	for _, provider := range l.cfg.STS.OIDC {
+		fmt.Fprintf(tw, "\n[[sts.oidc]]\nname = %q\nissuer = %q\naudiences = %s\njwks_url = %q\nalgorithms = %s\n",
+			provider.Name, provider.Issuer, renderList(provider.Audiences), provider.JWKSURL, renderList(provider.Algorithms))
+	}
+
 	return tw.Flush()
 }
 
@@ -75,14 +80,18 @@ func renderValue(v reflect.Value, secret bool) string {
 	case reflect.String:
 		return strconv.Quote(v.String())
 	case reflect.Slice:
-		items := make([]string, v.Len())
-		for i := range items {
-			items[i] = strconv.Quote(v.Index(i).String())
-		}
-		return "[" + strings.Join(items, ", ") + "]"
+		return renderList(v.Interface().([]string))
 	default:
 		return fmt.Sprint(v.Interface())
 	}
+}
+
+func renderList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = strconv.Quote(item)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
 func renderSecret(value string) string {

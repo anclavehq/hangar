@@ -84,6 +84,7 @@ var docLinks = map[string]string{
 	"lifecycle":                  "[Lifecycle](/docs/s3/lifecycle/)",
 	"replication":                "[Bucket replication](/docs/s3/replication/)",
 	"access-key":                 "[Access control](/docs/configure/access/)",
+	"iam":                        "[Identity and access management](/docs/operate/iam/)",
 	"kms":                        "[KMS backends and keys](/docs/operate/kms-keys/)",
 	"audit":                      "[Audit](/docs/operate/audit/)",
 	"backup":                     "[Backup and restore](/docs/operate/backup-restore/)",

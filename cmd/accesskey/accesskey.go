@@ -44,9 +44,9 @@ func listCommand(rt *cmdutil.Runtime) *cobra.Command {
 
 			rows := make([][]string, 0, len(result.Keys))
 			for _, k := range result.Keys {
-				rows = append(rows, []string{k.AccessKeyID, cmdutil.List(k.Permissions, ""), bucketScope(k), cmdutil.Timestamp(k.CreatedAt)})
+				rows = append(rows, []string{k.AccessKeyID, cmdutil.List(k.Permissions, ""), bucketScope(k), k.User, cmdutil.Timestamp(k.CreatedAt)})
 			}
-			return rt.PrintList(result.Keys, []string{"access key id", "permissions", "buckets", "created"}, rows, "No access keys.")
+			return rt.PrintList(result.Keys, []string{"access key id", "permissions", "buckets", "user", "created"}, rows, "No access keys.")
 		},
 	}
 }
@@ -56,7 +56,7 @@ func createCommand(rt *cmdutil.Runtime) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create an access key and print its secret once",
+		Short: "Create an access key and print its secret once; with --user it acts as that user",
 		Args:  cmdutil.ExactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := rt.Client()
@@ -80,7 +80,10 @@ func createCommand(rt *cmdutil.Runtime) *cobra.Command {
 	}
 	cmd.Flags().StringSliceVarP(&req.Permissions, "perm", "p", nil, permissionsHelp)
 	cmd.Flags().StringSliceVarP(&req.Buckets, "bucket", "b", nil, "restrict the key to this bucket; repeat for several (default: all buckets)")
-	_ = cmd.MarkFlagRequired("perm") // defined above, marking cannot fail
+	cmd.Flags().StringVar(&req.User, "user", "", "issue the key to this user: its policies decide what the key can do")
+	cmd.MarkFlagsOneRequired("perm", "user")
+	cmd.MarkFlagsMutuallyExclusive("perm", "user")
+	cmd.MarkFlagsMutuallyExclusive("bucket", "user")
 	return cmd
 }
 
@@ -184,12 +187,16 @@ func deleteCommand(rt *cmdutil.Runtime) *cobra.Command {
 }
 
 func keyFields(k client.S3KeyResponse) []cmdutil.Field {
-	return []cmdutil.Field{
+	fields := []cmdutil.Field{
 		{Name: "Access key id", Value: k.AccessKeyID},
 		{Name: "Permissions", Value: cmdutil.List(k.Permissions, "")},
 		{Name: "Buckets", Value: bucketScope(k)},
 		{Name: "Created", Value: cmdutil.Timestamp(k.CreatedAt)},
 	}
+	if k.User != "" {
+		fields = append(fields, cmdutil.Field{Name: "User", Value: k.User})
+	}
+	return fields
 }
 
 func bucketScope(k client.S3KeyResponse) string {

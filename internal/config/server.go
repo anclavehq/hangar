@@ -110,6 +110,8 @@ type serverConfig struct {
 		Webhooks    []NotifyWebhook `toml:"webhook"`
 	} `toml:"notify"`
 
+	STS STSConfig `toml:"sts"`
+
 	Replication struct {
 		Concurrency  int      `toml:"concurrency"`
 		QueueLimit   int64    `toml:"queue_limit"`

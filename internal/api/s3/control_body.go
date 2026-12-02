@@ -12,25 +12,29 @@ import (
 var errControlBodyTooLarge = errors.New("control request body too large")
 
 func readControlBody(c *fiber.Ctx) ([]byte, error) {
+	return readBoundedBody(c, maxControlXMLBody)
+}
+
+func readBoundedBody(c *fiber.Ctx, limit int) ([]byte, error) {
 	req := c.Request()
-	if n := req.Header.ContentLength(); n > maxControlXMLBody {
-		return nil, fmt.Errorf("%w: content-length %d exceeds %d bytes", errControlBodyTooLarge, n, maxControlXMLBody)
+	if n := req.Header.ContentLength(); n > limit {
+		return nil, fmt.Errorf("%w: content-length %d exceeds %d bytes", errControlBodyTooLarge, n, limit)
 	}
 
 	if !req.IsBodyStream() {
 		body := req.Body()
-		if len(body) > maxControlXMLBody {
-			return nil, fmt.Errorf("%w: %d bytes exceeds %d bytes", errControlBodyTooLarge, len(body), maxControlXMLBody)
+		if len(body) > limit {
+			return nil, fmt.Errorf("%w: %d bytes exceeds %d bytes", errControlBodyTooLarge, len(body), limit)
 		}
 		return body, nil
 	}
 
-	body, err := io.ReadAll(io.LimitReader(req.BodyStream(), maxControlXMLBody+1))
+	body, err := io.ReadAll(io.LimitReader(req.BodyStream(), int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("read control request body: %w", err)
 	}
-	if len(body) > maxControlXMLBody {
-		return nil, fmt.Errorf("%w: streamed body exceeds %d bytes", errControlBodyTooLarge, maxControlXMLBody)
+	if len(body) > limit {
+		return nil, fmt.Errorf("%w: streamed body exceeds %d bytes", errControlBodyTooLarge, limit)
 	}
 
 	return body, nil

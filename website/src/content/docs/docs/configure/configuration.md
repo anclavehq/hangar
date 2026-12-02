@@ -53,7 +53,7 @@ Every key can be set from the environment with `HANGAR_<SECTION>_<KEY>` in upper
 - Lists are comma-separated: `HANGAR_CLUSTER_SEEDS=10.0.0.2:7000,10.0.0.3:7000`.
 - Booleans are `true` or `false`, durations are strings such as `90s`, `15m` or `24h`, integers are plain numbers. A value that does not parse stops the server with an error naming the variable and the key.
 - An empty variable counts as unset.
-- `[[notify.webhook]]` entries can only be set in the file.
+- `[[notify.webhook]]` and `[[sts.oidc]]` entries can only be set in the file.
 - `HANGAR_ADMIN_TOKEN` and `HANGAR_MASTER_KEY` are short names for `HANGAR_API_ADMIN_TOKEN` and `HANGAR_SECURITY_MASTER_KEY`. Set only one of each pair.
 - A `HANGAR_*` variable that matches no key is ignored with a warning that suggests the closest name.
 
@@ -234,6 +234,19 @@ endpoint    = "https://hooks.example.com/hangar"
 auth_token  = ""      # sent as Authorization: Bearer <token> when set
 queue_limit = 100000  # 0 = 100000
 
+[sts]
+# Temporary credentials: AssumeRole and AssumeRoleWithWebIdentity on the S3 listener.
+# Off: the endpoint answers 404 and no identity provider is contacted.
+enabled = false
+
+# One block per OpenID Connect provider whose users may sign in. None by default.
+[[sts.oidc]]
+name       = "keycloak"                                  # referenced by role trust entries
+issuer     = "https://sso.example.com/realms/acme"       # https; must equal the token iss claim
+audiences  = ["hangar"]                                  # accepted aud values, at least one
+jwks_url   = ""                                          # empty = discovered from <issuer>/.well-known/openid-configuration
+algorithms = ["RS256", "ES256", "EdDSA"]                 # default: all three
+
 [replication]
 # Parallel requests per replication target.
 concurrency   = 4
@@ -313,6 +326,21 @@ Webhook targets for [event notifications](/docs/s3/event-notifications/). A buck
 | `webhook.endpoint` | none, required | `http` or `https` URL that receives the `POST` requests. |
 | `webhook.auth_token` | empty | Sent as `Authorization: Bearer <token>`. Empty sends no header. |
 | `webhook.queue_limit` | `100000` | Events kept waiting for the target. Past it, the oldest are dropped. `0` uses the default. |
+
+### `[sts]`
+
+Enables temporary credentials, see [Temporary credentials and OIDC sign-in](/docs/operate/sts/). Roles, their policies and their trust are not configuration: they are managed with `hangar iam role`. The identity providers are, so that only the operator of the server decides which issuers to believe.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Serves `AssumeRole` and `AssumeRoleWithWebIdentity` on the S3 listener (`POST /`). When `false` the endpoint answers `404`, no provider is contacted and no background work runs. Also `HANGAR_STS_ENABLED`. Needs `[security] master_key`: the server refuses to start without it. |
+| `oidc.name` | none, required | Provider name: 1 to 64 letters, digits, `-` or `_`, unique. Role trust entries refer to it. |
+| `oidc.issuer` | none, required | `https` URL of the issuer, exactly as it appears in the `iss` claim of its tokens. `http` is accepted for a loopback host only. |
+| `oidc.audiences` | none, at least one | Values of the `aud` claim that are accepted, a TOML array of strings. |
+| `oidc.jwks_url` | discovered | `https` URL of the signing keys. Empty reads `jwks_uri` from `<issuer>/.well-known/openid-configuration`, whose `issuer` must equal the configured one. A discovered `jwks_uri` must be on the same scheme and host as the issuer, so set this for providers whose keys live on another host. |
+| `oidc.algorithms` | `RS256`, `ES256`, `EdDSA` | Signature algorithms accepted for this provider. `none` and HMAC algorithms are never accepted. |
+
+Every STS call is limited per client IP address, whatever headers it carries: at `[rate_limit] max` requests per `window` (100 per minute by default, whether or not `[rate_limit] enabled` is set) and, separately, at 10 failed requests per `window`. Behind a reverse proxy, list the proxy in `[api] trusted_proxies`, or every client shares its address.
 
 ### `[replication]`
 

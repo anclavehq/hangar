@@ -17,6 +17,7 @@ import (
 	"github.com/anclavehq/hangar/cmd/cmdutil"
 	configCmd "github.com/anclavehq/hangar/cmd/config"
 	"github.com/anclavehq/hangar/cmd/healthcheck"
+	iamCmd "github.com/anclavehq/hangar/cmd/iam"
 	"github.com/anclavehq/hangar/cmd/kms"
 	"github.com/anclavehq/hangar/cmd/lifecycle"
 	"github.com/anclavehq/hangar/cmd/replication"
@@ -117,6 +118,7 @@ func NewCommand(rt *cmdutil.Runtime) *cobra.Command {
 		lifecycle.Command(rt),
 		replication.Command(rt),
 		accesskey.Command(rt),
+		iamCmd.Command(rt),
 		kms.Command(rt),
 		audit.Command(rt),
 		backup.Command(rt),

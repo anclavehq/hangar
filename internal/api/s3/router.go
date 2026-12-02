@@ -12,6 +12,7 @@ import (
 	"github.com/anclavehq/hangar/internal/api/objectkey"
 	"github.com/anclavehq/hangar/internal/config"
 	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/iam"
 	"github.com/anclavehq/hangar/internal/service/metrics"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/pkg/ioutils"
@@ -59,13 +60,14 @@ func objectKey(c *fiber.Ctx) string {
 	return key
 }
 
-func sigv4Middleware(now func() time.Time) fiber.Handler {
+func sigv4Middleware(now func() time.Time, sessions bool) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if c.Method() == fiber.MethodOptions {
 			return c.Next()
 		}
 
 		if isPostPolicyUpload(c) {
+			c.Locals(clockLocal, now)
 			return c.Next()
 		}
 
@@ -77,22 +79,37 @@ func sigv4Middleware(now func() time.Time) fiber.Handler {
 		req := adaptRequest(c)
 
 		var k *auth.S3Key
+		var session *iam.ActiveSession
 		lookup := func(accessKeyID string) (string, error) {
-			key, err := auth.GetS3Key(accessKeyID)
+			key, secret, active, err := loadCredentials(accessKeyID, sessions)
 			if err != nil {
 				return "", err
 			}
-			k = key
-			return key.SecretKey, nil
+			k, session = key, active
+			return secret, nil
 		}
 
-		ah, err := Verify(req, lookup, now())
+		current := now()
+		ah, err := Verify(req, lookup, current)
 		if err != nil {
 			return s3AuthError(c, err)
 		}
 
+		if session != nil {
+			sessionKey, err := sessionCredentials(session, presentedSecurityToken(c), current)
+			if err != nil {
+				return sessionCredentialsError(c, err)
+			}
+			c.Locals("s3_key", sessionKey)
+			c.Locals("s3_auth", ah)
+			return c.Next()
+		}
+
 		if k == nil || k.AccessKeyID != ah.AccessKeyID {
 			return writeError(c, fiber.StatusForbidden, "InvalidAccessKeyId", "unknown access key", c.Path())
+		}
+		if presentedSecurityToken(c) != "" {
+			return writeError(c, fiber.StatusBadRequest, "InvalidToken", "only session credentials take a security token", c.Path())
 		}
 
 		c.Locals("s3_key", k)
@@ -228,8 +245,14 @@ func NewRouter(now func() time.Time) *fiber.App {
 	app.Use(accessLogMiddleware)
 	app.Use(objectKeyMiddleware)
 	app.Use(corsResponseMiddleware)
-	app.Use(sigv4Middleware(now))
+
+	stsEnabled := config.STSEnabled()
+	registerSTS(app, now, stsEnabled)
+
+	app.Use(sigv4Middleware(now, stsEnabled))
+	app.Use(subresourceGuardMiddleware)
 	app.Use(policyMiddleware)
+	app.Use(identityMiddleware)
 	app.Use(auditMiddleware)
 
 	app.Options("/:bucket", handleCORSPreflight)

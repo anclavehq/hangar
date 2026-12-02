@@ -5,12 +5,14 @@ import (
 
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	"github.com/anclavehq/hangar/internal/service/auth"
+	"github.com/anclavehq/hangar/internal/service/iam"
 	"github.com/gofiber/fiber/v2"
 )
 
 type createS3KeyRequest struct {
 	Permissions []string `json:"permissions"`
 	Buckets     []string `json:"buckets"`
+	User        string   `json:"user"`
 }
 
 type updateS3KeyRequest struct {
@@ -25,6 +27,7 @@ type s3KeyResponse struct {
 	Buckets        []string `json:"buckets"`
 	BucketsRevoked bool     `json:"buckets_revoked"`
 	CreatedAt      int64    `json:"created_at"`
+	User           string   `json:"user,omitempty"`
 }
 
 func CreateS3Key(c *fiber.Ctx) error {
@@ -35,17 +38,23 @@ func CreateS3Key(c *fiber.Ctx) error {
 			return response.InvalidBody(c, "Invalid JSON body")
 		}
 	}
-	if len(req.Permissions) == 0 {
+	if req.User != "" && (len(req.Permissions) > 0 || len(req.Buckets) > 0) {
+		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "A user key takes no permissions or buckets: they come from the policies of the user")
+	}
+	if req.User == "" && len(req.Permissions) == 0 {
 		return response.Error(c, fiber.StatusBadRequest, response.CodeInvalidArgument, "Permissions required")
 	}
 
-	k, err := auth.CreateS3Key(req.Permissions, req.Buckets)
+	k, err := createKey(req)
 
-	target := ""
+	action, target := "s3key.create", ""
 	if k != nil {
 		target = k.AccessKeyID
 	}
-	recordAdmin(c, "s3key.create", "s3key", target, err)
+	if req.User != "" {
+		action, target = "iam.user.key.create", req.User
+	}
+	recordAdmin(c, action, "s3key", target, err)
 
 	if err != nil {
 		return response.ServiceError(c, err)
@@ -58,7 +67,15 @@ func CreateS3Key(c *fiber.Ctx) error {
 		Permissions: k.Permissions,
 		Buckets:     k.Buckets,
 		CreatedAt:   k.CreatedAt,
+		User:        k.User,
 	})
+}
+
+func createKey(req createS3KeyRequest) (*auth.S3Key, error) {
+	if req.User != "" {
+		return iam.CreateUserKey(req.User)
+	}
+	return auth.CreateS3Key(req.Permissions, req.Buckets)
 }
 
 func ListS3Keys(c *fiber.Ctx) error {
@@ -74,6 +91,7 @@ func ListS3Keys(c *fiber.Ctx) error {
 			Buckets:        k.Buckets,
 			BucketsRevoked: k.BucketsRevoked,
 			CreatedAt:      k.CreatedAt,
+			User:           k.User,
 		})
 	}
 	return response.JSON(c, fiber.Map{"keys": out, "count": len(out)})
