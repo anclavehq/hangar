@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/anclavehq/hangar/internal/service/auth"
@@ -108,7 +109,8 @@ func TestS3PutACLAcceptsOnlyPrivate(t *testing.T) {
 		wantStatus int
 	}{
 		{"bucket canned private", "/aclonly", map[string]string{"x-amz-acl": "private"}, "", http.StatusOK},
-		{"bucket canned public-read", "/aclonly", map[string]string{"x-amz-acl": "public-read"}, "", http.StatusNotImplemented},
+		{"bucket canned public-read", "/aclonly", map[string]string{"x-amz-acl": "public-read"}, "", http.StatusOK},
+		{"bucket canned public-read-write", "/aclonly", map[string]string{"x-amz-acl": "public-read-write"}, "", http.StatusNotImplemented},
 		{"bucket grant header", "/aclonly", map[string]string{"x-amz-grant-read": "uri=http://acs.amazonaws.com/groups/global/AllUsers"}, "", http.StatusNotImplemented},
 		{"bucket owner full control body", "/aclonly", nil, ownerPolicy, http.StatusOK},
 		{"bucket public grant body", "/aclonly", nil, publicPolicy, http.StatusNotImplemented},
@@ -169,5 +171,97 @@ func TestS3BucketStubWritesRequirePermission(t *testing.T) {
 				t.Fatalf("status=%d want 403", resp.StatusCode)
 			}
 		})
+	}
+}
+
+func putBucketCannedACL(t *testing.T, s *s3TestServer, name, canned string) (int, string) {
+	t.Helper()
+
+	req := s.sign(t, http.MethodPut, "/"+name, "acl=", nil)
+	req.Header.Set("x-amz-acl", canned)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode, string(body)
+}
+
+func bucketACLGrantsEveryone(t *testing.T, s *s3TestServer, name string) bool {
+	t.Helper()
+
+	resp := s.do(t, http.MethodGet, "/"+name, "acl=", nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return strings.Contains(string(body), allUsersGroupURI)
+}
+
+func TestS3BucketPublicReadACLTogglesThePublicFlag(t *testing.T) {
+	s := newS3TestServer(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "aclpub"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+
+	if bucketACLGrantsEveryone(t, s, "aclpub") {
+		t.Fatal("a new bucket grants READ to everyone")
+	}
+
+	if status, body := putBucketCannedACL(t, s, "aclpub", "public-read"); status != http.StatusOK {
+		t.Fatalf("public-read: %d %s", status, body)
+	}
+	if info, _ := bucket.GetBucket("aclpub"); info == nil || !info.Public {
+		t.Fatal("public-read did not make the bucket public")
+	}
+	if !bucketACLGrantsEveryone(t, s, "aclpub") {
+		t.Fatal("the ACL of a public bucket does not grant READ to everyone")
+	}
+
+	if status, body := putBucketCannedACL(t, s, "aclpub", "private"); status != http.StatusOK {
+		t.Fatalf("private: %d %s", status, body)
+	}
+	if info, _ := bucket.GetBucket("aclpub"); info == nil || info.Public {
+		t.Fatal("private did not make the bucket private again")
+	}
+}
+
+func TestS3BucketPublicReadACLNeedsAnAdminKey(t *testing.T) {
+	s := newS3TestServer(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "aclwriter"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+
+	writer, err := auth.CreateS3Key([]string{auth.PermRead, auth.PermWrite}, nil)
+	if err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	s.key = writer
+
+	if status, _ := putBucketCannedACL(t, s, "aclwriter", "public-read"); status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 for a key without admin", status)
+	}
+	if info, _ := bucket.GetBucket("aclwriter"); info == nil || info.Public {
+		t.Fatal("a key without admin made the bucket public")
+	}
+}
+
+func TestS3BucketPublicReadACLHonoursThePublicAccessBlock(t *testing.T) {
+	s := newS3TestServer(t)
+	if _, err := bucket.CreateBucket(&bucket.CreateBucketRequest{Name: "aclblock"}); err != nil {
+		t.Fatalf("bucket: %v", err)
+	}
+
+	body := []byte(`<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls></PublicAccessBlockConfiguration>`)
+	resp := s.do(t, http.MethodPut, "/aclblock", "publicAccessBlock=", body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put public access block: %d", resp.StatusCode)
+	}
+
+	if status, _ := putBucketCannedACL(t, s, "aclblock", "public-read"); status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 under BlockPublicAcls", status)
+	}
+	if info, _ := bucket.GetBucket("aclblock"); info == nil || info.Public {
+		t.Fatal("public-read bypassed the public access block")
 	}
 }

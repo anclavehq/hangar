@@ -17,6 +17,7 @@ type GranteeXML struct {
 	Type        string   `xml:"xsi:type,attr"`
 	ID          string   `xml:"ID,omitempty"`
 	DisplayName string   `xml:"DisplayName,omitempty"`
+	URI         string   `xml:"URI,omitempty"`
 }
 
 type GrantXML struct {
@@ -65,15 +66,37 @@ func defaultACL(c *fiber.Ctx) AccessControlPolicyXML {
 	}
 }
 
+const allUsersGroupURI = "http://acs.amazonaws.com/groups/global/AllUsers"
+
+type aclKind int
+
+const (
+	aclUnsupported aclKind = iota
+	aclPrivate
+	aclPublicRead
+)
+
+func bucketACL(c *fiber.Ctx, public bool) AccessControlPolicyXML {
+	policy := defaultACL(c)
+	if public {
+		policy.AccessControlList = append(policy.AccessControlList, GrantXML{
+			Grantee:    GranteeXML{XmlnsXSI: "http://www.w3.org/2001/XMLSchema-instance", Type: "Group", URI: allUsersGroupURI},
+			Permission: "READ",
+		})
+	}
+	return policy
+}
+
 func handleGetBucketACL(c *fiber.Ctx) error {
 	name := c.Params("bucket")
 	if !hasPerm(c, auth.PermRead) || !keyAllowsBucket(c, name) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
 	}
-	if _, err := bucket.GetBucket(name); err != nil {
+	info, err := bucket.GetBucket(name)
+	if err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	return writeXML(c, fiber.StatusOK, defaultACL(c))
+	return writeXML(c, fiber.StatusOK, bucketACL(c, info.Public))
 }
 
 func handlePutBucketACL(c *fiber.Ctx) error {
@@ -84,12 +107,29 @@ func handlePutBucketACL(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	private, err := isPrivateACLRequest(c)
+	kind, err := classifyACLRequest(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name)
 	}
-	if !private {
-		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name)
+
+	switch kind {
+	case aclPrivate:
+		if _, err := bucket.UpdatePublic(name, false); err != nil {
+			return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+		}
+	case aclPublicRead:
+		if !hasPerm(c, auth.PermAdmin) {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", "Making a bucket public needs an admin access key", "/"+name)
+		}
+		_, err := bucket.UpdatePublic(name, true)
+		if errors.Is(err, bucket.ErrPublicBucketBlocked) {
+			return writeError(c, fiber.StatusForbidden, "AccessDenied", "The public access block of the bucket forbids public ACLs", "/"+name)
+		}
+		if err != nil {
+			return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name)
+		}
+	default:
+		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private and public-read canned ACLs are supported on buckets", "/"+name)
 	}
 	return sendEmptyOK(c)
 }
@@ -115,11 +155,11 @@ func handlePutObjectACL(c *fiber.Ctx) error {
 	if _, err := bucket.GetBucket(name); err != nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
-	private, err := isPrivateACLRequest(c)
+	kind, err := classifyACLRequest(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name+"/"+key)
 	}
-	if !private {
+	if kind != aclPrivate {
 		return writeError(c, fiber.StatusNotImplemented, "NotImplemented", "only the private canned ACL is supported", "/"+name+"/"+key)
 	}
 	return sendEmptyOK(c)
@@ -277,24 +317,36 @@ func handlePutBucketRequestPayment(c *fiber.Ctx) error {
 	return sendEmptyOK(c)
 }
 
-func isPrivateACLRequest(c *fiber.Ctx) (bool, error) {
+func classifyACLRequest(c *fiber.Ctx) (aclKind, error) {
 	for k := range c.Request().Header.All() {
 		if strings.HasPrefix(strings.ToLower(string(k)), "x-amz-grant-") {
-			return false, nil
+			return aclUnsupported, nil
 		}
 	}
 
 	canned := strings.TrimSpace(c.Get("x-amz-acl"))
 	body, err := readControlBody(c)
 	if err != nil {
-		return false, err
+		return aclUnsupported, err
 	}
 
 	if canned != "" {
-		return canned == "private" && len(bytes.TrimSpace(body)) == 0, nil
+		if len(bytes.TrimSpace(body)) != 0 {
+			return aclUnsupported, nil
+		}
+		switch canned {
+		case "private":
+			return aclPrivate, nil
+		case "public-read":
+			return aclPublicRead, nil
+		}
+		return aclUnsupported, nil
 	}
 
-	return isOwnerFullControlPolicy(body, currentKey(c)), nil
+	if isOwnerFullControlPolicy(body, currentKey(c)) {
+		return aclPrivate, nil
+	}
+	return aclUnsupported, nil
 }
 
 type aclPolicyInputXML struct {
