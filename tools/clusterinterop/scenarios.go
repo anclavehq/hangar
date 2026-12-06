@@ -1545,6 +1545,182 @@ func runScenarioZoneSpread() {
 	fmt.Printf("ZONE-SPREAD OK (zone B killed, all %d objects reconstructed from zones A+C)\n", N)
 }
 
+func runScenarioAntiEntropyReplicas() {
+	h := newHarness("aereplicas")
+	defer h.cleanup()
+	seed := []string{fmt.Sprintf("127.0.0.1:%d", h.port(20))}
+	h.addNode("a", h.port(0), h.port(10), h.port(20), nil)
+	h.addNode("b", h.port(1), h.port(11), h.port(21), seed)
+	h.addNode("c", h.port(2), h.port(12), h.port(22), seed)
+	for _, id := range []string{"a", "b", "c"} {
+		h.start(id)
+		h.waitReady(id, 5*time.Second)
+	}
+	h.waitConverge("a", 3, 10*time.Second)
+	h.createBucket("a", "testbucket")
+	ak, sk := h.createS3Key("a")
+	time.Sleep(500 * time.Millisecond)
+
+	h.stop("b")
+	time.Sleep(1500 * time.Millisecond)
+
+	a := h.s3Client("a", ak, sk)
+	payloads := map[string][]byte{}
+	for i := 0; i < 16; i++ {
+		key := fmt.Sprintf("aereplicas/o%d.bin", i)
+		body := make([]byte, 256*1024)
+		_, _ = rand.Read(body)
+		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
+			log.Fatalf("put %s while b is down: %v", key, err)
+		}
+		payloads[key] = body
+	}
+	written := chunkReplicaCounts(h, "a", "b", "c")
+	if len(written) == 0 {
+		log.Fatal("no chunk files written while b was down")
+	}
+	assertMinReplicas(written, 2, "after writes with b down")
+
+	h.start("b")
+	h.waitReady("b", 5*time.Second)
+	h.waitConverge("a", 3, 10*time.Second)
+	h.waitConverge("c", 3, 10*time.Second)
+
+	for _, id := range []string{"c", "a"} {
+		fmt.Printf("AE result on %s: %s\n", id, runAntiEntropy(h, id))
+	}
+	assertMinReplicas(chunkReplicaCounts(h, "a", "b", "c"), 2, "after anti-entropy on the non-owners")
+
+	fmt.Printf("AE result on b: %s\n", runAntiEntropy(h, "b"))
+	final := chunkReplicaCounts(h, "a", "b", "c")
+	assertMinReplicas(final, 2, "after anti-entropy on every node")
+
+	for _, id := range []string{"a", "b", "c"} {
+		cli := h.s3Client(id, ak, sk)
+		for key, want := range payloads {
+			got, err := cli.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
+			if err != nil {
+				log.Fatalf("get %s from %s: %v", key, id, err)
+			}
+			body, _ := io.ReadAll(got.Body)
+			got.Body.Close()
+			if !bytes.Equal(body, want) {
+				log.Fatalf("%s body mismatch on %s", key, id)
+			}
+		}
+	}
+	fmt.Printf("AE-REPLICAS OK (%d chunks keep at least 2 copies after b rejoined and anti-entropy ran on every node)\n", len(final))
+}
+
+func runAntiEntropy(h *clusterHarness, id string) string {
+	resp, err := http.Post(h.adminURL(id)+"/admin/cluster/anti-entropy/run", "application/json", nil)
+	if err != nil {
+		log.Fatalf("trigger AE on %s: %v", id, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		log.Fatalf("AE on %s: status %d: %s", id, resp.StatusCode, body)
+	}
+	return strings.TrimSpace(string(body))
+}
+
+func chunkReplicaCounts(h *clusterHarness, ids ...string) map[string]int {
+	counts := map[string]int{}
+	for _, id := range ids {
+		_ = filepath.Walk(filepath.Join(h.nodes[id].dataDir, "chunks"), func(path string, info os.FileInfo, err error) error {
+			if err != nil || info == nil || info.IsDir() || strings.HasPrefix(info.Name(), ".") {
+				return nil
+			}
+			counts[info.Name()]++
+			return nil
+		})
+	}
+	return counts
+}
+
+func assertMinReplicas(counts map[string]int, want int, stage string) {
+	short := 0
+	for chunk, n := range counts {
+		if n < want {
+			short++
+			fmt.Printf("chunk %s has %d copies %s\n", chunk, n, stage)
+		}
+	}
+	if short > 0 {
+		log.Fatalf("%d/%d chunks below %d copies %s", short, len(counts), want, stage)
+	}
+}
+
+func runScenarioMultipartCleanup() {
+	h := newHarness("mpucleanup")
+	defer h.cleanup()
+	h.addNode("a", h.port(0), h.port(10), h.port(20), nil)
+	h.addNode("b", h.port(1), h.port(11), h.port(21), []string{fmt.Sprintf("127.0.0.1:%d", h.port(20))})
+	h.start("a")
+	h.waitReady("a", 5*time.Second)
+	h.start("b")
+	h.waitReady("b", 5*time.Second)
+	h.waitConverge("a", 2, 5*time.Second)
+	h.createBucket("a", "testbucket")
+	ak, sk := h.createS3Key("a")
+	time.Sleep(500 * time.Millisecond)
+
+	a := h.s3Client("a", ak, sk)
+	b := h.s3Client("b", ak, sk)
+	ctx := context.Background()
+
+	completed, err := a.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin")})
+	if err != nil {
+		log.Fatalf("init completed upload: %v", err)
+	}
+	part := make([]byte, 64*1024)
+	_, _ = rand.Read(part)
+	up, err := a.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin"), UploadId: completed.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(part)})
+	if err != nil {
+		log.Fatalf("upload part: %v", err)
+	}
+
+	aborted, err := a.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin")})
+	if err != nil {
+		log.Fatalf("init aborted upload: %v", err)
+	}
+	if _, err := a.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin"), UploadId: aborted.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(part)}); err != nil {
+		log.Fatalf("upload aborted part: %v", err)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	if n := countUploads(b); n != 2 {
+		log.Fatalf("b lists %d uploads before cleanup, want 2", n)
+	}
+
+	if _, err := a.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin"), UploadId: completed.UploadId,
+		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: []s3types.CompletedPart{{PartNumber: aws.Int32(1), ETag: up.ETag}}},
+	}); err != nil {
+		log.Fatalf("complete: %v", err)
+	}
+	if _, err := a.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin"), UploadId: aborted.UploadId}); err != nil {
+		log.Fatalf("abort: %v", err)
+	}
+
+	time.Sleep(1 * time.Second)
+	for id, cli := range map[string]*s3.Client{"a": a, "b": b} {
+		if n := countUploads(cli); n != 0 {
+			log.Fatalf("%s still lists %d uploads after complete and abort on a", id, n)
+		}
+	}
+	fmt.Println("MPU-CLEANUP OK (completed and aborted uploads gone from both nodes)")
+}
+
+func countUploads(cli *s3.Client) int {
+	out, err := cli.ListMultipartUploads(context.Background(), &s3.ListMultipartUploadsInput{Bucket: aws.String("testbucket")})
+	if err != nil {
+		log.Fatalf("list uploads: %v", err)
+	}
+	return len(out.Uploads)
+}
+
 func dispatchScenario(name string) {
 	switch name {
 	case "basic":
@@ -1585,8 +1761,12 @@ func dispatchScenario(name string) {
 		runScenarioEC6Plus3()
 	case "zone-spread":
 		runScenarioZoneSpread()
+	case "ae-replicas":
+		runScenarioAntiEntropyReplicas()
+	case "mpu-cleanup":
+		runScenarioMultipartCleanup()
 	case "all":
-		for _, s := range []string{"basic", "concurrent", "drain", "add-remove", "seed-failover", "wrong-secret", "anti-entropy", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "long-run"} {
+		for _, s := range []string{"basic", "concurrent", "drain", "add-remove", "seed-failover", "wrong-secret", "anti-entropy", "ae-replicas", "mpu-cleanup", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "long-run"} {
 			fmt.Printf("\n==== SCENARIO: %s ====\n", s)
 			dispatchScenario(s)
 			time.Sleep(2 * time.Second)
