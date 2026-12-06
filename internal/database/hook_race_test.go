@@ -30,6 +30,9 @@ func TestPebbleDBHookConcurrentSwap(t *testing.T) {
 		{name: "batch", write: func(db *PebbleDB, i int) error {
 			return db.ApplyBatch([]BatchOp{{Key: []byte(fmt.Sprintf("k%d", i)), Value: []byte("v")}})
 		}},
+		{name: "delete batch", write: func(db *PebbleDB, i int) error {
+			return db.DeleteBatch([][]byte{[]byte(fmt.Sprintf("k%d", i))})
+		}},
 	}
 
 	for _, tc := range tests {
