@@ -318,6 +318,15 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	for _, k := range keys {
 		invalidateCachedRecord(k)
 	}
+
+	hook := p.currentHook()
+	if hook == nil {
+		return nil
+	}
+
+	for _, k := range keys {
+		hook.OnDelete(k)
+	}
 	return nil
 }
 
