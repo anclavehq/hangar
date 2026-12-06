@@ -5,7 +5,16 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
-## v0.17.1 (2026-12-07)
+## v0.17.2 (2026-12-06)
+
+### Fixed
+
+- Deleting a bucket with many objects with `--force` no longer floods the other nodes: cluster-wide records are sent to each node in order, one at a time, so every delete reaches the other nodes and other cluster traffic is not stalled for seconds. A delete can no longer reach a node after a later write of the same record. A node that falls more than 65,536 changes behind misses the excess, with a warning in the log, until it restarts and pulls a full copy.
+- Cluster anti-entropy no longer drops a chunk copy from a draining node while an owner is down: the node keeps its copy until enough owners are up to hold every replica.
+- With erasure coding, anti-entropy no longer re-encodes and re-sends every shard of a chunk written before erasure coding on each pass while a shard owner is down. It sends only the missing shards, skips owners that are down, and keeps the whole chunk until every shard is placed.
+- A node acknowledges a layout change from a peer right away and fetches the new layout in the background, instead of holding the peer's connection for up to 5 seconds. A local copy of a layout that fails its signature check is replaced with the copy from a peer instead of blocking every catch-up.
+
+## v0.17.1 (2026-12-06)
 
 ### Fixed
 
