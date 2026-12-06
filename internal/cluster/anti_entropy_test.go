@@ -1,8 +1,11 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,4 +91,82 @@ func TestRunAntiEntropyOrphanDetection(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	_ = stats
+}
+
+func TestRunAntiEntropyHandsOffBeforeDroppingANonOwnedChunk(t *testing.T) {
+	tests := []struct {
+		name          string
+		secondOwnerUp bool
+		wantLocalKept bool
+	}{
+		{name: "missing owner receives the chunk first", secondOwnerUp: true, wantLocalKept: false},
+		{name: "unreachable owner keeps the local copy", secondOwnerUp: false, wantLocalKept: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := testSecret(0x17)
+			rt := startTestRuntime(t, "self", secret)
+			holder := startFakePeer(t, "peer-a", secret)
+			missing := startFakePeer(t, "peer-b", secret)
+
+			missingAddr := missing.addr
+			if !tt.secondOwnerUp {
+				missingAddr = freeAddrRuntime(t)
+			}
+			layout := signedLayout(secret, 2,
+				LayoutNode{ID: "self", Addr: rt.Addr()},
+				LayoutNode{ID: holder.id, Addr: holder.addr},
+				LayoutNode{ID: missing.id, Addr: missingAddr},
+			)
+			if err := rt.Cluster.AdoptLayout(layout); err != nil {
+				t.Fatalf("adopt layout: %v", err)
+			}
+			markPeersActive(rt, holder, missing)
+
+			hash, payload := chunkOwnedByPeersOnly(t, rt)
+			if err := holder.PutChunk(hash, payload); err != nil {
+				t.Fatalf("seed holder: %v", err)
+			}
+			if err := (storage.LocalChunkStore{}).PutRaw(hash, payload); err != nil {
+				t.Fatalf("seed local copy: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if _, err := rt.RunAntiEntropy(ctx); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+
+			kept, err := (storage.LocalChunkStore{}).Exists(hash)
+			if err != nil {
+				t.Fatalf("exists: %v", err)
+			}
+			if kept != tt.wantLocalKept {
+				t.Fatalf("local copy kept=%v want %v", kept, tt.wantLocalKept)
+			}
+			if !tt.secondOwnerUp {
+				return
+			}
+			got, ok := missing.chunk(hash)
+			if !ok {
+				t.Fatal("owner that lacked the chunk never received it")
+			}
+			if !bytes.Equal(got, payload) {
+				t.Fatal("owner received different bytes")
+			}
+		})
+	}
+}
+
+func chunkOwnedByPeersOnly(t *testing.T, rt *Runtime) (string, []byte) {
+	t.Helper()
+	for i := 0; i < 1000; i++ {
+		hash, payload := v3ChunkPayload([]byte(fmt.Sprintf("chunk handed off by a non-owner %d", i)))
+		if !slices.Contains(rt.Cluster.ChunkOwners(hash, chunkRF), rt.Cluster.Self()) {
+			return hash, payload
+		}
+	}
+	t.Fatal("no chunk found outside the local node's ownership")
+	return "", nil
 }
