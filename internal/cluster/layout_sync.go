@@ -17,15 +17,26 @@ func (r *Runtime) catchUpLayout(ctx context.Context, version uint64, peers []Nod
 		return nil
 	}
 
-	l, err := GetLayout(version)
-	if errors.Is(err, ErrLayoutNotFound) {
-		l, err = r.fetchLayout(ctx, version, peers)
-	}
-	if err != nil {
+	local, err := GetLayout(version)
+	switch {
+	case err == nil:
+		err = r.Cluster.AdoptLayout(local)
+		if !errors.Is(err, ErrLayoutSignature) {
+			return wrapAdoptError(version, err)
+		}
+	case !errors.Is(err, ErrLayoutNotFound):
 		return fmt.Errorf("catch up to layout v%d: %w", version, err)
 	}
 
-	if err := r.Cluster.AdoptLayout(l); err != nil {
+	fetched, err := r.fetchLayout(ctx, version, peers)
+	if err != nil {
+		return fmt.Errorf("catch up to layout v%d: %w", version, err)
+	}
+	return wrapAdoptError(version, r.Cluster.AdoptLayout(fetched))
+}
+
+func wrapAdoptError(version uint64, err error) error {
+	if err != nil {
 		return fmt.Errorf("adopt layout v%d: %w", version, err)
 	}
 	return nil
@@ -65,6 +76,10 @@ func (r *Runtime) fetchLayout(ctx context.Context, version uint64, peers []NodeI
 }
 
 func (r *Runtime) onPeerLayoutAhead(peer NodeID, version uint64) {
+	r.catchUpLayoutInBackground(version, []NodeID{peer})
+}
+
+func (r *Runtime) catchUpLayoutInBackground(version uint64, peers []NodeID) {
 	if r.ctx == nil || r.ctx.Err() != nil {
 		return
 	}
@@ -79,7 +94,7 @@ func (r *Runtime) onPeerLayoutAhead(peer NodeID, version uint64) {
 
 		ctx, cancel := context.WithTimeout(r.ctx, layoutFetchTimeout)
 		defer cancel()
-		_ = r.catchUpLayout(ctx, version, []NodeID{peer})
+		_ = r.catchUpLayout(ctx, version, peers)
 	}()
 }
 
