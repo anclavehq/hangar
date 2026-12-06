@@ -269,6 +269,7 @@ type ChunkRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Hash          string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
 	ShardIdx      int32                  `protobuf:"varint,2,opt,name=shard_idx,json=shardIdx,proto3" json:"shard_idx,omitempty"`
+	Touch         bool                   `protobuf:"varint,3,opt,name=touch,proto3" json:"touch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -315,6 +316,13 @@ func (x *ChunkRef) GetShardIdx() int32 {
 		return x.ShardIdx
 	}
 	return 0
+}
+
+func (x *ChunkRef) GetTouch() bool {
+	if x != nil {
+		return x.Touch
+	}
+	return false
 }
 
 type ChunkPresence struct {
@@ -2044,10 +2052,11 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\x0egc_leader_hint\x18\x05 \x01(\tR\fgcLeaderHint\x12\x0e\n" +
 	"\x02ts\x18\x06 \x01(\x03R\x02ts\x12\x1d\n" +
 	"\n" +
-	"load_score\x18\a \x01(\x04R\tloadScore\";\n" +
+	"load_score\x18\a \x01(\x04R\tloadScore\"Q\n" +
 	"\bChunkRef\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x1b\n" +
-	"\tshard_idx\x18\x02 \x01(\x05R\bshardIdx\"Z\n" +
+	"\tshard_idx\x18\x02 \x01(\x05R\bshardIdx\x12\x14\n" +
+	"\x05touch\x18\x03 \x01(\bR\x05touch\"Z\n" +
 	"\rChunkPresence\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x1b\n" +
 	"\tshard_idx\x18\x02 \x01(\x05R\bshardIdx\x12\x18\n" +

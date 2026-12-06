@@ -147,7 +147,8 @@ The fingerprints identify each secret without revealing it.
 | Event | What happens |
 |---|---|
 | A node stops answering | After three missed heartbeats (1.5 s by default) it is `down`. New replicated data and metadata go to other nodes. Reads use the other copy, or rebuild from `k` shards under erasure coding. |
-| An erasure-coded write while nodes are down | It succeeds if at least `k` shards are stored. The node that owns a missing shard rebuilds it in its next anti-entropy pass. |
+| A replicated write while a node is down | Before the node is marked `down`, a write that needs it fails with `503 ServiceUnavailable` and the client retries. Once it is `down`, its share goes to the next node. On a two-node cluster, writes keep failing until the node returns. |
+| An erasure-coded write while nodes are down | It succeeds if `k + 1` shards are stored (all of them when `m` is 1), otherwise it fails with `503 ServiceUnavailable`. The node that owns a missing shard rebuilds it in its next anti-entropy pass. |
 | The node comes back | It replays the metadata writes it missed, within the [limits](/docs/cluster/overview/#limits). Missing copies return with the next anti-entropy pass; start one by hand to speed it up. |
 | The node running scheduled jobs goes down | The active node with the next lowest id takes over the scheduled scrub and lifecycle. |
 

@@ -90,6 +90,10 @@ func (p *fakePeer) HasChunk(hash string) (bool, error) {
 	return ok, nil
 }
 
+func (p *fakePeer) TouchChunk(hash string) (bool, error) {
+	return p.HasChunk(hash)
+}
+
 func (p *fakePeer) DeleteChunkReplica(hash string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

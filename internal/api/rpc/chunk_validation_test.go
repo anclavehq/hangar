@@ -29,6 +29,11 @@ func (r *recordingChunks) HasChunk(hash string) (bool, error) {
 	return true, nil
 }
 
+func (r *recordingChunks) TouchChunk(hash string) (bool, error) {
+	r.touched = append(r.touched, hash)
+	return true, nil
+}
+
 func (r *recordingChunks) DeleteChunkReplica(hash string) error {
 	r.touched = append(r.touched, hash)
 	return nil
@@ -109,6 +114,11 @@ func TestChunkRPCsRejectInvalidHashes(t *testing.T) {
 			_, hasErr := s.HasChunk(context.Background(), &ChunkRef{Hash: tc.hash})
 			if (hasErr == nil) != tc.valid {
 				t.Errorf("HasChunk err=%v want valid=%v", hasErr, tc.valid)
+			}
+
+			_, touchErr := s.HasChunk(context.Background(), &ChunkRef{Hash: tc.hash, Touch: true})
+			if (touchErr == nil) != tc.valid {
+				t.Errorf("HasChunk with touch err=%v want valid=%v", touchErr, tc.valid)
 			}
 
 			_, batchErr := s.HasChunks(context.Background(), &ChunkRefBatch{Refs: []*ChunkRef{{Hash: tc.hash}}})

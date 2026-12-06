@@ -5,6 +5,16 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## v0.18.0 (unreleased)
+
+### Breaking
+
+- Cluster mode acknowledges an upload only once its data survives one more failure: two copies of each replicated chunk, written to both nodes in parallel, or `k + 1` shards of an erasure-coded chunk (all `k + m` when `m` is 1). It used to return after one copy or `k` shards, so losing the node that held them lost the upload. An upload that reuses a chunk already stored first rewrites its missing copies or shards. When the cluster cannot store enough, the upload fails with `503 ServiceUnavailable`, which S3 clients retry. A two-node cluster with one node down now refuses uploads until the node returns, and an erasure-coded cluster refuses them once more than `m - 1` of a chunk's nodes are down; reads keep working in both cases. See [How data is protected](/docs/cluster/overview/#how-data-is-protected).
+
+### Fixes
+
+- A browser upload (`POST` with a form) that fails because too few drives are online answers `503 ServiceUnavailable` instead of `500 InternalError`, like `PutObject`.
+
 ## v0.17.2 (2026-12-06)
 
 ### Fixed

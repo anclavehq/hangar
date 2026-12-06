@@ -97,6 +97,13 @@ type remoteChunkSink struct {
 	store ChunkStore
 }
 
+// quorumChunkStore is a distributed store that can bring a chunk it already holds back to its
+// write quorum, so deduplicating against an under-replicated chunk never acknowledges an object
+// below quorum.
+type quorumChunkStore interface {
+	Reuse(hash string) error
+}
+
 func (s remoteChunkSink) open(id string) (io.ReadCloser, error) {
 	exists, err := s.store.Exists(id)
 	if err != nil {
@@ -108,8 +115,12 @@ func (s remoteChunkSink) open(id string) (io.ReadCloser, error) {
 	return s.store.OpenRaw(id)
 }
 
-func (remoteChunkSink) reuse(string, []byte) error {
-	return nil
+func (s remoteChunkSink) reuse(id string, _ []byte) error {
+	store, ok := s.store.(quorumChunkStore)
+	if !ok {
+		return nil
+	}
+	return store.Reuse(id)
 }
 
 func (s remoteChunkSink) put(id string, payload []byte, release func()) error {

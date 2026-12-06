@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 
@@ -145,6 +146,42 @@ func TestLocalChunkStoreRoundtrip(t *testing.T) {
 	ok, _ = c.Exists(hash)
 	if ok {
 		t.Fatalf("still exists")
+	}
+}
+
+func TestLocalChunkStoreTouchRefreshesModTime(t *testing.T) {
+	setupStoresTest(t)
+
+	c := LocalChunkStore{}
+	hash := "0000000000000000000000000000000000000000000000000000000000000002"
+
+	present, err := c.Touch(hash)
+	if err != nil || present {
+		t.Fatalf("touch absent chunk: present=%v err=%v", present, err)
+	}
+
+	if err := c.PutRaw(hash, []byte("payload")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	path, err := localChunkPath(hash)
+	if err != nil {
+		t.Fatalf("path: %v", err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatalf("age chunk: %v", err)
+	}
+
+	present, err = c.Touch(hash)
+	if err != nil || !present {
+		t.Fatalf("touch stored chunk: present=%v err=%v", present, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if time.Since(info.ModTime()) > time.Hour {
+		t.Fatalf("mtime not refreshed: %v", info.ModTime())
 	}
 }
 
