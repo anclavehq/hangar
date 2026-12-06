@@ -102,6 +102,7 @@ export default defineConfig({
             page("Reverse proxy and TLS", "deploy/tls"),
             page("FIPS 140 mode", "deploy/fips"),
             page("Verify a release", "deploy/verify"),
+            page("Upgrading to 0.17", "deploy/upgrade-0-17"),
             page("Upgrading to 0.16", "deploy/upgrade"),
           ],
         },
