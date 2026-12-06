@@ -10,6 +10,7 @@ Each section lists the features and fixes of one release, newest first. Release 
 ### Fixed
 
 - Cluster anti-entropy no longer leaves a chunk with a single copy: a node that holds a chunk it does not own first sends it to every owner that lacks it, and deletes its copy only once all owners have it. With erasure coding, a chunk written before erasure coding is kept whole until every shard, parity included, is placed.
+- A node no longer misses or rolls back a layout change: it adopts only a newer layout, fetches a layout it was told about but did not receive, picks up a newer layout from a peer's heartbeat, and applies the layout it pulls when it starts.
 
 ## v0.17.0 (2026-12-06)
 

@@ -180,6 +180,9 @@ func UnmarshalLayout(raw []byte) (*Layout, error) {
 }
 
 func (c *Cluster) ApplyLayout(l *Layout) error {
+	c.adoptMu.Lock()
+	defer c.adoptMu.Unlock()
+
 	if err := ApplyLayout(l, c.cfg.Secret); err != nil {
 		return err
 	}
@@ -224,6 +227,13 @@ func (c *Cluster) AdoptLayout(l *Layout) error {
 		return err
 	}
 
+	c.adoptMu.Lock()
+	defer c.adoptMu.Unlock()
+
+	if l.Version <= c.LayoutVersion() {
+		return nil
+	}
+
 	if err := persistLayoutVersion(l); err != nil {
 		return err
 	}
@@ -247,6 +257,12 @@ func (c *Cluster) AdoptLayout(l *Layout) error {
 func (c *Cluster) SetLayoutCallback(fn func()) {
 	c.mu.Lock()
 	c.layoutCB = fn
+	c.mu.Unlock()
+}
+
+func (c *Cluster) SetLayoutBehindCallback(fn func(peer NodeID, version uint64)) {
+	c.mu.Lock()
+	c.layoutBehindCB = fn
 	c.mu.Unlock()
 }
 
@@ -307,6 +323,9 @@ func (c *Cluster) Layout() *Layout {
 }
 
 func (c *Cluster) LoadLayout() error {
+	c.adoptMu.Lock()
+	defer c.adoptMu.Unlock()
+
 	l, err := CurrentLayout()
 	if err != nil {
 		if errors.Is(err, ErrLayoutNotFound) {

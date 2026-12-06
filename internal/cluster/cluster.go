@@ -207,6 +207,9 @@ type Cluster struct {
 	layout   *Layout
 	layoutCB func()
 
+	layoutBehindCB func(peer NodeID, version uint64)
+	adoptMu        sync.Mutex
+
 	replay *replayGuard
 }
 
@@ -382,8 +385,6 @@ func (c *Cluster) OnHeartbeat(h *rpc.Heartbeat) {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	state, ok := c.view.Nodes[id]
 	if !ok {
 		state = NodeState{ID: id}
@@ -394,6 +395,14 @@ func (c *Cluster) OnHeartbeat(h *rpc.Heartbeat) {
 		state.Generation = h.Generation
 	}
 	c.view.Upsert(state)
+
+	behind := h.LayoutVersion > c.layoutV
+	onBehind := c.layoutBehindCB
+	c.mu.Unlock()
+
+	if behind && onBehind != nil {
+		onBehind(id, h.LayoutVersion)
+	}
 }
 
 func (c *Cluster) markStale(now time.Time) {

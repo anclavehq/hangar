@@ -39,6 +39,8 @@ type Runtime struct {
 	rebalanceRunning  atomic.Bool
 	rebalanceCount    atomic.Uint64
 	rebalanceDisabled atomic.Bool
+
+	layoutPullRunning atomic.Bool
 }
 
 func Start(ctx context.Context, cfg Config) (*Runtime, error) {
@@ -97,6 +99,7 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 		rt.reconcilePeers()
 		rt.triggerEagerRebalance()
 	})
+	cl.SetLayoutBehindCallback(rt.onPeerLayoutAhead)
 
 	if db := database.LocalStore(); db != nil {
 		db.SetHook(newKVReplicator(cl, pool))
@@ -311,7 +314,7 @@ func (r *Runtime) BootstrapPeerSync(ctx context.Context, attempts int, delay tim
 			if id == r.Cluster.Self() || ns.Status != StatusActive {
 				continue
 			}
-			count, err := PullBulkSyncFrom(ctx, r.Pool, id)
+			count, err := r.PullBulkSyncFrom(ctx, id)
 			if err == nil {
 				return count, nil
 			}
