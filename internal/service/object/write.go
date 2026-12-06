@@ -23,14 +23,22 @@ var ErrPreconditionFailed = errors.New("precondition failed")
 
 var objectKeyLocks [objectKeyLockStripes]sync.Mutex
 
-func lockObjectKey(bucketName, key string) func() {
+func lockObjectKey(bucketName, key string) (func(), error) {
+	unlockCluster, err := storage.LockObjectKey(bucketName, key)
+	if err != nil {
+		return nil, err
+	}
+
 	h := fnv.New32a()
 	h.Write([]byte(bucketName))
 	h.Write([]byte{0})
 	h.Write([]byte(key))
 	mu := &objectKeyLocks[h.Sum32()%objectKeyLockStripes]
 	mu.Lock()
-	return mu.Unlock
+	return func() {
+		mu.Unlock()
+		unlockCluster()
+	}, nil
 }
 
 // AwaitInflightCommits returns once every object commit that started before the call has finished,
@@ -84,7 +92,10 @@ type objectWrite struct {
 }
 
 func commitObjectWrite(w objectWrite) error {
-	unlock := lockObjectKey(w.bucket, w.object.Key)
+	unlock, err := lockObjectKey(w.bucket, w.object.Key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 
 	info, err := refreshEventSettings(w.bucket, w.info)

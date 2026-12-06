@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/anclavehq/hangar/internal/config"
-	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/object"
@@ -70,7 +69,16 @@ func writeError(c *fiber.Ctx, status int, code, message, resource string) error 
 // drivesUnavailable covers both halves of a write: the drives for the chunks and the metadata
 // copies that record the object.
 func drivesUnavailable(err error) bool {
-	return errors.Is(err, object.ErrDrivesUnavailable) || errors.Is(err, database.ErrNoMetadataCopy)
+	return object.Unavailable(err)
+}
+
+// writeObjectLookupError answers a failed object lookup: 503 when too few nodes or drives could
+// answer, so clients retry instead of taking the object for deleted, and 404 otherwise.
+func writeObjectLookupError(c *fiber.Ctx, err error, message, resource string) error {
+	if drivesUnavailable(err) {
+		return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough nodes are online to read the object.", resource)
+	}
+	return writeError(c, fiber.StatusNotFound, "NoSuchKey", message, resource)
 }
 
 func formatS3Time(unixMilli int64) string {
@@ -1264,7 +1272,7 @@ func handleGetObject(c *fiber.Ctx) error {
 		m, err = object.GetMetadata(name, key)
 	}
 	if err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 	}
 
 	if m.IsDeleteMarker {

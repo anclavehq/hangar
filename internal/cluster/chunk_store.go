@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,33 +23,16 @@ const (
 type ClusteredChunkStore struct {
 	cl   *Cluster
 	pool *ConnPool
-	ec   *ec.Encoder
 
 	local storage.LocalChunkStore
 }
 
 func NewClusteredChunkStore(cl *Cluster, pool *ConnPool) *ClusteredChunkStore {
-	cs := &ClusteredChunkStore{cl: cl, pool: pool}
-	if cl.ECEnabled() {
-		if enc, err := ec.NewEncoder(cl.ECData(), cl.ECParity()); err == nil {
-			cs.ec = enc
-		}
-	}
-	return cs
+	return &ClusteredChunkStore{cl: cl, pool: pool}
 }
 
-func (s *ClusteredChunkStore) replicationFactor() int {
-	if s.ec != nil {
-		return s.ec.Total()
-	}
-	return chunkRF
-}
-
-func (s *ClusteredChunkStore) owners(hash string) []NodeID {
-	if s.ec != nil {
-		return s.ownersOrSelf(s.cl.ChunkOwnersStable(hash, s.replicationFactor()))
-	}
-	return s.replicatedOwners(hash)
+func (s *ClusteredChunkStore) shardOwners(geometry ECGeometry, hash string) []NodeID {
+	return s.ownersOrSelf(s.cl.ChunkOwnersStable(hash, geometry.Total()))
 }
 
 func (s *ClusteredChunkStore) replicatedOwners(hash string) []NodeID {
@@ -71,8 +55,8 @@ func (s *ClusteredChunkStore) replicatedWriteQuorum() int {
 
 // erasureCodedWriteQuorum keeps one shard beyond the minimum needed to decode, the same rule as
 // the single-node drive set, so a single later failure cannot lose an acknowledged write.
-func (s *ClusteredChunkStore) erasureCodedWriteQuorum() int {
-	return min(s.ec.Data()+1, s.ec.Total())
+func erasureCodedWriteQuorum(enc *ec.Encoder) int {
+	return min(enc.Data()+1, enc.Total())
 }
 
 type chunkPlacement struct {
@@ -82,11 +66,11 @@ type chunkPlacement struct {
 }
 
 func (s *ClusteredChunkStore) PutRaw(hash string, payload []byte) error {
-	if s.ec != nil {
-		return s.putErasureCoded(hash, payload)
+	if geometry := s.cl.Geometry(); geometry.Enabled() {
+		return s.putErasureCoded(geometry, hash, payload)
 	}
 
-	owners := s.owners(hash)
+	owners := s.replicatedOwners(hash)
 	required := s.replicatedWriteQuorum()
 	if len(owners) < required {
 		return quorumError(hash, len(owners), required, nil)
@@ -101,23 +85,35 @@ func (s *ClusteredChunkStore) PutRaw(hash string, payload []byte) error {
 	return quorumError(hash, stored, required, err)
 }
 
-func (s *ClusteredChunkStore) putErasureCoded(hash string, payload []byte) error {
-	owners := s.owners(hash)
-	if len(owners) < s.ec.Total() {
-		return fmt.Errorf("cluster: ec needs %d owners, have %d", s.ec.Total(), len(owners))
+func (s *ClusteredChunkStore) putErasureCoded(geometry ECGeometry, hash string, payload []byte) error {
+	enc, owners, err := s.erasureCodedTargets(geometry, hash)
+	if err != nil {
+		return err
 	}
-	shards, err := s.ec.Encode(payload)
+	shards, err := enc.Encode(payload)
 	if err != nil {
 		return err
 	}
 
 	placements := make([]chunkPlacement, len(shards))
 	for i, shard := range shards {
-		placements[i] = chunkPlacement{owner: owners[i], key: ec.ShardKey(hash, i), payload: shard}
+		placements[i] = chunkPlacement{owner: owners[i], key: s.cl.shardKey(geometry, hash, i), payload: shard}
 	}
 
 	stored, err := s.putAll(placements)
-	return quorumError(hash, stored, s.erasureCodedWriteQuorum(), err)
+	return quorumError(hash, stored, erasureCodedWriteQuorum(enc), err)
+}
+
+func (s *ClusteredChunkStore) erasureCodedTargets(geometry ECGeometry, hash string) (*ec.Encoder, []NodeID, error) {
+	enc, err := encoderFor(geometry)
+	if err != nil {
+		return nil, nil, err
+	}
+	owners := s.shardOwners(geometry, hash)
+	if len(owners) < enc.Total() {
+		return nil, nil, fmt.Errorf("cluster: erasure coding %s needs %d owners, have %d", geometry, enc.Total(), len(owners))
+	}
+	return enc, owners, nil
 }
 
 func (s *ClusteredChunkStore) putAll(placements []chunkPlacement) (int, error) {
@@ -159,8 +155,8 @@ func quorumError(hash string, stored, required int, cause error) error {
 // the copies or shards its owners lack, and refreshes the mtime of every copy it finds so the
 // chunk counts as recently written for garbage collection.
 func (s *ClusteredChunkStore) Reuse(hash string) error {
-	if s.ec != nil {
-		return s.reuseErasureCoded(hash)
+	if geometry := s.cl.Geometry(); geometry.Enabled() {
+		return s.reuseErasureCoded(geometry, hash)
 	}
 	return s.reuseReplicated(hash)
 }
@@ -186,18 +182,18 @@ func (s *ClusteredChunkStore) reuseReplicated(hash string) error {
 	})
 }
 
-func (s *ClusteredChunkStore) reuseErasureCoded(hash string) error {
-	owners := s.owners(hash)
-	if len(owners) < s.ec.Total() {
-		return fmt.Errorf("cluster: ec needs %d owners, have %d", s.ec.Total(), len(owners))
+func (s *ClusteredChunkStore) reuseErasureCoded(geometry ECGeometry, hash string) error {
+	enc, owners, err := s.erasureCodedTargets(geometry, hash)
+	if err != nil {
+		return err
 	}
 
-	placements := make([]chunkPlacement, s.ec.Total())
+	placements := make([]chunkPlacement, enc.Total())
 	for i := range placements {
-		placements[i] = chunkPlacement{owner: owners[i], key: ec.ShardKey(hash, i)}
+		placements[i] = chunkPlacement{owner: owners[i], key: s.cl.shardKey(geometry, hash, i)}
 	}
 
-	return s.restoreQuorum(hash, placements, s.erasureCodedWriteQuorum(), s.ec.Encode)
+	return s.restoreQuorum(hash, placements, erasureCodedWriteQuorum(enc), enc.Encode)
 }
 
 // restoreQuorum rebuilds the missing pieces from the stored chunk, not from the writer's
@@ -248,6 +244,9 @@ func (s *ClusteredChunkStore) readStored(hash string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read stored chunk %s: %w", hash, err)
 	}
+	if !storage.VerifyStoredChunk(hash, stored) {
+		return nil, fmt.Errorf("stored chunk %s failed verification, refusing to copy it", hash)
+	}
 	return stored, nil
 }
 
@@ -270,6 +269,14 @@ func (s *ClusteredChunkStore) putRemote(id NodeID, hash string, payload []byte) 
 	ctx, cancel := context.WithTimeout(context.Background(), chunkRPCTimeout)
 	defer cancel()
 
+	err := s.sendChunk(ctx, id, hash, payload)
+	if lostConnection(ctx, err) {
+		err = s.sendChunk(ctx, id, hash, payload)
+	}
+	return err
+}
+
+func (s *ClusteredChunkStore) sendChunk(ctx context.Context, id NodeID, hash string, payload []byte) error {
 	cli, err := s.pool.Client(ctx, id)
 	if err != nil {
 		return err
@@ -279,6 +286,7 @@ func (s *ClusteredChunkStore) putRemote(id NodeID, hash string, payload []byte) 
 	if err != nil {
 		return err
 	}
+	defer func() { _ = stream.Close() }()
 
 	const frame = 256 * 1024
 	for off := 0; off < len(payload); off += frame {
@@ -306,29 +314,54 @@ func (s *ClusteredChunkStore) putRemote(id NodeID, hash string, payload []byte) 
 	return nil
 }
 
+// OpenRaw reads a chunk in the current geometry, then in the earlier ones: until anti-entropy
+// stores it again, a chunk written before a geometry change is only there.
 func (s *ClusteredChunkStore) OpenRaw(hash string) (io.ReadCloser, error) {
-	if s.ec == nil {
-		return s.openReplicated(hash)
-	}
-
-	rc, err := s.openErasureCoded(hash)
-	if errors.Is(err, storage.ErrChunkNotFound) {
-		return s.openReplicated(hash)
-	}
-	return rc, err
-}
-
-func (s *ClusteredChunkStore) openReplicated(hash string) (io.ReadCloser, error) {
-	owners := s.replicatedOwners(hash)
-	var lastErr error
-	for _, id := range owners {
-		rc, err := s.openFrom(id, hash)
+	var readErr error
+	for _, geometry := range s.readOrder() {
+		var rc io.ReadCloser
+		var err error
+		if geometry.Enabled() {
+			rc, err = s.openErasureCoded(geometry, hash)
+		} else {
+			rc, err = s.openReplicated(hash)
+		}
 		if err == nil {
 			return rc, nil
 		}
-		if errors.Is(err, storage.ErrChunkNotFound) {
-			lastErr = err
-			continue
+		readErr = moreTellingReadError(readErr, err)
+	}
+	return nil, readErr
+}
+
+// moreTellingReadError keeps a failure to read over a missing chunk, so an owner that cannot be
+// reached is not reported as a lost chunk.
+func moreTellingReadError(kept, next error) error {
+	if kept == nil || errors.Is(kept, storage.ErrChunkNotFound) {
+		return next
+	}
+	return kept
+}
+
+// readOrder lists the geometries a chunk may be stored in, the current one first and replication,
+// which predates erasure coding on a cluster that turned it on, always included.
+func (s *ClusteredChunkStore) readOrder() []ECGeometry {
+	order := append([]ECGeometry{s.cl.Geometry()}, s.cl.pastGeometries()...)
+	if !slices.Contains(order, ECGeometry{}) {
+		order = append(order, ECGeometry{})
+	}
+	return order
+}
+
+// openReplicated reads a chunk from its owners, then from the other members: after a layout
+// change, a chunk stays on its former owners until anti-entropy moves it.
+func (s *ClusteredChunkStore) openReplicated(hash string) (io.ReadCloser, error) {
+	owners := s.replicatedOwners(hash)
+	var lastErr error
+	for _, id := range append(owners, s.otherMembers(owners)...) {
+		rc, err := s.openFrom(id, hash)
+		if err == nil {
+			return rc, nil
 		}
 		lastErr = err
 	}
@@ -338,35 +371,67 @@ func (s *ClusteredChunkStore) openReplicated(hash string) (io.ReadCloser, error)
 	return nil, lastErr
 }
 
-func (s *ClusteredChunkStore) openErasureCoded(hash string) (io.ReadCloser, error) {
-	owners := s.owners(hash)
-	if len(owners) < s.ec.Data() {
-		return nil, fmt.Errorf("cluster: ec needs %d owners for read, have %d", s.ec.Data(), len(owners))
+func (s *ClusteredChunkStore) otherMembers(tried []NodeID) []NodeID {
+	var out []NodeID
+	for _, id := range s.cl.memberIDs() {
+		if !slices.Contains(tried, id) && (id == s.cl.Self() || s.cl.NodeStatus(id) == StatusActive) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// openErasureCoded reads k shards from their owners. A shard its owner lacks is looked for on the
+// other members, where it stays after a layout change until anti-entropy moves it.
+func (s *ClusteredChunkStore) openErasureCoded(geometry ECGeometry, hash string) (io.ReadCloser, error) {
+	enc, err := encoderFor(geometry)
+	if err != nil {
+		return nil, err
+	}
+	owners := s.shardOwners(geometry, hash)
+	if len(owners) < enc.Data() {
+		return nil, fmt.Errorf("cluster: erasure coding %s needs %d owners for read, have %d", geometry, enc.Data(), len(owners))
 	}
 
-	shards := make([][]byte, s.ec.Total())
-	have, missed := 0, 0
-	for i := 0; i < s.ec.Total() && i < len(owners) && have < s.ec.Data() && missed <= s.ec.Parity(); i++ {
-		rc, err := s.openFrom(owners[i], ec.ShardKey(hash, i))
+	shards := make([][]byte, enc.Total())
+	have := 0
+	readShard := func(id NodeID, i int) bool {
+		rc, err := s.openFrom(id, s.cl.shardKey(geometry, hash, i))
 		if err != nil {
-			missed++
-			continue
+			return false
 		}
-		data, rerr := io.ReadAll(rc)
+		data, err := io.ReadAll(rc)
 		_ = rc.Close()
-		if rerr != nil {
-			missed++
-			continue
+		if err != nil {
+			return false
 		}
 		shards[i] = data
 		have++
+		return true
 	}
 
-	if have < s.ec.Data() {
+	for i := 0; i < enc.Total() && i < len(owners) && have < enc.Data(); i++ {
+		readShard(owners[i], i)
+	}
+	if have < enc.Data() {
+		others := s.otherMembers(owners)
+		for i := 0; i < enc.Total() && have < enc.Data(); i++ {
+			if shards[i] != nil {
+				continue
+			}
+			for _, id := range others {
+				if readShard(id, i) {
+					break
+				}
+			}
+		}
+	}
+
+	if have < enc.Data() {
 		return nil, storage.ErrChunkNotFound
 	}
 
-	payload, err := s.ec.Decode(shards)
+	payload, err := enc.Decode(shards)
 	if err != nil {
 		return nil, err
 	}
@@ -379,17 +444,18 @@ func (s *ClusteredChunkStore) openFrom(id NodeID, hash string) (io.ReadCloser, e
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), chunkRPCTimeout)
+	defer cancel()
+
 	cli, err := s.pool.Client(ctx, id)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
 
 	stream, err := cli.GetChunk(ctx, &rpc.ChunkRef{Hash: hash})
 	if err != nil {
-		cancel()
 		return nil, err
 	}
+	defer func() { _ = stream.Close() }()
 
 	var buf bytes.Buffer
 	for {
@@ -398,7 +464,6 @@ func (s *ClusteredChunkStore) openFrom(id NodeID, hash string) (io.ReadCloser, e
 			break
 		}
 		if err != nil {
-			cancel()
 			return nil, err
 		}
 		if len(msg.Payload) > 0 {
@@ -408,30 +473,31 @@ func (s *ClusteredChunkStore) openFrom(id NodeID, hash string) (io.ReadCloser, e
 			break
 		}
 	}
-	cancel()
 	if buf.Len() == 0 {
 		return nil, storage.ErrChunkNotFound
 	}
 	return io.NopCloser(&buf), nil
 }
 
+// Exists looks for the chunk in the current geometry only: a chunk left in an earlier one is
+// stored again by the writer, and anti-entropy then drops the earlier copy.
 func (s *ClusteredChunkStore) Exists(hash string) (bool, error) {
-	if s.ec != nil && s.erasureCodedExists(hash) {
+	if geometry := s.cl.Geometry(); geometry.Enabled() && s.erasureCodedExists(geometry, hash) {
 		return true, nil
 	}
 	return s.replicatedExists(hash), nil
 }
 
-func (s *ClusteredChunkStore) erasureCodedExists(hash string) bool {
-	owners := s.owners(hash)
+func (s *ClusteredChunkStore) erasureCodedExists(geometry ECGeometry, hash string) bool {
+	owners := s.shardOwners(geometry, hash)
 	present := 0
-	for i := 0; i < s.ec.Total() && i < len(owners) && present < s.ec.Data(); i++ {
-		ok, err := s.existsAt(owners[i], ec.ShardKey(hash, i))
+	for i := 0; i < geometry.Total() && i < len(owners) && present < geometry.Data; i++ {
+		ok, err := s.existsAt(owners[i], s.cl.shardKey(geometry, hash, i))
 		if err == nil && ok {
 			present++
 		}
 	}
-	return present >= s.ec.Data()
+	return present >= geometry.Data
 }
 
 func (s *ClusteredChunkStore) replicatedExists(hash string) bool {
@@ -476,10 +542,10 @@ func (s *ClusteredChunkStore) presentAt(id NodeID, ref *rpc.ChunkRef) (bool, err
 }
 
 func (s *ClusteredChunkStore) Delete(hash string) error {
-	if s.ec != nil {
-		owners := s.owners(hash)
-		for i := 0; i < s.ec.Total() && i < len(owners); i++ {
-			s.deleteAt(owners[i], ec.ShardKey(hash, i))
+	for _, geometry := range s.readOrder() {
+		owners := s.shardOwners(geometry, hash)
+		for i := 0; i < geometry.Total() && i < len(owners); i++ {
+			s.deleteAt(owners[i], s.cl.shardKey(geometry, hash, i))
 		}
 	}
 

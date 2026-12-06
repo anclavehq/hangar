@@ -20,6 +20,10 @@ const (
 	defaultMetaShards = 256
 	defaultHeartbeat  = 500 * time.Millisecond
 
+	defaultLogRetention = 7 * 24 * time.Hour
+	minLogRetention     = time.Second
+	minResyncWait       = time.Second
+
 	minScheduleInterval = time.Minute
 	minRateLimitWindow  = time.Second
 	minHeartbeat        = 10 * time.Millisecond
@@ -74,6 +78,9 @@ func validateServerConfig(cfg *serverConfig) (loadedSecrets, error) {
 	}
 	if cfg.Cluster.Heartbeat == 0 {
 		cfg.Cluster.Heartbeat = Duration(defaultHeartbeat)
+	}
+	if cfg.Cluster.LogRetention == 0 {
+		cfg.Cluster.LogRetention = Duration(defaultLogRetention)
 	}
 
 	if err := validateIntervals(cfg); err != nil {
@@ -185,6 +192,8 @@ func validateIntervals(cfg *serverConfig) error {
 		{field: "scrub.interval", value: cfg.Scrub.Interval, min: minScheduleInterval, disabled: cfg.Scrub.Interval == 0},
 		{field: "lifecycle.interval", value: cfg.Lifecycle.Interval, min: minScheduleInterval, disabled: !cfg.Lifecycle.Enabled},
 		{field: "cluster.heartbeat", value: cfg.Cluster.Heartbeat, min: minHeartbeat},
+		{field: "cluster.log_retention", value: cfg.Cluster.LogRetention, min: minLogRetention},
+		{field: "cluster.resync_wait", value: cfg.Cluster.ResyncWait, min: minResyncWait, disabled: cfg.Cluster.ResyncWait == 0},
 	}
 
 	for _, check := range checks {
@@ -506,6 +515,9 @@ func validateCluster(cfg *serverConfig) ([]byte, []byte, error) {
 
 	if err := validateErasureCoding(cfg.Cluster.ECDataShards, cfg.Cluster.ECParityShards); err != nil {
 		return nil, nil, err
+	}
+	if cfg.Cluster.TLSBindNodeID && cfg.Cluster.TLSCert == "" {
+		return nil, nil, errors.New("cluster: tls_bind_node_id requires tls_cert, tls_key and tls_ca")
 	}
 
 	return decodeClusterSecrets(cfg.Cluster.SharedSecretB64)

@@ -67,6 +67,40 @@ func (c *Cluster) aliveLayoutNodes() []Node {
 	return out
 }
 
+func (c *Cluster) placementNodes() []Node {
+	c.mu.RLock()
+	layout := c.layout
+	c.mu.RUnlock()
+	if layout == nil || len(layout.Nodes) == 0 {
+		return c.layoutNodes()
+	}
+	return placementNodesOf(layout)
+}
+
+func placementNodesOf(l *Layout) []Node {
+	out := make([]Node, 0, len(l.Nodes))
+	for _, n := range l.Nodes {
+		if n.Status == StatusDraining {
+			continue
+		}
+		w := float64(n.Capacity)
+		if w <= 0 {
+			w = 1.0
+		}
+		out = append(out, Node{ID: string(n.ID), Zone: n.Zone, Weight: w})
+	}
+	return out
+}
+
+func shardReplicasIn(l *Layout, bucket, key string, count int) []NodeID {
+	top := TopNZoneAware(bucket+"/"+key, placementNodesOf(l), count)
+	out := make([]NodeID, len(top))
+	for i, n := range top {
+		out[i] = NodeID(n.ID)
+	}
+	return out
+}
+
 func (c *Cluster) placementNodeCount() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -102,11 +136,13 @@ func (c *Cluster) ObjectShardPrimary(bucket, key string) NodeID {
 	return NodeID(ranked[0].ID)
 }
 
+// ObjectShardReplicas ranks the nodes that own the metadata of bucket/key. A node that is down
+// keeps its place: moving its keys to the next node would send reads to nodes that never had them.
 func (c *Cluster) ObjectShardReplicas(bucket, key string, count int) []NodeID {
 	if count <= 0 {
 		return nil
 	}
-	nodes := c.aliveLayoutNodes()
+	nodes := c.placementNodes()
 	if len(nodes) == 0 {
 		return nil
 	}
@@ -134,11 +170,14 @@ func (c *Cluster) ChunkOwners(hash string, count int) []NodeID {
 	return out
 }
 
+// ChunkOwnersStable places the shards of an erasure-coded chunk on the layout nodes, down ones
+// included, so a node going down does not move every shard. Draining nodes are left out: their
+// shards move to the nodes that replace them before they leave.
 func (c *Cluster) ChunkOwnersStable(hash string, count int) []NodeID {
 	if count <= 0 {
 		return nil
 	}
-	nodes := c.layoutNodes()
+	nodes := c.placementNodes()
 	if len(nodes) == 0 {
 		return nil
 	}

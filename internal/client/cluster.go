@@ -132,3 +132,19 @@ func (c *Client) ApplyClusterLayout(raw []byte) (map[string]any, error) {
 	}
 	return out, nil
 }
+
+func (c *Client) CreateClusterBackup(dir string) (map[string]any, error) {
+	resp, err := c.doUntimedRequest("POST", "/admin/cluster/backup", map[string]string{"dir": dir})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if err := c.handleErrorResponse(resp); err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode: %w", err)
+	}
+	return out, nil
+}

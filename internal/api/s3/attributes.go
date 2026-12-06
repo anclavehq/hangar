@@ -33,7 +33,10 @@ func handleGetObjectAttributes(c *fiber.Ctx) error {
 	} else {
 		m, err = object.GetMetadata(name, key)
 	}
-	if err != nil || m == nil {
+	if err != nil {
+		return writeObjectLookupError(c, err, "object not found", "/"+name+"/"+key)
+	}
+	if m == nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchKey", "object not found", "/"+name+"/"+key)
 	}
 

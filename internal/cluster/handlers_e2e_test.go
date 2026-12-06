@@ -75,7 +75,7 @@ func TestMetadataRPCRoundtrip(t *testing.T) {
 
 	cli := rpc.NewDRPCClusterClient(conn)
 
-	ack, err := cli.PutMetadata(ctx, &rpc.MetadataOp{Bucket: "b", Key: "obj1", Metadata: []byte(`{"key":"obj1"}`)})
+	ack, err := cli.PutMetadata(ctx, &rpc.MetadataRecord{Bucket: "b", Key: "obj1", Metadata: []byte(`{"key":"obj1"}`), Clock: clockAt(time.Now()), Origin: "a"})
 	if err != nil {
 		t.Fatalf("put: %v", err)
 	}
@@ -99,12 +99,16 @@ func TestMetadataRPCRoundtrip(t *testing.T) {
 		t.Fatalf("expected not found")
 	}
 
-	del, err := cli.DeleteMetadata(ctx, &rpc.MetadataKey{Bucket: "b", Key: "obj1"})
-	if err != nil {
-		t.Fatalf("delete: %v", err)
+	ack, err = cli.PutMetadata(ctx, &rpc.MetadataRecord{Bucket: "b", Key: "obj1", Tombstone: true, Clock: clockAt(time.Now()) + 1, Origin: "a"})
+	if err != nil || !ack.Ok {
+		t.Fatalf("delete: err=%v ack=%v", err, ack)
 	}
-	if !del.Found {
-		t.Fatalf("delete not found")
+	gone, err := cli.GetMetadata(ctx, &rpc.MetadataKey{Bucket: "b", Key: "obj1"})
+	if err != nil {
+		t.Fatalf("get deleted: %v", err)
+	}
+	if !gone.Tombstone || gone.Metadata != nil {
+		t.Fatalf("deleted record: tombstone=%v meta=%q", gone.Tombstone, gone.Metadata)
 	}
 }
 

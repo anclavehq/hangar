@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
@@ -32,6 +33,7 @@ func (h *joinHandler) Join(req *rpc.JoinRequest) (*rpc.JoinResponse, error) {
 				h.rt.selfLayoutNode(),
 				{ID: NodeID(req.Id), Addr: req.Addr, Zone: req.Zone, Capacity: req.Capacity, Tags: append([]string(nil), req.Tags...)},
 			},
+			ECGeometries: []ECGeometry{h.rt.Cluster.configuredGeometry()},
 		}
 		if err := h.rt.Cluster.ApplyLayout(l); err != nil {
 			return &rpc.JoinResponse{Accepted: false, Error: err.Error()}, nil
@@ -81,7 +83,7 @@ func (h *joinHandler) Join(req *rpc.JoinRequest) (*rpc.JoinResponse, error) {
 }
 
 func cloneLayout(l *Layout) *Layout {
-	out := &Layout{Version: l.Version}
+	out := &Layout{Version: l.Version, ECGeometries: slices.Clone(l.ECGeometries)}
 	out.Nodes = make([]LayoutNode, len(l.Nodes))
 	for i, n := range l.Nodes {
 		nn := n

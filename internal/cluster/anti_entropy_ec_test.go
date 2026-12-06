@@ -419,3 +419,54 @@ func TestRunAntiEntropyECModePushesOnlyMissingShardsToAliveOwners(t *testing.T) 
 		t.Fatalf("down owner received pushes %v", got)
 	}
 }
+
+func TestRunAntiEntropyECModeEmptiesADrainingNode(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+	peers := []*fakePeer{
+		startFakePeer(t, "peer-a", rt.Cluster.Secret()),
+		startFakePeer(t, "peer-b", rt.Cluster.Secret()),
+		startFakePeer(t, "peer-c", rt.Cluster.Secret()),
+	}
+
+	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr(), Capacity: 1000, Status: StatusDraining}}
+	for _, p := range peers {
+		nodes = append(nodes, LayoutNode{ID: p.id, Addr: p.addr, Capacity: 1000})
+	}
+	rt.Cluster.mu.Lock()
+	rt.Cluster.layout = &Layout{Version: 99, Nodes: nodes}
+	rt.Cluster.layoutV = 99
+	for _, p := range peers {
+		rt.Cluster.view.Nodes[p.id] = NodeState{ID: p.id, Addr: p.addr, Status: StatusActive, LastSeen: time.Now()}
+	}
+	rt.Cluster.mu.Unlock()
+
+	hash, _ := v3ChunkPayload([]byte("chunk whose shards sit on a draining node"))
+	owners := rt.Cluster.ChunkOwnersStable(hash, 3)
+	if slices.Contains(owners, rt.Cluster.Self()) {
+		t.Fatalf("a draining node owns shards: %v", owners)
+	}
+
+	var local storage.LocalChunkStore
+	for i := range 3 {
+		if err := local.PutRaw(ec.ShardKey(hash, i), []byte{byte(i)}); err != nil {
+			t.Fatalf("seed shard %d: %v", i, err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := rt.RunAntiEntropy(ctx); err != nil {
+		t.Fatalf("anti-entropy: %v", err)
+	}
+
+	for i, owner := range owners {
+		key := ec.ShardKey(hash, i)
+		if ok, _ := local.Exists(key); ok {
+			t.Fatalf("the draining node still holds shard %d", i)
+		}
+		peer := peers[slices.IndexFunc(peers, func(p *fakePeer) bool { return p.id == owner })]
+		if got, ok := peer.chunk(key); !ok || !bytes.Equal(got, []byte{byte(i)}) {
+			t.Fatalf("owner %s lacks shard %d after the drain pass", owner, i)
+		}
+	}
+}

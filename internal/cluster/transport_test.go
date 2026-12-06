@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -177,7 +178,7 @@ func TestVerifyHello(t *testing.T) {
 			now:    now,
 		},
 		{
-			name: "proto version zero treated as v1",
+			name: "proto version zero is a version 1 peer",
 			hello: func(t *testing.T) *rpc.Hello {
 				h := mkHello(t, "n1", secret, 0)
 				h.ProtoVersion = 0
@@ -186,11 +187,24 @@ func TestVerifyHello(t *testing.T) {
 			peers:  peers,
 			secret: secret,
 			now:    now,
+			want:   ErrVersionMismatch,
 		},
 		{
-			name: "proto version mismatch",
+			name: "newer peer that still speaks this version",
 			hello: func(t *testing.T) *rpc.Hello {
 				h := mkHello(t, "n1", secret, 0)
+				h.ProtoVersion = ProtoVersion + 1
+				return h
+			},
+			peers:  peers,
+			secret: secret,
+			now:    now,
+		},
+		{
+			name: "newer peer past this version",
+			hello: func(t *testing.T) *rpc.Hello {
+				h := mkHello(t, "n1", secret, 0)
+				h.MinProtoVersion = ProtoVersion + 1
 				h.ProtoVersion = ProtoVersion + 1
 				return h
 			},
@@ -204,7 +218,7 @@ func TestVerifyHello(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := VerifyHello(tc.hello(t), tc.secret, tc.peers, tc.now)
-			if err != tc.want {
+			if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
 				t.Fatalf("got %v want %v", err, tc.want)
 			}
 		})
@@ -234,6 +248,7 @@ func (h *handshakeImpl) Handshake(ctx context.Context, hello *rpc.Hello) (*rpc.H
 		Accepted:      true,
 		ViewVersion:   h.viewVersion,
 		LayoutVersion: h.layoutVersion,
+		ProtoVersion:  ProtoVersion,
 	}, nil
 }
 
@@ -323,7 +338,7 @@ func TestDialHandshakeVersionMismatch(t *testing.T) {
 	defer cancel()
 
 	_, _, err := DialTransport(ctx, cli, "n1", secret)
-	if err != ErrVersionMismatch {
+	if !errors.Is(err, ErrVersionMismatch) {
 		t.Fatalf("got %v want %v", err, ErrVersionMismatch)
 	}
 }
@@ -364,6 +379,40 @@ func startHandshakeServerVM(t *testing.T, impl *handshakeMismatchImpl) (net.Conn
 		_ = s.Close()
 		_ = c.Close()
 		wg.Wait()
+	}
+}
+
+func TestNegotiatedProtocolIsTheHighestBothSidesSpeak(t *testing.T) {
+	cases := []struct {
+		name             string
+		peerMin, peerMax uint32
+		want             uint32
+		wantErr          bool
+	}{
+		{name: "same release", peerMin: MinProtoVersion, peerMax: ProtoVersion, want: ProtoVersion},
+		{name: "next release", peerMin: ProtoVersion, peerMax: ProtoVersion + 1, want: ProtoVersion},
+		{name: "release that dropped this version", peerMin: ProtoVersion + 1, peerMax: ProtoVersion + 1, wantErr: true},
+		{name: "release before 0.18", peerMax: 1, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := negotiateProtocol(tc.peerMin, tc.peerMax)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("negotiate(%d, %d) = %d, %v", tc.peerMin, tc.peerMax, got, err)
+			}
+		})
+	}
+}
+
+func TestClusterProtocolIsTheLowestAmongMembers(t *testing.T) {
+	c := ecTestCluster(t, 0, 0, []NodeID{"self", "a", "b"})
+	if got := c.ClusterProtocol(); got != MinProtoVersion {
+		t.Fatalf("protocol %d before members reported theirs", got)
+	}
+	c.OnHeartbeat(&rpc.Heartbeat{NodeId: "a", ProtoVersion: ProtoVersion + 1})
+	c.OnHeartbeat(&rpc.Heartbeat{NodeId: "b", ProtoVersion: ProtoVersion})
+	if got := c.ClusterProtocol(); got != ProtoVersion {
+		t.Fatalf("protocol %d with members on %d and %d", got, ProtoVersion+1, ProtoVersion)
 	}
 }
 

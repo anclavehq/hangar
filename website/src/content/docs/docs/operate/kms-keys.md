@@ -154,7 +154,7 @@ With the [audit log](/docs/operate/audit/) enabled, key creation is recorded as 
 - Keys cannot be deleted through Hangar, because objects encrypted with a key need it for as long as they exist. Disable a key you no longer want used.
 - Switching `backend` does not move keys. Objects written under one backend need that backend to be read, so pick the backend before you store encrypted data.
 - With the local backend, keep the master key unchanged. If you replace it, every KMS key becomes unreadable, and so does every SSE-S3 and SSE-KMS object.
-- `rewrap` skips multipart uploads still in progress and objects written before KMS backends were added; copy such an object onto itself to give it a sealed data key. It is not available in cluster mode.
+- `rewrap` skips multipart uploads still in progress and objects written before KMS backends were added; copy such an object onto itself to give it a sealed data key. In cluster mode the job runs on the node you start it from, and every node shows its progress; when that node goes down, starting the job on another node resumes it where it stopped.
 - In cluster mode, local KMS keys are replicated to every node, so every node must run with the same master key. Rotate a key from one node at a time.
 
 Next: record admin actions, including key changes, with the [Audit log](/docs/operate/audit/).

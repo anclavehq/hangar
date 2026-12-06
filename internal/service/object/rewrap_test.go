@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -430,5 +431,77 @@ func TestKMSRewrapCountsEachVersionOnce(t *testing.T) {
 				t.Fatalf("kms rewrap calls=%d want %d", backend.calls, wantCalls)
 			}
 		})
+	}
+}
+
+func setRewrapCluster(t *testing.T, self string, alive ...string) {
+	t.Helper()
+	SetRewrapCluster(self, func(node string) bool { return slices.Contains(alive, node) })
+	t.Cleanup(func() { rewrapNodes.Store(nil) })
+}
+
+func TestKMSRewrapResumesOnlyOnTheNodeThatStartedIt(t *testing.T) {
+	setupEnvelope(t, localBackendCase(), "bkt")
+	putKMS(t, "bkt", "k1", randBytes(t, 100))
+	rotateDefault(t)
+	setRewrapCluster(t, "b", "a")
+
+	if err := saveRewrapStatus(RewrapStatus{State: RewrapRunning, Node: "a", StartedAt: 1}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	r := startRewrapper(t)
+	r.Wait()
+	if v := versionOf(t, "bkt", "k1"); v != 1 {
+		t.Fatalf("node b resumed the job node a runs: version=%d", v)
+	}
+
+	if _, err := r.Start(context.Background(), ""); !errors.Is(err, ErrRewrapRunning) {
+		t.Fatalf("start while node a runs the job: err=%v, want ErrRewrapRunning", err)
+	}
+}
+
+func TestKMSRewrapIsTakenOverFromADownNode(t *testing.T) {
+	setupEnvelope(t, localBackendCase(), "bkt")
+	for _, key := range []string{"k1", "k2"} {
+		putKMS(t, "bkt", key, randBytes(t, 100))
+	}
+	rotateDefault(t)
+	setRewrapCluster(t, "b")
+
+	interrupted := RewrapStatus{State: RewrapRunning, Node: "a", StartedAt: 1, Cursor: RewrapCursor{Bucket: "bkt", Phase: rewrapPhaseCurrent, AfterKey: "k1"}}
+	if err := saveRewrapStatus(interrupted); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	r := startRewrapper(t)
+	if _, err := r.Start(context.Background(), ""); err != nil {
+		t.Fatalf("take over from a down node: %v", err)
+	}
+	r.Wait()
+
+	if v := versionOf(t, "bkt", "k1"); v != 1 {
+		t.Fatalf("k1 before the cursor was rewrapped again: version=%d", v)
+	}
+	if v := versionOf(t, "bkt", "k2"); v != 2 {
+		t.Fatalf("k2 version=%d want 2", v)
+	}
+	status, err := KMSRewrapStatus()
+	if err != nil || status.State != RewrapDone || status.Node != "b" {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+}
+
+func TestKMSRewrapStopsOnceAnotherNodeTookItOver(t *testing.T) {
+	setupEnvelope(t, localBackendCase(), "bkt")
+	setRewrapCluster(t, "a")
+	if err := saveRewrapStatus(RewrapStatus{State: RewrapRunning, Node: "b"}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	job := &rewrapJob{status: RewrapStatus{State: RewrapRunning, Node: "a"}}
+	if err := job.save(); !errors.Is(err, errRewrapTakenOver) {
+		t.Fatalf("save after a takeover: err=%v, want errRewrapTakenOver", err)
+	}
+	if status, _ := KMSRewrapStatus(); status.Node != "b" {
+		t.Fatalf("the stale job overwrote the state: %+v", status)
 	}
 }

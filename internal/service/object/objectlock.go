@@ -87,7 +87,10 @@ func ApplyDefaultRetentionIfMissing(bucketName string, in *RetentionInput) (*Ret
 }
 
 func mutateMetadata(bucketName, key, versionID string, mutator func(*storage.Metadatas) error) (*storage.Metadatas, error) {
-	unlock := lockObjectKey(bucketName, key)
+	unlock, err := lockObjectKey(bucketName, key)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 
 	if versionID == NullVersionID {

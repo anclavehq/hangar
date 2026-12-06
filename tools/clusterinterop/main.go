@@ -38,7 +38,7 @@ type step struct {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "basic", "drain", "concurrent", "seed-failover", "wrong-secret", "anti-entropy", "add-remove", "long-run", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "quorum-kill", "sustained", "soak", "ec", "ec-ae", "ec-4plus3", "ec-6plus3", "zone-spread", "ae-replicas", "mpu-cleanup", "all":
+		case "basic", "drain", "concurrent", "seed-failover", "wrong-secret", "anti-entropy", "add-remove", "long-run", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "quorum-kill", "sustained", "soak", "ec", "ec-ae", "ec-4plus3", "ec-6plus3", "zone-spread", "ae-replicas", "mpu-cleanup", "revoke-while-down", "stale-restore", "catchup-large", "catchup-floor", "bucket-delete-while-down", "restore-old-backup", "grow", "same-key", "gc", "ec-change", "cluster-backup", "all":
 			dispatchScenario(os.Args[1])
 			return
 		}

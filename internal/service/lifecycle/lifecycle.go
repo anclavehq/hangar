@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/anclavehq/hangar/internal/config"
-	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/object"
 	"github.com/anclavehq/hangar/internal/storage"
@@ -128,43 +127,33 @@ func expireCandidates(ctx context.Context, bucketName string, cfg *bucket.Lifecy
 }
 
 func scanExpiryCandidates(bucketName string, cfg *bucket.LifecycleConfiguration, cursor []byte, limit int) ([]string, []byte, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, nil, nil
-	}
-
-	prefix := []byte("metadata:" + bucketName + "/")
-	iter, err := db.NewIteratorWithPrefix(prefix)
-	if err != nil {
-		return nil, nil, fmt.Errorf("scan expiry candidates in %s: %w", bucketName, err)
-	}
-	defer iter.Close()
-
+	prefix := "metadata:" + bucketName + "/"
 	start := prefix
 	if cursor != nil {
-		start = cursor
+		start = string(cursor)
 	}
 
 	var keys []string
-	for iter.SeekGE(start); iter.Valid(); iter.Next() {
-		k := iter.Key()
-		if !bytes.HasPrefix(k, prefix) {
-			break
-		}
-
+	var next []byte
+	err := storage.ActiveMetadataStore().ListRaw(prefix, start, func(k, v []byte) bool {
 		if len(keys) == limit {
-			return keys, bytes.Clone(k), nil
+			next = bytes.Clone(k)
+			return false
 		}
 
-		m, err := storage.DecodeMetadata(iter.Value())
+		m, err := storage.DecodeMetadata(v)
 		if err != nil {
-			continue
+			return true
 		}
 		if isDue(cfg, m, now()) {
 			keys = append(keys, m.Key)
 		}
+		return true
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan expiry candidates in %s: %w", bucketName, err)
 	}
-	return keys, nil, nil
+	return keys, next, nil
 }
 
 type expiryOutcome int

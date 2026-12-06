@@ -28,6 +28,12 @@ var (
 	ErrDrivesUnavailable   = storage.ErrDrivesUnavailable
 )
 
+// Unavailable reports an error from too few drives or nodes to read or store an object, which
+// clients should retry rather than take as an answer.
+func Unavailable(err error) bool {
+	return errors.Is(err, ErrDrivesUnavailable) || errors.Is(err, database.ErrNoMetadataCopy)
+}
+
 type PutObjectRequest struct {
 	Ctx           context.Context
 	Bucket        string

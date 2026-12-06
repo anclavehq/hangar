@@ -1,6 +1,8 @@
 package cluster
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"sync"
 
@@ -29,6 +31,14 @@ type authConn struct {
 	net.Conn
 	auth *rpc.ConnAuth
 	once sync.Once
+}
+
+func (c *authConn) peerCertificates() []*x509.Certificate {
+	tc, ok := c.Conn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	return tc.ConnectionState().PeerCertificates
 }
 
 func (c *authConn) Close() error {

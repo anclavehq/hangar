@@ -49,7 +49,7 @@ func (c pointerChange) usage() BucketUsage {
 	if c.remove {
 		return BucketUsage{}
 	}
-	return pointerUsage(c.value)
+	return PointerUsage(c.value)
 }
 
 func usageShard(bucket, key string) int {
@@ -85,7 +85,7 @@ func decodeUsage(raw []byte) (BucketUsage, error) {
 	}, nil
 }
 
-func pointerUsage(raw []byte) BucketUsage {
+func PointerUsage(raw []byte) BucketUsage {
 	if raw == nil {
 		return BucketUsage{}
 	}
@@ -98,7 +98,7 @@ func pointerUsage(raw []byte) BucketUsage {
 }
 
 func usageTracked(bucket string) bool {
-	return bucket != "" && MetadataStoreIsLocal()
+	return bucket != ""
 }
 
 func lockUsageShards(bucket string, changes []pointerChange) func() {
@@ -170,7 +170,7 @@ func applyLockedPointerChanges(db *database.PebbleDB, bucket string, changes []p
 		}
 
 		shard := usageShard(bucket, c.key)
-		deltas[shard] = deltas[shard].add(c.usage()).sub(pointerUsage(previous))
+		deltas[shard] = deltas[shard].add(c.usage()).sub(PointerUsage(previous))
 	}
 
 	counterOps, err := usageCounterOps(db, bucket, deltas)
@@ -240,14 +240,35 @@ func readUsageShard(db *database.PebbleDB, key []byte) (BucketUsage, error) {
 	return u, nil
 }
 
+// UsageCounter is a metadata store that counts a bucket's usage itself, such as a cluster where
+// each object is held by several nodes.
+type UsageCounter interface {
+	BucketUsage(bucket string) (BucketUsage, error)
+	UsageResetOps(bucket string, created bool) ([]database.BatchOp, error)
+}
+
+// UsageResetOps returns the writes that clear the usage the store keeps for bucket, to commit
+// with the creation or the deletion of the bucket.
+func UsageResetOps(bucket string, created bool) ([]database.BatchOp, error) {
+	if counter, ok := ActiveMetadataStore().(UsageCounter); ok {
+		return counter.UsageResetOps(bucket, created)
+	}
+	return nil, nil
+}
+
+// BucketUsageOf returns the usage of bucket across the store in use.
+func BucketUsageOf(bucket string) (BucketUsage, error) {
+	if counter, ok := ActiveMetadataStore().(UsageCounter); ok {
+		return counter.BucketUsage(bucket)
+	}
+	return ReadBucketUsage(bucket)
+}
+
+// ReadBucketUsage returns the usage of the copies this node holds.
 func ReadBucketUsage(bucket string) (BucketUsage, error) {
 	db := database.LocalStore()
 	if db == nil {
 		return BucketUsage{}, ErrDatabaseClosed
-	}
-
-	if !MetadataStoreIsLocal() {
-		return scanBucketUsage(db, bucket)
 	}
 
 	complete, err := db.Exist([]byte(usageCompleteKey))
@@ -291,7 +312,7 @@ func scanBucketUsage(db *database.PebbleDB, bucket string) (BucketUsage, error) 
 
 	var total BucketUsage
 	for it.First(); it.Valid(); it.Next() {
-		total = total.add(pointerUsage(it.Value()))
+		total = total.add(PointerUsage(it.Value()))
 	}
 
 	if err := it.Error(); err != nil {

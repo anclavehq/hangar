@@ -5,8 +5,6 @@ import (
 	"fmt"
 
 	"github.com/cockroachdb/pebble"
-
-	"github.com/anclavehq/hangar/internal/database"
 )
 
 var ErrMetadataNotFound = errors.New("metadata not found")
@@ -99,32 +97,30 @@ func DeleteMetadataFromBucket(bucket, filename string) (*Metadatas, error) {
 }
 
 func ScanBucketMetadata(bucket, after string, limit int) ([]*Metadatas, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, ErrDatabaseClosed
-	}
-
 	prefix := LocalMetadataStore{}.key(bucket, "")
-	iter, err := db.NewIteratorWithPrefix(prefix)
-	if err != nil {
-		return nil, fmt.Errorf("iterate metadata of %s: %w", bucket, err)
-	}
-	defer iter.Close()
-
-	start := prefix
+	start := string(prefix)
 	if after != "" {
-		start = append(LocalMetadataStore{}.key(bucket, after), 0)
+		start = string(append(LocalMetadataStore{}.key(bucket, after), 0))
 	}
 
 	var out []*Metadatas
-	for iter.SeekGE(start); iter.Valid() && len(out) < limit; iter.Next() {
-		m, err := decodeBucketMetadata(bucket, iter.Value())
+	var decodeErr error
+	err := ActiveMetadataStore().ListRaw(string(prefix), start, func(k, v []byte) bool {
+		if len(out) >= limit {
+			return false
+		}
+		m, err := decodeBucketMetadata(bucket, v)
 		if err != nil {
-			return nil, fmt.Errorf("decode metadata %s: %w", iter.Key(), err)
+			decodeErr = fmt.Errorf("decode metadata %s: %w", k, err)
+			return false
 		}
 		out = append(out, m)
+		return len(out) < limit
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list metadata of %s: %w", bucket, err)
 	}
-	return out, nil
+	return out, decodeErr
 }
 
 func GetMetadataFromBucket(bucket, filename string) (*Metadatas, error) {

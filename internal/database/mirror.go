@@ -394,6 +394,21 @@ func (m *mirror) apply(c *mirrorCopy, b *pebble.Batch) error {
 	return b.Commit(m.writeOpts)
 }
 
+func (m *mirror) syncWAL() error {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
+
+	if len(m.live) == 0 {
+		return ErrNoMetadataCopy
+	}
+	for _, c := range m.live {
+		if err := c.cp.db.LogData(nil, pebble.Sync); err != nil {
+			return fmt.Errorf("sync metadata copy on drive %d: %w", c.drive, err)
+		}
+	}
+	return nil
+}
+
 // retire drops copies from the write set; the caller holds commitMu. Reads move to the next live
 // copy before the retired one can close.
 func (m *mirror) retire(copies []*mirrorCopy, state copyState) {

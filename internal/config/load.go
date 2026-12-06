@@ -284,6 +284,14 @@ func (l *LoadedConfig) DataDirectory() string {
 	return l.cfg.DataDirectory
 }
 
+// ClusterNodeID is cluster.node_id, or empty when cluster mode is off.
+func (l *LoadedConfig) ClusterNodeID() string {
+	if !l.cfg.Cluster.Enabled {
+		return ""
+	}
+	return l.cfg.Cluster.NodeID
+}
+
 // MetadataCopies is storage.metadata_copies with its default applied for the configured drives.
 func (l *LoadedConfig) MetadataCopies() int {
 	n := len(l.cfg.Storage.Drives)

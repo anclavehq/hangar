@@ -85,6 +85,8 @@ const (
 	CodeDriveNotEmpty           Code = "DriveNotEmpty"
 	CodeDriveNotMounted         Code = "DriveNotMounted"
 	CodeNoLayout                Code = "NoLayout"
+	CodeClusterBackupRunning    Code = "ClusterBackupRunning"
+	CodeClusterNodesDown        Code = "ClusterNodesDown"
 	CodeEntityTooLarge          Code = "EntityTooLarge"
 	CodeTooManyRequests         Code = "TooManyRequests"
 
@@ -175,6 +177,8 @@ var serviceErrors = []errorMapping{
 	{lifecycle.ErrScheduledRunInProgress, fiber.StatusConflict, CodeLifecycleRunInProgress},
 	{cluster.ErrLayoutStale, fiber.StatusConflict, CodeLayoutStale},
 	{cluster.ErrNoLayout, fiber.StatusConflict, CodeNoLayout},
+	{cluster.ErrBackupBusy, fiber.StatusConflict, CodeClusterBackupRunning},
+	{cluster.ErrMembersAbsent, fiber.StatusConflict, CodeClusterNodesDown},
 	{storage.ErrNoDriveSet, fiber.StatusConflict, CodeNoDriveSet},
 	{driveset.ErrDriveNotMissing, fiber.StatusConflict, CodeDriveNotMissing},
 	{driveset.ErrUnformatted, fiber.StatusConflict, CodeDriveNotEmpty},
@@ -186,6 +190,7 @@ var serviceErrors = []errorMapping{
 
 	{bucket.ErrInvalidBucketName, fiber.StatusBadRequest, CodeInvalidBucketName},
 	{bucket.ErrInvalidArgument, fiber.StatusBadRequest, CodeInvalidArgument},
+	{cluster.ErrBackupNoDir, fiber.StatusBadRequest, CodeInvalidArgument},
 	{bucket.ErrInvalidWebsite, fiber.StatusBadRequest, CodeInvalidArgument},
 	{bucket.ErrEncryptionAlgorithmInvalid, fiber.StatusBadRequest, CodeInvalidArgument},
 	{bucket.ErrObjectLockInvalidMode, fiber.StatusBadRequest, CodeInvalidArgument},
@@ -207,7 +212,6 @@ var serviceErrors = []errorMapping{
 	{cluster.ErrLayoutInvalid, fiber.StatusBadRequest, CodeInvalidArgument},
 
 	{sse.ErrKMSOperationUnsupported, fiber.StatusNotImplemented, CodeNotImplemented},
-	{object.ErrRewrapClusterMode, fiber.StatusNotImplemented, CodeNotImplemented},
 
 	{replication.ErrTargetUnreachable, fiber.StatusBadGateway, CodeTargetUnreachable},
 }

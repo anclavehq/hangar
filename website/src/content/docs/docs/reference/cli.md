@@ -1724,11 +1724,13 @@ hangar audit tail -o json
 
 ## backup
 
-Create and restore offline backups of the data directory. See [Backup and restore](/docs/operate/backup-restore/).
+Create and restore backups of the data directory. See [Backup and restore](/docs/operate/backup-restore/).
 
 ### backup create
 
-Write a consistent backup of the database and chunks to a new directory (server stopped).
+Without `--cluster`, back up the data directory of a stopped server.
+
+With `--cluster`, ask the running node given by `--server` to back up every node of its cluster at the same instant: each node writes its part to <dir>/<node id> on its own filesystem, so <dir> must be an absolute path every node can write to.
 
 ```sh
 hangar backup create <dir> [flags]
@@ -1736,6 +1738,7 @@ hangar backup create <dir> [flags]
 
 | Flag | Default | Description |
 |---|---|---|
+| `--cluster` |  | Back up every node of the running cluster through the admin API. |
 | `--config`, `-c` | `config.toml` | Path to the optional configuration file. |
 
 Examples:

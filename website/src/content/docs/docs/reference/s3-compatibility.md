@@ -29,7 +29,7 @@ This page answers "does Hangar support this S3 feature?". Each row has one statu
 
 The key is the percent-decoded request path after the bucket name, byte for byte, as on AWS S3. `a%28b%29` is stored as `a(b)`, `+` stays a literal plus, and `//`, `/./`, `/../` and a trailing `/` are part of the key. A path with an invalid percent escape gets `400 InvalidURI`.
 
-Releases up to v0.15.0 stored objects under the still-escaped path. A single-node server rewrites them to the decoded key on first start. In cluster mode they keep their escaped name and stay addressable by requesting that literal name.
+Releases up to v0.15.0 stored objects under the still-escaped path. A single-node server rewrites them to the decoded key on first start. A cluster renames them once every node runs v0.18, from the leader, once the metadata of every node is handed off. When the decoded key already names another object, both are kept and the old one stays addressable by its escaped name.
 
 ## Bucket operations
 

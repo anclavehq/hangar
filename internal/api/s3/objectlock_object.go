@@ -107,7 +107,7 @@ func handleGetObjectRetention(c *fiber.Ctx) error {
 
 	r, err := object.GetObjectRetention(name, key, versionID)
 	if err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 	}
 	if r == nil {
 		return writeError(c, fiber.StatusNotFound, "NoSuchObjectLockConfiguration", "no retention on object", "/"+name+"/"+key)
@@ -174,7 +174,7 @@ func handleGetObjectLegalHold(c *fiber.Ctx) error {
 
 	hold, err := object.GetObjectLegalHold(name, key, versionID)
 	if err != nil {
-		return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 	}
 
 	status := "OFF"

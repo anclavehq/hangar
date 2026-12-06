@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+
+	"storj.io/drpc"
 )
 
 type TLSOptions struct {
@@ -58,4 +61,26 @@ func BuildTLSConfigs(o TLSOptions) (server, client *tls.Config, err error) {
 	}
 
 	return server, client, nil
+}
+
+var ErrPeerIdentity = errors.New("cluster: the peer certificate does not name the node id it claims")
+
+func (c *Cluster) VerifyPeerIdentity(nodeID string, tr drpc.Transport) error {
+	if !c.cfg.BindNodeIdentity {
+		return nil
+	}
+
+	conn, ok := tr.(*authConn)
+	if !ok {
+		return ErrPeerIdentity
+	}
+	certs := conn.peerCertificates()
+	if len(certs) == 0 || !certificateNames(certs[0], nodeID) {
+		return fmt.Errorf("%w: %q", ErrPeerIdentity, nodeID)
+	}
+	return nil
+}
+
+func certificateNames(cert *x509.Certificate, nodeID string) bool {
+	return cert.Subject.CommonName == nodeID || slices.Contains(cert.DNSNames, nodeID)
 }

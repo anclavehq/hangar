@@ -93,3 +93,39 @@ func TestCreateWithoutDataWritesNothing(t *testing.T) {
 		t.Errorf("backup create left files behind: %v", entries)
 	}
 }
+
+func TestLoadLayoutNamesTheClusterNodeOnlyInClusterMode(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "cluster node", body: "[cluster]\nenabled = true\nnode_id = \"node-a\"\n", want: "node-a"},
+		{name: "cluster mode off", body: "[cluster]\nenabled = false\nnode_id = \"node-a\"\n"},
+		{name: "single server"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte("data_directory = \"/srv/hangar\"\n"+tt.body), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+
+			layout, err := loadLayout(path)
+			if err != nil {
+				t.Fatalf("loadLayout: %v", err)
+			}
+			if layout.NodeID != tt.want {
+				t.Fatalf("node id = %q, want %q", layout.NodeID, tt.want)
+			}
+		})
+	}
+}
+
+func TestClusterBackupNeedsAnAbsoluteDirectory(t *testing.T) {
+	err := createClusterBackup(nil, "backups/today")
+	if err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("relative directory: %v", err)
+	}
+}

@@ -103,9 +103,16 @@ func TestCommitObjectCompletesMultipartAtomically(t *testing.T) {
 
 type deletionRecorder struct{ deleted []string }
 
-func (r *deletionRecorder) OnPut(key, value []byte) {}
+func (r *deletionRecorder) Augment(ops []database.BatchOp) ([]database.BatchOp, func(error), error) {
+	for _, op := range ops {
+		if op.Delete {
+			r.deleted = append(r.deleted, string(op.Key))
+		}
+	}
+	return ops, nil, nil
+}
 
-func (r *deletionRecorder) OnDelete(key []byte) { r.deleted = append(r.deleted, string(key)) }
+func (r *deletionRecorder) CheckRange(start, end []byte) error { return nil }
 
 func TestCommitObjectRemoteReplicatesMultipartCleanup(t *testing.T) {
 	testutil.SetupDB(t)

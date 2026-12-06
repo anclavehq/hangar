@@ -6,7 +6,6 @@ import (
 	"github.com/anclavehq/hangar/internal/api/http/response"
 	bucketService "github.com/anclavehq/hangar/internal/service/bucket"
 	"github.com/anclavehq/hangar/internal/service/replication"
-	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/gofiber/fiber/v2"
 	"github.com/phuslu/log"
 )
@@ -107,13 +106,11 @@ func GetBucket(c *fiber.Ctx) error {
 	}
 
 	view := newBucketResponse(bucketInfo)
-	if storage.MetadataStoreIsLocal() {
-		bytes, objects, err := bucketService.GetUsage(bucketName)
-		if err != nil {
-			log.Warn().Err(err).Str("bucket", bucketName).Msg("Bucket usage unavailable; answering without it.")
-		} else {
-			view.Usage = &bucketUsage{Bytes: bytes, Objects: objects}
-		}
+	bytes, objects, err := bucketService.GetUsage(bucketName)
+	if err != nil {
+		log.Warn().Err(err).Str("bucket", bucketName).Msg("Bucket usage unavailable; answering without it.")
+	} else {
+		view.Usage = &bucketUsage{Bytes: bytes, Objects: objects}
 	}
 
 	return c.JSON(view)

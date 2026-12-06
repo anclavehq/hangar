@@ -1,7 +1,6 @@
 package bucket
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,6 +120,11 @@ func CreateBucket(req *CreateBucketRequest) (*CreateBucketResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	usageOps, err := storage.UsageResetOps(req.Name, true)
+	if err != nil {
+		return nil, err
+	}
+	ops = append(ops, usageOps...)
 
 	if err := db.ApplyBatch(ops); err != nil {
 		return nil, fmt.Errorf("failed to store bucket %s: %w", req.Name, err)
@@ -221,26 +225,13 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		}
 	}
 
-	metaPrefix := []byte(fmt.Sprintf("metadata:%s/", req.Name))
-
-	iter, err := db.NewIteratorWithPrefix(metaPrefix)
+	objectKeys, err := listBucketObjectKeys(req.Name, req.Force)
 	if err != nil {
-		return fmt.Errorf("failed to create iterator: %w", err)
+		return err
 	}
-
-	var objectKeys []string
-	for iter.SeekGE(metaPrefix); iter.Valid(); iter.Next() {
-		k := iter.Key()
-		if !bytes.HasPrefix(k, metaPrefix) {
-			break
-		}
-		if !req.Force {
-			iter.Close()
-			return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketNotEmpty, req.Name)
-		}
-		objectKeys = append(objectKeys, string(k[len(metaPrefix):]))
+	if len(objectKeys) > 0 && !req.Force {
+		return fmt.Errorf("%w: %s. Use force=true to delete", ErrBucketNotEmpty, req.Name)
 	}
-	iter.Close()
 
 	if !req.Force {
 		versions, _, vErr := storage.ScanBucketVersions(req.Name)
@@ -281,8 +272,8 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 		}
 	}
 
-	if err := storage.DeleteBucketPointers(req.Name, objectKeys); err != nil {
-		return fmt.Errorf("failed to delete bucket metadata: %w", err)
+	if err := deleteObjectPointers(req.Name, objectKeys); err != nil {
+		return err
 	}
 
 	if err := deleteBucketRecords(db, req.Name); err != nil {
@@ -290,6 +281,41 @@ func DeleteBucket(req *DeleteBucketRequest) error {
 	}
 
 	invalidateLoggingCache(req.Name)
+	return nil
+}
+
+// listBucketObjectKeys lists the objects of the bucket across the cluster. Without all, it stops
+// at the first one, which is enough to tell the bucket is not empty.
+func listBucketObjectKeys(name string, all bool) ([]string, error) {
+	prefix := storage.BucketMetadataPrefix(name)
+
+	var keys []string
+	err := storage.ActiveMetadataStore().ListRaw(prefix, "", func(k, _ []byte) bool {
+		keys = append(keys, string(k[len(prefix):]))
+		return all
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list objects of bucket %s: %w", name, err)
+	}
+	return keys, nil
+}
+
+// deleteObjectPointers removes the objects of a deleted bucket. In a cluster each one is deleted
+// on its owners, so no copy outlives the bucket and shows up again if the bucket is recreated.
+func deleteObjectPointers(name string, keys []string) error {
+	if storage.MetadataStoreIsLocal() {
+		if err := storage.DeleteBucketPointers(name, keys); err != nil {
+			return fmt.Errorf("failed to delete bucket metadata: %w", err)
+		}
+		return nil
+	}
+
+	store := storage.ActiveMetadataStore()
+	for _, key := range keys {
+		if _, err := store.DeleteRaw(name, key); err != nil && !errors.Is(err, pebble.ErrNotFound) {
+			return fmt.Errorf("delete object %s of bucket %s: %w", key, name, err)
+		}
+	}
 	return nil
 }
 
@@ -304,8 +330,12 @@ func deleteBucketRecords(db *database.PebbleDB, name string) error {
 		return fmt.Errorf("list pending replication deletes of %s: %w", name, err)
 	}
 
+	usageOps, err := storage.UsageResetOps(name, false)
+	if err != nil {
+		return err
+	}
 	deleteRecords := func(accessOps []database.BatchOp) error {
-		return db.ApplyBatch(slices.Concat(bucketRecordDeletions(name), pendingDeletes, accessOps))
+		return db.ApplyBatch(slices.Concat(bucketRecordDeletions(name), pendingDeletes, usageOps, accessOps))
 	}
 	if err := auth.RevokeBucketAccess(name, deleteRecords); err != nil {
 		return fmt.Errorf("delete bucket %s, its configuration and its credentials: %w", name, err)

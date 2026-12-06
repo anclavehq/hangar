@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"net"
 	"testing"
 	"time"
 
@@ -82,13 +81,14 @@ func TestReplicatedLayoutPointer(t *testing.T) {
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}
-				if err := (localKVHandler{}).ReplicateKV(&rpc.KVOp{Op: "put", Key: layoutKey(tt.pointer), Value: data}); err != nil {
-					t.Fatalf("replicate body: %v", err)
-				}
+				peer.appendEntry(t, &rpc.ReplicatedRecord{Key: layoutKey(tt.pointer), Value: data})
 			}
+			peer.appendEntry(t, &rpc.ReplicatedRecord{Key: []byte(layoutCurrentKey), Value: layoutPointer(tt.pointer)})
 
-			if err := (localKVHandler{}).ReplicateKV(&rpc.KVOp{Op: "put", Key: []byte(layoutCurrentKey), Value: layoutPointer(tt.pointer)}); err != nil {
-				t.Fatalf("replicate pointer: %v", err)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := rt.pullFrom(ctx, peer.id); err != nil {
+				t.Fatalf("pull: %v", err)
 			}
 
 			waitFor(t, 5*time.Second, "replicated layout pointer adopted", func() bool {
@@ -96,34 +96,6 @@ func TestReplicatedLayoutPointer(t *testing.T) {
 			})
 			assertLayoutVersion(t, rt, tt.want)
 		})
-	}
-}
-
-func TestReplicatedLayoutPointerAcknowledgesBeforeTheBodyArrives(t *testing.T) {
-	secret := testSecret(0x25)
-	rt := startTestRuntime(t, "self", secret)
-
-	silent, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { _ = silent.Close() })
-
-	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr()}, {ID: "silent", Addr: silent.Addr().String()}}
-	if err := rt.Cluster.AdoptLayout(signedLayout(secret, 3, nodes...)); err != nil {
-		t.Fatalf("adopt v3: %v", err)
-	}
-	now := time.Now()
-	rt.Cluster.mu.Lock()
-	rt.Cluster.view.Upsert(NodeState{ID: "silent", Addr: silent.Addr().String(), Status: StatusActive, LastSeen: now})
-	rt.Cluster.mu.Unlock()
-
-	started := time.Now()
-	if err := (localKVHandler{}).ReplicateKV(&rpc.KVOp{Op: "put", Key: []byte(layoutCurrentKey), Value: layoutPointer(4)}); err != nil {
-		t.Fatalf("replicate pointer: %v", err)
-	}
-	if elapsed := time.Since(started); elapsed > time.Second {
-		t.Fatalf("pointer acknowledged after %v, while its body was still being fetched", elapsed)
 	}
 }
 
@@ -173,7 +145,7 @@ func TestHeartbeatAheadPullsLayoutFromPeer(t *testing.T) {
 	assertLayoutVersion(t, rt, 4)
 }
 
-func TestBulkSyncAdoptsOnlyANewerLayout(t *testing.T) {
+func TestResyncAdoptsOnlyANewerLayout(t *testing.T) {
 	secret := testSecret(0x24)
 
 	tests := []struct {
@@ -198,8 +170,8 @@ func TestBulkSyncAdoptsOnlyANewerLayout(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, err := rt.PullBulkSyncFrom(ctx, peer.id); err != nil {
-				t.Fatalf("bulk sync: %v", err)
+			if _, err := rt.resyncFrom(ctx, peer.id, ""); err != nil {
+				t.Fatalf("resync: %v", err)
 			}
 
 			assertLayoutVersion(t, rt, tt.want)
@@ -207,5 +179,36 @@ func TestBulkSyncAdoptsOnlyANewerLayout(t *testing.T) {
 				t.Fatalf("layout body v%d not synced: %v", tt.peerCurrent, err)
 			}
 		})
+	}
+}
+
+func TestSameVersionLayoutsConvergeOnTheRecordTheLogKept(t *testing.T) {
+	secret := testSecret(0x25)
+	rt := startTestRuntime(t, "self", secret)
+	peer := startFakePeer(t, "peer", secret)
+	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr(), Capacity: 1}, {ID: peer.id, Addr: peer.addr, Capacity: 1}}
+
+	if err := rt.Cluster.AdoptLayout(signedLayout(secret, 3, nodes...)); err != nil {
+		t.Fatalf("adopt v3: %v", err)
+	}
+	markPeersActive(rt, peer)
+
+	rival := signedLayout(secret, 3, LayoutNode{ID: "self", Addr: rt.Addr(), Capacity: 1}, LayoutNode{ID: peer.id, Addr: peer.addr, Capacity: 4})
+	data, err := json.Marshal(rival)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	peer.appendEntry(t, &rpc.ReplicatedRecord{Key: layoutKey(3), Value: data})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rt.pullFrom(ctx, peer.id); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+
+	assertLayoutVersion(t, rt, 3)
+	running := rt.Cluster.Layout()
+	if string(running.signingBytes()) != string(rival.signingBytes()) {
+		t.Fatalf("running layout %+v, want the replicated rival %+v", running.Nodes, rival.Nodes)
 	}
 }

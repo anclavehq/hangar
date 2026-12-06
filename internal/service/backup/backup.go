@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/anclavehq/hangar/internal/cluster"
 	"github.com/anclavehq/hangar/internal/database"
 )
 
@@ -29,6 +30,8 @@ type Manifest struct {
 	ChunkBytes int64     `json:"chunk_bytes"`
 	ChunkFiles int64     `json:"chunk_files"`
 	Drives     int       `json:"drives,omitempty"`
+
+	Cluster *ClusterCut `json:"cluster,omitempty"`
 }
 
 // Layout says where a node keeps its data. The data directory holds the metadata store and the
@@ -37,6 +40,7 @@ type Manifest struct {
 // directory, and the next start spreads it onto the drives that hold the copies. Chunks live in
 // ChunksDir, plus one tree per drive of a drive set.
 type Layout struct {
+	NodeID         string
 	DataDir        string
 	ChunksDir      string
 	Drives         []string
@@ -57,7 +61,10 @@ const (
 	driveFormat   = "format.json"
 )
 
-var ErrDriveCountMismatch = errors.New("backup and configuration list a different number of drives")
+var (
+	ErrDriveCountMismatch = errors.New("backup and configuration list a different number of drives")
+	ErrNodeMismatch       = errors.New("backup and configuration name a different cluster node")
+)
 
 var (
 	ErrBackupExists    = errors.New("backup destination already exists")
@@ -255,6 +262,9 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 		return nil, fmt.Errorf("%w: missing store/", ErrInvalidBackup)
 	}
 
+	if m.Cluster != nil && m.Cluster.Node != layout.NodeID {
+		return nil, fmt.Errorf("%w: the backup is of node %q, the configuration is node %q", ErrNodeMismatch, m.Cluster.Node, layout.NodeID)
+	}
 	if m.Drives != len(layout.Drives) {
 		return nil, fmt.Errorf("%w: the backup holds %d drives, the configuration lists %d", ErrDriveCountMismatch, m.Drives, len(layout.Drives))
 	}
@@ -306,6 +316,13 @@ func Restore(inDir string, layout Layout) (m *Manifest, err error) {
 
 	if _, _, err := copyTree(storeSrc, storeDst); err != nil {
 		return nil, fmt.Errorf("restore metadata: %w", err)
+	}
+	restoreCut := ""
+	if m.Cluster != nil {
+		restoreCut = m.Cluster.ID
+	}
+	if err := cluster.ForgetReplicationEpoch(storeDst, restoreCut); err != nil {
+		return nil, err
 	}
 	if err := restoreSecrets(filepath.Join(inDir, secretsDir), secretsDst, layout); err != nil {
 		return nil, err

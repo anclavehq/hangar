@@ -6,14 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/phuslu/log"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
 	"github.com/anclavehq/hangar/internal/database"
-	"github.com/anclavehq/hangar/internal/storage"
 )
 
 const (
@@ -21,7 +23,6 @@ const (
 	walEntryPrefix  = "mwal:e:"
 	walCursorPrefix = "mwal:cur:"
 
-	WALRetention   = 24 * time.Hour
 	WALCatchupSize = 1000
 )
 
@@ -34,7 +35,10 @@ type WALEntry struct {
 	Value  []byte `json:"value,omitempty"`
 }
 
-var walAppendMu sync.Mutex
+var (
+	walAppendMu sync.Mutex
+	walHead     atomic.Uint64
+)
 
 func walEntryKey(seq uint64) []byte {
 	var buf [8]byte
@@ -46,50 +50,48 @@ func walCursorKey(peer NodeID) []byte {
 	return []byte(walCursorPrefix + string(peer))
 }
 
-func nextWALSeq(db *database.PebbleDB) (uint64, error) {
-	data, err := db.Get([]byte(walSeqKey))
-	if err != nil && !errors.Is(err, pebble.ErrNotFound) {
-		return 0, err
-	}
-	var seq uint64
-	if len(data) == 8 {
-		seq = binary.BigEndian.Uint64(data)
-	}
-	seq++
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], seq)
-	if err := db.PutSilent([]byte(walSeqKey), buf[:]); err != nil {
-		return 0, err
-	}
-	return seq, nil
-}
-
 func AppendWAL(op, bucket, key string, value []byte) error {
 	db := database.LocalStore()
 	if db == nil {
 		return errors.New("database not initialized")
 	}
+	return appendWALWith(db, op, bucket, key, value, db.ApplyBatchSilent)
+}
 
+// appendWALWith logs an entry in the batch commit stores with the change it records, so one synced
+// commit holds both: the log never misses a change that landed, nor holds one that did not.
+func appendWALWith(db *database.PebbleDB, op, bucket, key string, value []byte, commit func(walOps []database.BatchOp) error) error {
 	walAppendMu.Lock()
 	defer walAppendMu.Unlock()
 
-	seq, err := nextWALSeq(db)
+	current, err := currentWALSeq(db)
 	if err != nil {
 		return err
 	}
-	entry := WALEntry{
+	seq := current + 1
+	data, err := json.Marshal(WALEntry{
 		Seq:    seq,
 		Ts:     time.Now().UnixMilli(),
 		Op:     op,
 		Bucket: bucket,
 		Key:    key,
 		Value:  value,
-	}
-	data, err := json.Marshal(entry)
+	})
 	if err != nil {
 		return err
 	}
-	return db.PutSilent(walEntryKey(seq), data)
+
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], seq)
+	walOps := []database.BatchOp{
+		{Key: []byte(walSeqKey), Value: buf[:]},
+		{Key: walEntryKey(seq), Value: data},
+	}
+	if err := commit(walOps); err != nil {
+		return err
+	}
+	walHead.Store(seq)
+	return nil
 }
 
 func GetWALCursor(peer NodeID) (uint64, error) {
@@ -188,69 +190,86 @@ func (localCatchupHandler) ReplicaCatchup(afterSeq uint64, fn func(*rpc.WALEntry
 	})
 }
 
+// catchUpFromPeer replays the metadata log of peer from where this node stopped, a page at a time
+// until it reaches the end. When the log no longer holds the next entry, purged by age or lost
+// with a rollback of the peer, it asks for a full metadata sync, which brings the missed records.
 func (r *Runtime) catchUpFromPeer(ctx context.Context, peer NodeID) error {
+	for ctx.Err() == nil {
+		page, err := r.catchUpPage(ctx, peer)
+		if err != nil {
+			return err
+		}
+		if page.gap {
+			log.Info().Str("peer", string(peer)).Uint64("after", page.cursor).Msg("The metadata log of a peer no longer holds every change this node missed; running a full metadata sync.")
+			r.nudgeMetadataSync()
+		}
+		if page.received < WALCatchupSize {
+			return nil
+		}
+	}
+	return ctx.Err()
+}
+
+type walCatchUpPage struct {
+	cursor   uint64
+	received int
+	gap      bool
+}
+
+func (r *Runtime) catchUpPage(ctx context.Context, peer NodeID) (walCatchUpPage, error) {
 	cursor, err := GetWALCursor(peer)
 	if err != nil {
-		return err
+		return walCatchUpPage{}, err
 	}
+	page := walCatchUpPage{cursor: cursor}
 
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	cli, err := r.Pool.Client(cctx, peer)
 	if err != nil {
-		return err
+		return page, err
 	}
-
 	stream, err := cli.ReplicaCatchup(cctx, &rpc.CatchupCursor{ShardId: string(peer), LastSeq: cursor})
 	if err != nil {
-		return err
+		return page, err
 	}
+	defer func() { _ = stream.Close() }()
 
-	applied := 0
-	var lastSeq uint64
+	owns := NewClusteredMetadataStore(r).owns
+	lastSeq := cursor
 	for {
 		w, err := stream.Recv()
-		if err != nil {
+		if errors.Is(err, io.EOF) {
 			break
 		}
+		if err != nil {
+			return page, fmt.Errorf("read the metadata log of %s after seq %d: %w", peer, lastSeq, err)
+		}
+		page.received++
+
 		var entry WALEntry
 		if err := json.Unmarshal(w.Payload, &entry); err != nil {
+			return page, fmt.Errorf("decode the metadata log entry of %s after seq %d: %w", peer, lastSeq, err)
+		}
+		if entry.Seq <= lastSeq {
 			continue
 		}
-		if entry.Seq <= cursor {
-			continue
+		if entry.Seq != lastSeq+1 {
+			page.gap = true
 		}
-		if err := applyWALEntry(&entry); err != nil {
-			return fmt.Errorf("apply seq %d: %w", entry.Seq, err)
+		if err := r.metadata.applyWALEntry(&entry, owns); err != nil {
+			return page, fmt.Errorf("apply seq %d: %w", entry.Seq, err)
 		}
-		applied++
-		if entry.Seq > lastSeq {
-			lastSeq = entry.Seq
-		}
+		lastSeq = entry.Seq
 	}
 
-	if lastSeq > 0 {
+	if lastSeq > cursor {
 		if err := SetWALCursor(peer, lastSeq); err != nil {
-			return err
+			return page, err
 		}
 	}
-	return nil
-}
-
-func applyWALEntry(e *WALEntry) error {
-	var local storage.LocalMetadataStore
-	switch e.Op {
-	case "put":
-		return local.PutRaw(e.Bucket, e.Key, e.Value)
-	case "del":
-		_, err := local.DeleteRaw(e.Bucket, e.Key)
-		if err != nil && !errors.Is(err, pebble.ErrNotFound) {
-			return err
-		}
-		return nil
-	}
-	return nil
+	return page, nil
 }
 
 func (r *Runtime) StartCatchupLoop(ctx context.Context, interval time.Duration) {
@@ -284,7 +303,9 @@ func (r *Runtime) StartCatchupLoop(ctx context.Context, interval time.Duration) 
 					_ = r.catchUpFromPeer(ctx, peer)
 				}(id)
 			}
-			_, _ = PurgeOldWAL(WALRetention)
+			if _, err := PurgeOldWAL(r.logRetention); err != nil {
+				log.Warn().Err(err).Msg("Failed to purge old metadata log entries.")
+			}
 		}
 	}
 }

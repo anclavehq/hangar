@@ -257,6 +257,9 @@ func ensureChunksPresent(hashes []string) error {
 		if !ok {
 			return fmt.Errorf("%w: chunk %s is gone", ErrCopySourceNotFound, h)
 		}
+		if err := storage.ReuseChunk(store, h); err != nil {
+			return fmt.Errorf("restore copy source chunk %s: %w", h, err)
+		}
 	}
 	return nil
 }
@@ -310,6 +313,9 @@ func loadCopySource(req *CopyObjectRequest) (*storage.Metadatas, error) {
 		src, err = GetVersionMetadata(req.SrcBucket, req.SrcKey, req.SrcVersion)
 	} else {
 		src, err = storage.GetMetadataFromBucket(req.SrcBucket, req.SrcKey)
+	}
+	if Unavailable(err) {
+		return nil, err
 	}
 	if err != nil {
 		return nil, ErrCopySourceNotFound

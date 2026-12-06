@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -99,34 +100,58 @@ func TestPurgeOldWAL(t *testing.T) {
 	}
 }
 
-func TestApplyWALEntryPut(t *testing.T) {
-	setupWALDB(t)
-
-	e := &WALEntry{Op: "put", Bucket: "b", Key: "k", Value: []byte("hello")}
-	if err := applyWALEntry(e); err != nil {
-		t.Fatalf("apply: %v", err)
+func startCatchUpPeer(t *testing.T, seed byte) (*Runtime, *fakePeer) {
+	t.Helper()
+	secret := testSecret(seed)
+	rt := startTestRuntime(t, "self", secret)
+	peer := startFakePeer(t, "peer", secret)
+	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr()}, {ID: peer.id, Addr: peer.addr}}
+	if err := rt.Cluster.AdoptLayout(signedLayout(secret, 1, nodes...)); err != nil {
+		t.Fatalf("adopt layout: %v", err)
 	}
+	drainMetadataSyncNudge(rt)
+	return rt, peer
+}
 
-	got, err := (struct{ s string }{}).s, error(nil)
-	_ = got
-	_ = err
-
-	data, derr := (LocalMetaForTest{}).Get("b", "k")
-	if derr != nil {
-		t.Fatalf("get: %v", derr)
-	}
-	if string(data) != "hello" {
-		t.Fatalf("got %q", data)
+func drainMetadataSyncNudge(rt *Runtime) bool {
+	select {
+	case <-rt.metadataSyncNudge:
+		return true
+	default:
+		return false
 	}
 }
 
-type LocalMetaForTest struct{}
-
-func (LocalMetaForTest) Get(bucket, key string) ([]byte, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, nil
+func TestCatchUpReplaysTheWholeLogPageByPage(t *testing.T) {
+	rt, peer := startCatchUpPeer(t, 0x31)
+	total := 2*WALCatchupSize + 17
+	for seq := 1; seq <= total; seq++ {
+		peer.holdWAL(uint64(seq))
 	}
-	k := []byte("metadata:" + bucket + "/" + key)
-	return db.Get(k)
+
+	if err := rt.catchUpFromPeer(context.Background(), peer.id); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	cursor, err := GetWALCursor(peer.id)
+	if err != nil || cursor != uint64(total) {
+		t.Fatalf("cursor after catch-up = %d, %v; want %d", cursor, err, total)
+	}
+	if drainMetadataSyncNudge(rt) {
+		t.Fatal("a complete log asked for a full metadata sync")
+	}
+}
+
+func TestCatchUpAsksForAFullSyncWhenTheLogLostEntries(t *testing.T) {
+	rt, peer := startCatchUpPeer(t, 0x32)
+	peer.holdWAL(5, 6, 7)
+
+	if err := rt.catchUpFromPeer(context.Background(), peer.id); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	if !drainMetadataSyncNudge(rt) {
+		t.Fatal("entries 1 to 4 were purged from the peer's log, but no full metadata sync was asked")
+	}
+	if cursor, _ := GetWALCursor(peer.id); cursor != 7 {
+		t.Fatalf("cursor = %d, want 7", cursor)
+	}
 }

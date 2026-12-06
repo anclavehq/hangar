@@ -8,13 +8,15 @@ import (
 )
 
 type countingHook struct {
-	puts    atomic.Int64
-	deletes atomic.Int64
+	calls atomic.Int64
 }
 
-func (h *countingHook) OnPut(key, value []byte) { h.puts.Add(1) }
+func (h *countingHook) Augment(ops []BatchOp) ([]BatchOp, func(error), error) {
+	h.calls.Add(1)
+	return ops, nil, nil
+}
 
-func (h *countingHook) OnDelete(key []byte) { h.deletes.Add(1) }
+func (h *countingHook) CheckRange(start, end []byte) error { return nil }
 
 func TestPebbleDBHookConcurrentSwap(t *testing.T) {
 	tests := []struct {
@@ -74,11 +76,11 @@ func TestPebbleDBHookConcurrentSwap(t *testing.T) {
 			}
 
 			db.SetHook(hook)
-			before := hook.puts.Load() + hook.deletes.Load()
+			before := hook.calls.Load()
 			if err := tc.write(db, writes); err != nil {
 				t.Fatalf("final write: %v", err)
 			}
-			if after := hook.puts.Load() + hook.deletes.Load(); after != before+1 {
+			if after := hook.calls.Load(); after != before+1 {
 				t.Fatalf("hook calls = %d, want %d", after, before+1)
 			}
 		})

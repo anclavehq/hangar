@@ -45,18 +45,6 @@ func BackfillUsageCounters() error {
 	return nil
 }
 
-func InvalidateUsageCounters() error {
-	db := database.LocalStore()
-	if db == nil {
-		return ErrDatabaseClosed
-	}
-
-	if err := db.Delete([]byte(usageCompleteKey)); err != nil {
-		return fmt.Errorf("clear usage backfill marker: %w", err)
-	}
-	return nil
-}
-
 func staleUsageDeletions(db *database.PebbleDB) ([]database.BatchOp, error) {
 	it, err := db.NewIteratorWithPrefix([]byte(usagePrefix))
 	if err != nil {
@@ -89,7 +77,7 @@ func scanAllPointerUsage(db *database.PebbleDB) (map[string]BucketUsage, error) 
 			continue
 		}
 
-		u := pointerUsage(it.Value())
+		u := PointerUsage(it.Value())
 		if u.isZero() {
 			continue
 		}

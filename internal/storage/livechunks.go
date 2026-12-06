@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -203,6 +204,97 @@ func MarkLive(ctx context.Context) (*LiveSets, error) {
 	lastLiveChunkRefs.Store(int64(sets.Chunks.refs))
 	lastLiveInlineRefs.Store(int64(sets.inline.refs))
 	return sets, nil
+}
+
+func NewLiveChunkSet() *LiveChunkSet {
+	return newLiveChunkSet(int(lastLiveChunkRefs.Load()))
+}
+
+func (s *LiveChunkSet) Add(name string) {
+	s.add(name)
+}
+
+// AddRecordRefs adds the chunks an object, version or part record refers to.
+func (s *LiveChunkSet) AddRecordRefs(raw []byte) error {
+	return visitChunkRefs(raw, s.addRef)
+}
+
+// AddLocalSettingsRefs adds the chunks of the object version and multipart part records stored
+// here. A cluster replicates these to every node, so the leader's copy lists them all.
+func (s *LiveChunkSet) AddLocalSettingsRefs(ctx context.Context) error {
+	db := database.LocalStore()
+	if db == nil {
+		return ErrDatabaseClosed
+	}
+	snap, err := db.NewSnapshot()
+	if err != nil {
+		return fmt.Errorf("mark live refs: %w", err)
+	}
+	defer snap.Close()
+
+	for _, prefix := range []string{versionPrefix, mpuPartPrefix} {
+		if err := scanPrefixRecords(ctx, snap, prefix, s.AddRecordRefs); err != nil {
+			return fmt.Errorf("mark live refs: %w", err)
+		}
+	}
+	return nil
+}
+
+// MarshalBinary encodes the set for another node to sweep against.
+func (s *LiveChunkSet) MarshalBinary() ([]byte, error) {
+	size := 8
+	for _, layer := range s.layers {
+		size += 16 + 8*len(layer.bits)
+	}
+	out := make([]byte, 0, size)
+	out = binary.BigEndian.AppendUint64(out, uint64(len(s.layers)))
+	for _, layer := range s.layers {
+		out = binary.BigEndian.AppendUint64(out, uint64(layer.capacity))
+		out = binary.BigEndian.AppendUint64(out, uint64(len(layer.bits)))
+		for _, word := range layer.bits {
+			out = binary.BigEndian.AppendUint64(out, word)
+		}
+	}
+	return out, nil
+}
+
+func UnmarshalLiveChunkSet(raw []byte) (*LiveChunkSet, error) {
+	read := func() (uint64, error) {
+		if len(raw) < 8 {
+			return 0, errors.New("live chunk set is truncated")
+		}
+		v := binary.BigEndian.Uint64(raw)
+		raw = raw[8:]
+		return v, nil
+	}
+
+	count, err := read()
+	if err != nil {
+		return nil, err
+	}
+	set := &LiveChunkSet{}
+	for range count {
+		capacity, err := read()
+		if err != nil {
+			return nil, err
+		}
+		words, err := read()
+		if err != nil {
+			return nil, err
+		}
+		if words == 0 || uint64(len(raw)) < 8*words {
+			return nil, fmt.Errorf("live chunk set layer of %d words is truncated", words)
+		}
+		layer := &bloomLayer{bits: make([]uint64, words), numBits: words * 64, capacity: int(capacity)}
+		for i := range layer.bits {
+			layer.bits[i], _ = read()
+		}
+		set.layers = append(set.layers, layer)
+	}
+	if len(set.layers) == 0 || len(raw) != 0 {
+		return nil, errors.New("live chunk set is malformed")
+	}
+	return set, nil
 }
 
 func BuildLiveChunkSet() (*LiveChunkSet, error) {

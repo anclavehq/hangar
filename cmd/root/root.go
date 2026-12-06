@@ -21,6 +21,7 @@ import (
 	"github.com/anclavehq/hangar/internal/service/accesslog"
 	"github.com/anclavehq/hangar/internal/service/audit"
 	"github.com/anclavehq/hangar/internal/service/auth"
+	backupsvc "github.com/anclavehq/hangar/internal/service/backup"
 	"github.com/anclavehq/hangar/internal/service/events"
 	gcService "github.com/anclavehq/hangar/internal/service/gc"
 	"github.com/anclavehq/hangar/internal/service/iam"
@@ -218,6 +219,11 @@ func runServer(configPath string) error {
 
 	var clusterRuntime *cluster.Runtime
 	if config.ClusterEnabled() {
+		if err := backupsvc.DiscardStaged(config.DataPath()); err != nil {
+			log.Error().Err(err).Msg("Failed to remove the staged copy of an interrupted cluster backup.")
+			return err
+		}
+
 		tlsServer, tlsClient, terr := cluster.BuildTLSConfigs(cluster.TLSOptions{
 			CertFile:   config.ClusterTLSCert(),
 			KeyFile:    config.ClusterTLSKey(),
@@ -231,19 +237,22 @@ func runServer(configPath string) error {
 
 		var err error
 		clusterRuntime, err = cluster.Start(ctx, cluster.Config{
-			NodeID:         cluster.NodeID(config.ClusterNodeID()),
-			Listen:         config.ClusterBindAddr(),
-			Seeds:          config.ClusterSeeds(),
-			Zone:           config.ClusterZone(),
-			Capacity:       config.ClusterCapacity(),
-			Tags:           config.ClusterTags(),
-			Secret:         config.ClusterSharedSecret(),
-			PreviousSecret: config.ClusterPreviousSharedSecret(),
-			HeartbeatMS:    int(config.ClusterHeartbeat().Milliseconds()),
-			ECData:         config.ECDataShards(),
-			ECParity:       config.ECParityShards(),
-			TLSServer:      tlsServer,
-			TLSClient:      tlsClient,
+			NodeID:           cluster.NodeID(config.ClusterNodeID()),
+			Listen:           config.ClusterBindAddr(),
+			Seeds:            config.ClusterSeeds(),
+			Zone:             config.ClusterZone(),
+			Capacity:         config.ClusterCapacity(),
+			Tags:             config.ClusterTags(),
+			Secret:           config.ClusterSharedSecret(),
+			PreviousSecret:   config.ClusterPreviousSharedSecret(),
+			HeartbeatMS:      int(config.ClusterHeartbeat().Milliseconds()),
+			LogRetention:     config.ClusterLogRetention(),
+			ResyncWait:       config.ClusterResyncWait(),
+			ECData:           config.ECDataShards(),
+			ECParity:         config.ECParityShards(),
+			TLSServer:        tlsServer,
+			TLSClient:        tlsClient,
+			BindNodeIdentity: config.ClusterTLSBindNodeID(),
 		})
 		if err != nil {
 			log.Error().Err(err).Msg("Failed to start cluster runtime.")
@@ -256,39 +265,40 @@ func runServer(configPath string) error {
 			return err
 		}
 
-		storage.SetMetadataStore(cluster.NewClusteredMetadataStore(clusterRuntime.Cluster, clusterRuntime.Pool))
+		clusterRuntime.SetBackupWriter(backupsvc.NodeWriter{Layout: backupsvc.Layout{DataDir: config.DataPath()}, Store: database.LocalStore})
+		storage.SetMetadataStore(cluster.NewClusteredMetadataStore(clusterRuntime))
 		storage.SetChunkStore(cluster.NewClusteredChunkStore(clusterRuntime.Cluster, clusterRuntime.Pool))
 
 		cl := clusterRuntime.Cluster
+		object.SetRewrapCluster(string(cl.Self()), func(node string) bool { return cl.NodeStatus(cluster.NodeID(node)) == cluster.StatusActive })
 		gcService.SetClusterLeaderCheck(cl.IsGCLeader)
+		gcService.SetClusterCollector(clusterRuntime.CollectGarbage)
 		scrubService.SetClusterLeaderCheck(cl.IsGCLeader)
 		lifecycleService.SetClusterLeaderCheck(cl.IsGCLeader)
 
 		if config.MetricsEnabled() {
-			ecData := config.ECDataShards()
-			ecParity := config.ECParityShards()
 			jobs.Go(func() {
 				cl.StartMetricsSampler(ctx, 5*time.Second, func(vv, lv uint64, alive, total int, leader bool) {
-					metricsService.ObserveCluster(vv, lv, alive, total, leader, ecData, ecParity)
+					geometry := cl.Geometry()
+					metricsService.ObserveCluster(vv, lv, alive, total, leader, geometry.Data, geometry.Parity)
 				})
 			})
 		}
 
 		jobs.Go(func() { clusterRuntime.StartAntiEntropy(ctx, time.Hour) })
 		jobs.Go(func() { clusterRuntime.StartCatchupLoop(ctx, 15*time.Second) })
+		jobs.Go(func() { clusterRuntime.RunTombstonePurge(ctx) })
+		jobs.Go(func() { clusterRuntime.RunMetadataSync(ctx) })
+		jobs.Go(func() { clusterRuntime.RunUsageReconcile(ctx) })
+		jobs.Go(func() { clusterRuntime.RunUsageFlush(ctx) })
+		jobs.Go(func() { clusterRuntime.RunEscapedKeyMigration(ctx) })
+		jobs.Go(func() { clusterRuntime.RunGeometryFollow(ctx) })
 
-		jobs.Go(func() {
-			syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			count, err := clusterRuntime.BootstrapPeerSync(syncCtx, 30, time.Second)
-			if err != nil {
-				log.Warn().Err(err).Msg("Cluster bootstrap sync error.")
-				return
-			}
-			if count > 0 {
-				log.Info().Int("entries", count).Msg("Cluster bootstrap synced replicated KV from peer.")
-			}
-		})
+		if err := clusterRuntime.SyncBeforeServing(ctx); err != nil {
+			log.Error().Err(err).Msg("Failed to synchronise cluster-wide settings.")
+			return err
+		}
+		jobs.Go(func() { clusterRuntime.RunReplication(ctx) })
 
 		log.Info().
 			Str("node_id", config.ClusterNodeID()).
@@ -457,7 +467,6 @@ func listenerStops(httpRouter, metricsApp *fiber.App, pprofSrv *nethttp.Server) 
 
 func migrateEscapedObjectKeys() error {
 	if config.ClusterEnabled() {
-		log.Info().Msg("Cluster mode: legacy percent-escaped object keys are not migrated and keep their escaped names.")
 		return nil
 	}
 
@@ -487,9 +496,6 @@ func purgeBucketTokens() error {
 }
 
 func prepareUsageCounters() error {
-	if config.ClusterEnabled() {
-		return storage.InvalidateUsageCounters()
-	}
 	return storage.BackfillUsageCounters()
 }
 

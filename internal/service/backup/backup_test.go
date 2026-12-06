@@ -122,6 +122,35 @@ func TestCreateAndRestoreRoundtrip(t *testing.T) {
 	}
 }
 
+func TestRestoreMakesTheStoreLeaveItsReplicationEpoch(t *testing.T) {
+	src := seedSourceDataDir(t, map[string][]byte{
+		"s3key:k":      []byte("v"),
+		"rstate:epoch": {0, 0, 0, 0, 0, 0, 0, 7},
+	}, nil)
+	out := filepath.Join(t.TempDir(), "backup")
+	if _, err := Create(Layout{DataDir: src}, out); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, err := Restore(out, Layout{DataDir: dst}); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	db, err := database.NewPebbleDB(filepath.Join(dst, "store"))
+	if err != nil {
+		t.Fatalf("open restored db: %v", err)
+	}
+	defer db.Close()
+
+	if found, err := db.Exist([]byte("rstate:epoch")); err != nil || found {
+		t.Fatalf("restored store kept its replication epoch (found %v, %v)", found, err)
+	}
+	if found, err := db.Exist([]byte("rstate:restored")); err != nil || !found {
+		t.Fatalf("restored store is not marked restored (found %v, %v)", found, err)
+	}
+}
+
 func TestCreateRefusesExistingDestination(t *testing.T) {
 	src := seedSourceDataDir(t, map[string][]byte{"k": []byte("v")}, nil)
 	out := t.TempDir()

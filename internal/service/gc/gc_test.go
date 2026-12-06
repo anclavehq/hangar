@@ -364,21 +364,32 @@ shared_secret_b64 = "` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `
 	})
 }
 
-func TestRunGarbageCollectionDisabledInClusterMode(t *testing.T) {
+func TestClusterModeRunsTheClusterCollectionInsteadOfTheLocalSweep(t *testing.T) {
 	enableClusterMode(t)
 
 	const hash = "dddd000000000000000000000000000000000000000000000000000000000004"
 	path := writeChunkFile(t, hash, 2*time.Hour)
 
+	if _, err := RunGarbageCollection(context.Background(), false); err == nil {
+		t.Fatal("cluster mode without a cluster collector ran a collection")
+	}
+
+	calls := 0
+	SetClusterCollector(func(context.Context, bool) (storage.ChunkSweepStats, error) {
+		calls++
+		return storage.ChunkSweepStats{Total: 3, Deleted: 1, Freed: 7}, nil
+	})
+	t.Cleanup(func() { SetClusterCollector(nil) })
+
 	stats, err := RunGarbageCollection(context.Background(), false)
 	if err != nil {
 		t.Fatalf("RunGarbageCollection: %v", err)
 	}
-	if stats.DeletedChunks != 0 {
-		t.Errorf("DeletedChunks: got=%d want=0 in cluster mode", stats.DeletedChunks)
+	if calls != 1 || stats.TotalChunks != 3 || stats.DeletedChunks != 1 || stats.FreedSpace != 7 {
+		t.Fatalf("stats = %+v after %d collector calls, want the cluster collector's", stats, calls)
 	}
 	if !fileExists(t, path) {
-		t.Error("cluster-mode GC removed a chunk")
+		t.Error("cluster mode ran the local sweep, which sees only this node's records")
 	}
 }
 

@@ -77,7 +77,7 @@ func TestLocalMetadataStoreList(t *testing.T) {
 	_ = s.PutRaw("c", "a", []byte("3"))
 
 	var keys []string
-	err := s.ListRaw("metadata:b/", func(k, _ []byte) bool {
+	err := s.ListRaw("metadata:b/", "", func(k, _ []byte) bool {
 		keys = append(keys, string(k))
 		return true
 	})
@@ -167,7 +167,7 @@ func TestLocalChunkStoreTouchRefreshesModTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("path: %v", err)
 	}
-	old := time.Now().Add(-48 * time.Hour)
+	old := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatalf("age chunk: %v", err)
 	}

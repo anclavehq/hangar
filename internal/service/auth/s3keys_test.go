@@ -310,9 +310,16 @@ type recordingHook struct {
 	deleted []string
 }
 
-func (h *recordingHook) OnPut(key, value []byte) {}
+func (h *recordingHook) Augment(ops []database.BatchOp) ([]database.BatchOp, func(error), error) {
+	for _, op := range ops {
+		if op.Delete {
+			h.deleted = append(h.deleted, string(op.Key))
+		}
+	}
+	return ops, nil, nil
+}
 
-func (h *recordingHook) OnDelete(key []byte) { h.deleted = append(h.deleted, string(key)) }
+func (h *recordingHook) CheckRange(start, end []byte) error { return nil }
 
 func TestRevokeUserS3KeysReachesTheReplicationHook(t *testing.T) {
 	testutil.SetupDB(t)

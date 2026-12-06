@@ -10,6 +10,7 @@ message Hello {
   int64  ts            = 3;
   bytes  hmac          = 4;
   uint32 proto_version = 5;
+  uint32 min_proto_version = 6;
 }
 
 message HelloAck {
@@ -18,6 +19,7 @@ message HelloAck {
   uint64 view_version   = 3;
   uint64 layout_version = 4;
   uint32 proto_version  = 5;
+  uint32 min_proto_version = 6;
 }
 
 message Heartbeat {
@@ -28,6 +30,11 @@ message Heartbeat {
   string gc_leader_hint = 5;
   int64  ts             = 6;
   uint64 load_score     = 7;
+  uint64 metadata_synced = 8;
+  uint64 metadata_log_seq = 9;
+  uint32 ec_data = 10;
+  uint32 ec_parity = 11;
+  uint32 proto_version = 12;
 }
 
 message ChunkRef {
@@ -86,10 +93,31 @@ message Metadata {
   bytes metadata = 2;
 }
 
+message MetadataRecord {
+  string bucket    = 1;
+  string key       = 2;
+  bytes  metadata  = 3;
+  uint64 clock     = 4;
+  string origin    = 5;
+  bool   tombstone = 6;
+  bool   found     = 7;
+  string lease     = 8;
+}
+
+message MetadataKeys {
+  repeated MetadataKey keys = 1;
+  string restore_cut = 2;
+}
+
+message MetadataRecords {
+  repeated MetadataRecord records = 1;
+}
+
 message MetadataAck {
   bool   ok      = 1;
   string error   = 2;
   uint64 wal_seq = 3;
+  uint64 newer_clock = 4;
 }
 
 message ListRequest {
@@ -99,12 +127,25 @@ message ListRequest {
   string continuation_token = 4;
   int32  max_keys           = 5;
   string delimiter          = 6;
+  string start              = 7;
+}
+
+message BucketUsageRequest {
+  string bucket = 1;
+}
+
+message BucketUsageReply {
+  int64 bytes   = 1;
+  int64 objects = 2;
 }
 
 message MetadataEntry {
-  string bucket   = 1;
-  string key      = 2;
-  bytes  metadata = 3;
+  string bucket    = 1;
+  string key       = 2;
+  bytes  metadata  = 3;
+  uint64 clock     = 4;
+  string origin    = 5;
+  bool   tombstone = 6;
 }
 
 message MPUPart {
@@ -191,6 +232,101 @@ message KVEntry {
   bytes value = 2;
 }
 
+message RecordState {
+  uint64 clock     = 1;
+  string origin    = 2;
+  uint64 epoch     = 3;
+  uint64 seq       = 4;
+  bool   tombstone = 5;
+}
+
+message ReplicatedKeys {
+  repeated bytes keys = 1;
+}
+
+message HeldRecord {
+  RecordState state   = 1;
+  bool        present = 2;
+}
+
+message HeldRecords {
+  repeated HeldRecord records = 1;
+}
+
+message KeyLease {
+  string            bucket      = 1;
+  string            key         = 2;
+  string            lease       = 3;
+  uint32            ttl_ms      = 4;
+  ReplicationCursor last_writer = 5;
+  uint64            layout_version = 6;
+}
+
+message KeyLeaseGrant {
+  bool              granted     = 1;
+  ReplicationCursor last_writer = 2;
+}
+
+message SeenMarksRequest {
+  string node_id = 1;
+}
+
+message ObservedMarks {
+  uint64 log_epoch        = 1;
+  uint64 log_seq          = 2;
+  uint64 metadata_log_seq = 3;
+}
+
+message ReplicatedRecord {
+  bytes key       = 1;
+  bytes value     = 2;
+  bool  tombstone = 3;
+}
+
+message ReplicationEntry {
+  uint64 seq    = 1;
+  uint64 clock  = 2;
+  string origin = 3;
+  uint64 epoch  = 4;
+  repeated ReplicatedRecord records = 5;
+}
+
+message ReplicationLogRequest {
+  string node_id   = 1;
+  uint64 epoch     = 2;
+  uint64 after_seq = 3;
+}
+
+message ReplicationLogBatch {
+  uint64 epoch    = 1;
+  uint64 floor    = 2;
+  uint64 last_seq = 3;
+  repeated bytes entries = 4;
+}
+
+message ReplicationNotice {}
+
+message ReplicationCursor {
+  string node_id = 1;
+  uint64 epoch   = 2;
+  uint64 seq     = 3;
+}
+
+message ReplicationSnapshotRequest {
+  string restore_cut = 1;
+}
+
+message SnapshotRecord {
+  bytes       key   = 1;
+  bytes       value = 2;
+  RecordState state = 3;
+}
+
+message ReplicationSnapshotChunk {
+  repeated ReplicationCursor cursors = 1;
+  repeated SnapshotRecord    records = 2;
+}
+
 message JoinRequest {
   string id       = 1;
   string addr     = 2;
@@ -203,6 +339,51 @@ message JoinResponse {
   bool   accepted     = 1;
   string error        = 2;
   bytes  signed_layout = 3;
+}
+
+message GCSession {
+  string id          = 1;
+  int64  deadline_ms = 2;
+}
+
+message GCHeld {
+  repeated string   chunks   = 1;
+  ReplicationCursor log_head = 2;
+}
+
+message GCSweepPart {
+  string          id      = 1;
+  bytes           live    = 2;
+  repeated string held    = 3;
+  bool            dry_run = 4;
+}
+
+message GCSweepReply {
+  int64 total       = 1;
+  int64 orphans     = 2;
+  int64 deleted     = 3;
+  int64 freed_bytes = 4;
+}
+
+enum BackupPhase {
+  BACKUP_HOLD = 0;
+  BACKUP_STAGE = 1;
+  BACKUP_RELEASE = 2;
+  BACKUP_WRITE = 3;
+  BACKUP_ABORT = 4;
+}
+
+message BackupStep {
+  string cut = 1;
+  BackupPhase phase = 2;
+  string dir = 3;
+}
+
+message BackupReport {
+  string dir = 1;
+  int64 store_bytes = 2;
+  int64 chunk_bytes = 3;
+  int64 chunk_files = 4;
 }
 
 service Cluster {
@@ -219,10 +400,11 @@ service Cluster {
   rpc AcquirePending(LeaseRequest) returns (Ack);
   rpc ReleasePending(LeaseRequest) returns (Ack);
 
-  rpc PutMetadata(MetadataOp) returns (MetadataAck);
-  rpc GetMetadata(MetadataKey) returns (Metadata);
-  rpc DeleteMetadata(MetadataKey) returns (Metadata);
+  rpc PutMetadata(MetadataRecord) returns (MetadataAck);
+  rpc GetMetadata(MetadataKey) returns (MetadataRecord);
+  rpc MetadataVersions(MetadataKeys) returns (MetadataRecords);
   rpc ListMetadata(ListRequest) returns (stream MetadataEntry);
+  rpc BucketUsage(BucketUsageRequest) returns (BucketUsageReply);
 
   rpc PutVersion(MetadataOp) returns (MetadataAck);
   rpc GetVersion(MetadataKey) returns (Metadata);
@@ -246,4 +428,17 @@ service Cluster {
   rpc BulkSyncKV(KVBulkRequest) returns (stream KVEntry);
 
   rpc Join(JoinRequest) returns (JoinResponse);
+
+  rpc PullReplicationLog(ReplicationLogRequest) returns (ReplicationLogBatch);
+  rpc NotifyReplication(ReplicationNotice) returns (Ack);
+  rpc ReplicationSnapshot(ReplicationSnapshotRequest) returns (stream ReplicationSnapshotChunk);
+  rpc ReplicationStates(ReplicatedKeys) returns (HeldRecords);
+  rpc SeenMarks(SeenMarksRequest) returns (ObservedMarks);
+  rpc LockKey(KeyLease) returns (KeyLeaseGrant);
+  rpc UnlockKey(KeyLease) returns (Ack);
+  rpc GCBegin(GCSession) returns (GCHeld);
+  rpc GCHeldChunks(GCSession) returns (stream GCHeld);
+  rpc GCSweep(stream GCSweepPart) returns (GCSweepReply);
+  rpc GCEnd(GCSession) returns (Ack);
+  rpc ClusterBackup(BackupStep) returns (BackupReport);
 }

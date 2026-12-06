@@ -36,7 +36,7 @@ Every error is JSON with the shape `{"error": "<message>", "code": "<code>"}`. T
 | `403` | `PublicAccessBlocked`, `Forbidden` |
 | `404` | `BucketNotFound`, `AccessKeyNotFound`, `UserNotFound`, `GroupNotFound`, `PolicyNotFound`, `KMSKeyNotFound`, `RemoteTargetNotFound`, `NoReplicationStream` (no enabled rule sends to the target), `LayoutNotFound`, `NodeNotInLayout`, `NoLayout`, `DriveNotFound`, `NotFound` (unknown route). An unset bucket setting answers `NoSuchBucketPolicy`, `NoSuchPublicAccessBlock`, `NoSuchCORSConfiguration`, `NoSuchEncryptionConfiguration`, `NoSuchLifecycleConfiguration`, `NoSuchLoggingConfiguration`, `NoSuchObjectLockConfiguration`, `NoSuchReplicationConfiguration`, `NoSuchTagSet` or `NoSuchWebsiteConfiguration` |
 | `405` | `MethodNotAllowed` |
-| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `UserExists`, `GroupExists`, `PolicyExists`, `PolicyInUse` (a user or a group still carries the policy), `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `NoDriveSet` (the node keeps its chunks in a single directory), `DriveNotMissing`, `DriveNotEmpty`, `DriveNotMounted`, `Conflict` |
+| `409` | `BucketExists`, `BucketNotEmpty`, `BucketHasPendingUploads`, `InvalidBucketState` (Object Lock or replication forbids the change), `VersioningRequired` (Object Lock on an unversioned bucket), `RemoteTargetExists`, `RemoteTargetInUse`, `UserExists`, `GroupExists`, `PolicyExists`, `PolicyInUse` (a user or a group still carries the policy), `KMSKeyExists`, `KMSKeyDisabled`, `RewrapInProgress`, `LifecycleRunInProgress`, `LayoutStale`, `NoLayout`, `ClusterBackupRunning`, `ClusterNodesDown`, `NoDriveSet` (the node keeps its chunks in a single directory), `DriveNotMissing`, `DriveNotEmpty`, `DriveNotMounted`, `Conflict` |
 | `413` | `EntityTooLarge` |
 | `429` | `TooManyRequests` |
 | `500` | `InternalError` |
@@ -274,7 +274,8 @@ These routes answer `503` `cluster mode disabled` on a single-node server. See [
 | `POST`   | `/admin/cluster/anti-entropy/run` | Run an anti-entropy repair pass |
 | `POST`   | `/admin/cluster/deep-scrub/run`   | Run a deep-scrub pass; requires erasure coding (`400` otherwise) |
 | `GET`    | `/admin/cluster/secret/status`    | Fingerprints of the current and previous shared secrets |
+| `POST`   | `/admin/cluster/backup`           | Back up every node to `<dir>/<node id>` (JSON body `{"dir": "<absolute path>"}`); see [Back up a whole cluster](/docs/operate/backup-restore/#back-up-a-whole-cluster) |
 
-Applying a layout whose version is not above the current one answers `409`, an invalid layout `400`. Removing or draining a node that is not in the layout answers `404`, and `409` when no layout was applied yet. Layout changes, node removal and drain, and anti-entropy and deep-scrub runs are recorded in the audit log.
+Applying a layout whose version is not above the current one answers `409`, an invalid layout `400`. Removing or draining a node that is not in the layout answers `404`, and `409` when no layout was applied yet. A cluster backup answers `400` without an absolute `dir`, `409` `ClusterNodesDown` while a member is down and `409` `ClusterBackupRunning` while another one runs. Layout changes, node removal and drain, anti-entropy and deep-scrub runs and cluster backups are recorded in the audit log.
 
 Next: [S3 API](/docs/reference/s3-api/).

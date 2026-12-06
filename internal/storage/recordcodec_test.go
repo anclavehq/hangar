@@ -270,7 +270,7 @@ func TestListObjectsAcrossMixedRecordFormats(t *testing.T) {
 	}
 
 	var sizes []int64
-	err := LocalMetadataStore{}.ListRaw(metadataPrefix+"b/", func(_, v []byte) bool {
+	err := LocalMetadataStore{}.ListRaw(metadataPrefix+"b/", "", func(_, v []byte) bool {
 		entry, err := DecodeListEntry(v)
 		if err != nil {
 			t.Fatalf("DecodeListEntry: %v", err)

@@ -10,7 +10,7 @@ import (
 var ErrQuotaExceeded = errors.New("quota exceeded")
 
 func GetUsage(name string) (int64, int64, error) {
-	usage, err := storage.ReadBucketUsage(name)
+	usage, err := storage.BucketUsageOf(name)
 	if err != nil {
 		return 0, 0, fmt.Errorf("read usage of bucket %s: %w", name, err)
 	}

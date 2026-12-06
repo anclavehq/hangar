@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"storj.io/drpc/drpcconn"
+	"storj.io/drpc/drpcmanager"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
 )
@@ -26,7 +27,27 @@ var (
 
 const HandshakeWindow = 30 * time.Second
 
-const ProtoVersion = rpc.ProtoVersion
+const (
+	ProtoVersion    = rpc.ProtoVersion
+	MinProtoVersion = rpc.MinProtoVersion
+)
+
+// negotiateProtocol returns the protocol a connection to a peer speaking minVersion to maxVersion
+// uses: the highest version both sides speak. A peer that sends no range speaks only maxVersion,
+// and one that sends no version speaks version 1.
+func negotiateProtocol(minVersion, maxVersion uint32) (uint32, error) {
+	if maxVersion == 0 {
+		maxVersion = 1
+	}
+	if minVersion == 0 || minVersion > maxVersion {
+		minVersion = maxVersion
+	}
+	version := min(ProtoVersion, maxVersion)
+	if version < max(MinProtoVersion, minVersion) {
+		return 0, fmt.Errorf("%w: the peer speaks versions %d to %d, this node %d to %d", ErrVersionMismatch, minVersion, maxVersion, MinProtoVersion, ProtoVersion)
+	}
+	return version, nil
+}
 
 type replayGuard struct {
 	mu   sync.Mutex
@@ -78,11 +99,12 @@ func BuildHello(nodeID string, secret []byte) (*rpc.Hello, error) {
 	ts := time.Now().UnixMilli()
 
 	return &rpc.Hello{
-		NodeId:       nodeID,
-		Nonce:        nonce,
-		Ts:           ts,
-		Hmac:         helloMAC(secret, nodeID, nonce, ts),
-		ProtoVersion: ProtoVersion,
+		NodeId:          nodeID,
+		Nonce:           nonce,
+		Ts:              ts,
+		Hmac:            helloMAC(secret, nodeID, nonce, ts),
+		ProtoVersion:    ProtoVersion,
+		MinProtoVersion: MinProtoVersion,
 	}, nil
 }
 
@@ -122,15 +144,8 @@ func VerifyHello(h *rpc.Hello, secret []byte, knownPeers map[string]struct{}, no
 		return ErrAuthFailed
 	}
 
-	peer := h.ProtoVersion
-	if peer == 0 {
-		peer = 1
-	}
-	if peer != ProtoVersion {
-		return ErrVersionMismatch
-	}
-
-	return nil
+	_, err := negotiateProtocol(h.MinProtoVersion, h.ProtoVersion)
+	return err
 }
 
 func Dial(ctx context.Context, addr, nodeID string, secret []byte, tlsCfg *tls.Config) (*drpcconn.Conn, *rpc.HelloAck, error) {
@@ -163,7 +178,10 @@ func DialTransport(ctx context.Context, tr net.Conn, nodeID string, secret []byt
 }
 
 func handshakeOver(ctx context.Context, tr net.Conn, nodeID string, secret []byte) (*drpcconn.Conn, *rpc.HelloAck, error) {
-	conn := drpcconn.New(tr)
+	// The pool shares this connection between calls: a hard cancel of one call, such as a timeout
+	// or a listing stopped early, would close it under the others, which then fail with
+	// "context canceled". A soft cancel sends a cancel frame and keeps the transport.
+	conn := drpcconn.NewWithOptions(tr, drpcconn.Options{Manager: drpcmanager.Options{SoftCancel: true}})
 
 	hello, err := BuildHello(nodeID, secret)
 	if err != nil {
@@ -191,13 +209,9 @@ func handshakeOver(ctx context.Context, tr net.Conn, nodeID string, secret []byt
 		return nil, nil, errors.New("handshake rejected: " + reason)
 	}
 
-	peer := ack.ProtoVersion
-	if peer == 0 {
-		peer = 1
-	}
-	if peer != ProtoVersion {
+	if _, err := negotiateProtocol(ack.MinProtoVersion, ack.ProtoVersion); err != nil {
 		_ = conn.Close()
-		return nil, nil, ErrVersionMismatch
+		return nil, nil, err
 	}
 
 	return conn, ack, nil

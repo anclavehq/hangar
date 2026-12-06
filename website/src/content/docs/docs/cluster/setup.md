@@ -111,6 +111,8 @@ tls_server_name = "hangar-cluster"
 
 `tls_cert`, `tls_key` and `tls_ca` are all required once one of them is set; the server refuses to start otherwise. Each certificate must be valid for both server and client use, and must match `tls_server_name` when you set it, or the host part of each node's `bind_addr` address when you do not (an IP address needs an IP entry in the certificate). A node with TLS and a node without cannot talk, so switch all nodes at once.
 
+Every node also refuses a heartbeat, a replication pull or a join that names another node than the one the connection authenticated as. With the shared secret alone, a node can still authenticate under any id. To tie each id to a certificate, give every node its own certificate whose common name or a DNS name is its `node_id`, and set `tls_bind_node_id = true` on every node: a peer whose certificate does not name the id it claims is refused at the handshake.
+
 ## Cluster keys
 
 | Key | Default | Meaning |
@@ -124,12 +126,15 @@ tls_server_name = "hangar-cluster"
 | `capacity` | none | Relative weight for data placement. Nodes without it count as equal. |
 | `tags` | none | Labels shown in the layout. They do not affect placement. |
 | `heartbeat` | `"500ms"` | Heartbeat interval, at least `10ms`. A node is `down` after three missed heartbeats. |
+| `log_retention` | `"168h"` | How long the replication log of [cluster-wide settings](/docs/cluster/overview/#cluster-wide-settings) is kept, at least `1s`. A node stopped longer resynchronises from a peer before serving. Set the same value on every node. |
+| `resync_wait` | `"0s"` | How long a node that must resynchronise before serving waits for a peer. `0s` waits forever. Once a set value has passed, the node serves its possibly stale settings and logs an error. At least `1s` when set. |
 | `ec_data_shards` | `0` | Erasure coding `k`. `0` with `ec_parity_shards = 0` means replication. |
 | `ec_parity_shards` | `0` | Erasure coding `m`. |
 | `tls_cert` | none | Node certificate for cluster TLS. |
 | `tls_key` | none | Private key of that certificate. |
 | `tls_ca` | none | CA that signs every node certificate. |
 | `tls_server_name` | none | Name checked in peer certificates. |
+| `tls_bind_node_id` | `false` | Require each peer's certificate to carry its `node_id` as common name or DNS name. Needs TLS. |
 
 ## Next
 

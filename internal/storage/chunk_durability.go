@@ -116,11 +116,15 @@ func (s remoteChunkSink) open(id string) (io.ReadCloser, error) {
 }
 
 func (s remoteChunkSink) reuse(id string, _ []byte) error {
-	store, ok := s.store.(quorumChunkStore)
+	return ReuseChunk(s.store, id)
+}
+
+func ReuseChunk(store ChunkStore, id string) error {
+	reuser, ok := store.(quorumChunkStore)
 	if !ok {
 		return nil
 	}
-	return store.Reuse(id)
+	return reuser.Reuse(id)
 }
 
 func (s remoteChunkSink) put(id string, payload []byte, release func()) error {

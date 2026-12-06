@@ -265,5 +265,5 @@ Every issuance and every refusal is an `sts.assume_role` or `sts.assume_role_wit
 - A call that names an unknown role, a role without web identity trust or a token that does not meet the trust answers the same `403 AccessDenied`, after the token was validated; only token problems have their own error.
 - A role cannot be assumed by chaining: sessions cannot call `AssumeRole`.
 - The role ARN is not usable as a principal in a bucket policy, and the `aws:userid`, `aws:PrincipalTag` and `sts:` condition keys are not available.
-- In a [cluster](/docs/cluster/setup/), roles and sessions are copied to the other nodes on a best-effort basis, as access keys are. A session revoked or a role deleted stays usable on a node that has not received the change yet. Cluster mode is in beta.
+- In a [cluster](/docs/cluster/setup/), roles and sessions are copied to every node in order, deletions included, as access keys are. A session revoked or a role deleted stays usable on a node that has not received the change yet: a restarted node pulls it before it serves again. Cluster mode is in beta.
 - Tokens are validated with the standard library only, against the algorithms listed above. Providers that sign with other algorithms (`PS256`, `RS384`, ...) are not supported.

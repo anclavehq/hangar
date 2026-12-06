@@ -2,8 +2,8 @@ package gc
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -18,10 +18,17 @@ var (
 	lastTick   time.Time
 
 	clusterLeaderCheck func() bool
+	clusterCollector   func(ctx context.Context, dryRun bool) (storage.ChunkSweepStats, error)
 )
 
 func SetClusterLeaderCheck(fn func() bool) {
 	clusterLeaderCheck = fn
+}
+
+// SetClusterCollector installs the cluster-wide collection that replaces the local one in cluster
+// mode, where this node's records do not list every chunk in use.
+func SetClusterCollector(fn func(ctx context.Context, dryRun bool) (storage.ChunkSweepStats, error)) {
+	clusterCollector = fn
 }
 
 func LastTick() time.Time {
@@ -49,14 +56,9 @@ type GCStats struct {
 
 const gcGrace = time.Hour
 
-var clusterSweepNotice sync.Once
-
 func RunGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
 	if config.ClusterEnabled() {
-		clusterSweepNotice.Do(func() {
-			log.Warn().Msg("Garbage collection sweep is disabled in cluster mode: the local metadata view is incomplete")
-		})
-		return &GCStats{}, nil
+		return runClusterGarbageCollection(ctx, dryRun)
 	}
 
 	log.Info().Bool("dry_run", dryRun).Msg("Starting garbage collection")
@@ -108,57 +110,35 @@ func RunGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
 	return stats, nil
 }
 
+func runClusterGarbageCollection(ctx context.Context, dryRun bool) (*GCStats, error) {
+	if clusterCollector == nil {
+		return nil, errors.New("cluster garbage collection is not available on this node")
+	}
+
+	log.Info().Bool("dry_run", dryRun).Msg("Starting cluster garbage collection")
+	swept, err := clusterCollector(ctx, dryRun)
+	if err != nil {
+		return nil, fmt.Errorf("cluster garbage collection: %w", err)
+	}
+
+	stats := &GCStats{TotalChunks: swept.Total, OrphanChunks: swept.Orphans, DeletedChunks: swept.Deleted, FreedSpace: swept.Freed}
+	log.Info().
+		Int("total_chunks", stats.TotalChunks).
+		Int("orphan_chunks", stats.OrphanChunks).
+		Int("deleted_chunks", stats.DeletedChunks).
+		Int64("freed_space", stats.FreedSpace).
+		Msg("Cluster garbage collection completed")
+	metrics.ObserveGC(stats.TotalChunks, stats.OrphanChunks, stats.DeletedChunks, stats.FreedSpace, time.Now())
+	return stats, nil
+}
+
 func sweepChunks(ctx context.Context, live *storage.LiveChunkSet, dryRun bool, now time.Time, stats *GCStats) error {
-	backend := storage.ActiveChunkBackend()
-	cutoff := now.Add(-gcGrace)
-
-	return backend.Walk(ctx, func(entry storage.ChunkEntry) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if entry.TempPath != "" {
-			if !dryRun && storage.IsStaleChunkTemp(entry.ModTime, gcGrace, now) {
-				_ = os.Remove(entry.TempPath) // a temp already gone was cleaned by its writer
-			}
-			return nil
-		}
-
-		stats.TotalChunks++
-
-		if live.MayContain(entry.ID) {
-			return nil
-		}
-
-		if entry.ModTime.After(cutoff) {
-			log.Debug().Str("chunk", entry.ID).Msg("Skipping young orphan (within grace period)")
-			return nil
-		}
-
-		if dryRun {
-			if storage.IsChunkSweepable(entry.ID) {
-				stats.OrphanChunks++
-				stats.FreedSpace += entry.Size
-			}
-			return nil
-		}
-
-		removed, rmErr := backend.TrashIfUnpinned(entry.Key)
-		if rmErr != nil {
-			log.Warn().Err(rmErr).Str("chunk", entry.ID).Msg("Failed to remove chunk")
-			return nil
-		}
-		if !removed {
-			log.Debug().Str("chunk", entry.ID).Msg("Skipping chunk used by an in-flight write")
-			return nil
-		}
-
-		log.Debug().Str("chunk", entry.ID).Msg("Removed orphan chunk")
-		stats.OrphanChunks++
-		stats.DeletedChunks++
-		stats.FreedSpace += entry.Size
-		return nil
-	})
+	swept, err := storage.SweepChunks(ctx, live.MayContain, dryRun, now, gcGrace)
+	stats.TotalChunks += swept.Total
+	stats.OrphanChunks += swept.Orphans
+	stats.DeletedChunks += swept.Deleted
+	stats.FreedSpace += swept.Freed
+	return err
 }
 
 func sweepNodeLocalTemps(ctx context.Context) {

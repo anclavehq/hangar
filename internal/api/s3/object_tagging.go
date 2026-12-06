@@ -41,8 +41,8 @@ func handleGetObjectTagging(c *fiber.Ctx) error {
 	versionID := c.Query("versionId")
 	tags, err := object.GetObjectTagging(name, key, versionID)
 	if err != nil {
-		if errors.Is(err, object.ErrObjectNotFound) {
-			return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		if errors.Is(err, object.ErrObjectNotFound) || drivesUnavailable(err) {
+			return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
 	}
@@ -80,8 +80,8 @@ func handlePutObjectTagging(c *fiber.Ctx) error {
 	versionID := c.Query("versionId")
 	tags := storageTagsFromXML(&in)
 	if err := object.PutObjectTagging(name, key, versionID, tags); err != nil {
-		if errors.Is(err, object.ErrObjectNotFound) {
-			return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		if errors.Is(err, object.ErrObjectNotFound) || drivesUnavailable(err) {
+			return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 		}
 		return writeError(c, fiber.StatusBadRequest, "InvalidTag", err.Error(), "/"+name+"/"+key)
 	}
@@ -105,8 +105,8 @@ func handleDeleteObjectTagging(c *fiber.Ctx) error {
 
 	versionID := c.Query("versionId")
 	if err := object.DeleteObjectTagging(name, key, versionID); err != nil {
-		if errors.Is(err, object.ErrObjectNotFound) {
-			return writeError(c, fiber.StatusNotFound, "NoSuchKey", err.Error(), "/"+name+"/"+key)
+		if errors.Is(err, object.ErrObjectNotFound) || drivesUnavailable(err) {
+			return writeObjectLookupError(c, err, err.Error(), "/"+name+"/"+key)
 		}
 		return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), "/"+name+"/"+key)
 	}

@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/phuslu/log"
 
 	"github.com/anclavehq/hangar/internal/database"
 )
@@ -40,7 +42,11 @@ type LayoutNode struct {
 type Layout struct {
 	Version uint64       `json:"version"`
 	Nodes   []LayoutNode `json:"nodes"`
-	HMAC    []byte       `json:"hmac,omitempty"`
+
+	// ECGeometries lists every geometry the cluster stored chunks with, the current one last.
+	ECGeometries []ECGeometry `json:"ec,omitempty"`
+
+	HMAC []byte `json:"hmac,omitempty"`
 }
 
 func (l *Layout) normalize() {
@@ -56,9 +62,10 @@ func (l *Layout) normalize() {
 
 func (l *Layout) signingBytes() []byte {
 	tmp := struct {
-		Version uint64       `json:"v"`
-		Nodes   []LayoutNode `json:"n"`
-	}{Version: l.Version, Nodes: l.Nodes}
+		Version      uint64       `json:"v"`
+		Nodes        []LayoutNode `json:"n"`
+		ECGeometries []ECGeometry `json:"ec,omitempty"`
+	}{Version: l.Version, Nodes: l.Nodes, ECGeometries: l.ECGeometries}
 	b, _ := json.Marshal(tmp)
 	return b
 }
@@ -254,6 +261,31 @@ func (c *Cluster) AdoptLayout(l *Layout) error {
 	return nil
 }
 
+func (c *Cluster) ReplaceLayout(l *Layout) error {
+	if err := c.verifyLayout(l); err != nil {
+		return err
+	}
+
+	c.adoptMu.Lock()
+	defer c.adoptMu.Unlock()
+
+	c.mu.Lock()
+	running := c.layout
+	if running == nil || running.Version != l.Version || bytes.Equal(running.signingBytes(), l.signingBytes()) {
+		c.mu.Unlock()
+		return nil
+	}
+	c.layout = l
+	cb := c.layoutCB
+	c.mu.Unlock()
+
+	log.Warn().Uint64("version", l.Version).Msg("Another node applied a different layout at the same version: switching to the one the cluster kept.")
+	if cb != nil {
+		cb()
+	}
+	return nil
+}
+
 func (c *Cluster) SetLayoutCallback(fn func()) {
 	c.mu.Lock()
 	c.layoutCB = fn
@@ -274,7 +306,9 @@ func (c *Cluster) RemoveNodeFromLayout(id NodeID) error {
 		return ErrNoLayout
 	}
 
-	out := &Layout{Version: cur.Version + 1}
+	out := cloneLayout(cur)
+	out.Version = cur.Version + 1
+	out.Nodes = nil
 	found := false
 	for _, n := range cur.Nodes {
 		if n.ID == id {
@@ -299,16 +333,14 @@ func (c *Cluster) DrainNodeInLayout(id NodeID) error {
 		return ErrNoLayout
 	}
 
-	out := &Layout{Version: cur.Version + 1}
+	out := cloneLayout(cur)
+	out.Version = cur.Version + 1
 	found := false
-	for _, n := range cur.Nodes {
-		nn := n
-		nn.Tags = append([]string(nil), n.Tags...)
-		if nn.ID == id {
+	for i := range out.Nodes {
+		if out.Nodes[i].ID == id {
 			found = true
-			nn.Status = StatusDraining
+			out.Nodes[i].Status = StatusDraining
 		}
-		out.Nodes = append(out.Nodes, nn)
 	}
 	if !found {
 		return fmt.Errorf("%w: %s", ErrNodeNotInLayout, id)

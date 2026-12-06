@@ -30,6 +30,9 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 	if r == nil || r.Cluster == nil {
 		return stats, nil
 	}
+	if r.backup.deletesHeld() {
+		return stats, errBackupHoldsDeletes
+	}
 
 	db := database.LocalStore()
 	if db == nil {
@@ -82,19 +85,13 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 		return stats, err
 	}
 
-	if r.Cluster.ECEnabled() {
-		enc, err := ec.NewEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
-		if err != nil {
+	geometry := r.Cluster.Geometry()
+	earlier := r.Cluster.pastGeometries()
+	var enc *ec.Encoder
+	if geometry.Enabled() {
+		if enc, err = encoderFor(geometry); err != nil {
 			return stats, err
 		}
-		for _, hash := range hashes {
-			if ctx.Err() != nil {
-				return stats, ctx.Err()
-			}
-			stats.Scanned++
-			r.antiEntropyECChunk(ctx, hash, enc, &stats)
-		}
-		return stats, nil
 	}
 
 	for _, hash := range hashes {
@@ -103,53 +100,63 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 		}
 		stats.Scanned++
 
-		owners := r.Cluster.ChunkOwners(hash, chunkRF)
-		if len(owners) == 0 {
-			continue
+		for _, past := range earlier {
+			r.reencodeEarlierShards(ctx, hash, past, &stats)
 		}
-
-		selfOwner := false
-		for _, o := range owners {
-			if o == r.Cluster.Self() {
-				selfOwner = true
-				break
-			}
-		}
-
-		existsLocal, err := (storage.LocalChunkStore{}).Exists(hash)
-		if err != nil {
-			stats.Errors++
-			continue
-		}
-
-		switch {
-		case selfOwner && !existsLocal:
-			if r.pullChunkFromOwners(ctx, hash, owners) {
-				stats.Pulled++
-			} else {
-				stats.Errors++
-			}
-		case !selfOwner && existsLocal:
-			if len(owners) < min(chunkRF, r.Cluster.placementNodeCount()) {
-				stats.Errors++
-				continue
-			}
-			if !r.handOffChunkToOwners(ctx, hash, owners) {
-				stats.Errors++
-				continue
-			}
-			if err := (storage.LocalChunkStore{}).Delete(hash); err != nil {
-				stats.Errors++
-				continue
-			}
-			stats.Deleted++
+		if geometry.Enabled() {
+			r.antiEntropyECChunk(ctx, hash, geometry, enc, &stats)
+		} else {
+			r.antiEntropyReplicatedChunk(ctx, hash, &stats)
 		}
 	}
-
 	return stats, nil
 }
 
-func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.Encoder, stats *AntiEntropyStats) {
+func (r *Runtime) antiEntropyReplicatedChunk(ctx context.Context, hash string, stats *AntiEntropyStats) {
+	owners := r.Cluster.ChunkOwners(hash, chunkRF)
+	if len(owners) == 0 {
+		return
+	}
+
+	selfOwner := false
+	for _, o := range owners {
+		if o == r.Cluster.Self() {
+			selfOwner = true
+			break
+		}
+	}
+
+	existsLocal, err := (storage.LocalChunkStore{}).Exists(hash)
+	if err != nil {
+		stats.Errors++
+		return
+	}
+
+	switch {
+	case selfOwner && !existsLocal:
+		if r.pullChunkFromOwners(ctx, hash, owners) {
+			stats.Pulled++
+		} else {
+			stats.Errors++
+		}
+	case !selfOwner && existsLocal:
+		if len(owners) < min(chunkRF, r.Cluster.placementNodeCount()) {
+			stats.Errors++
+			return
+		}
+		if !r.handOffChunkToOwners(ctx, hash, owners) {
+			stats.Errors++
+			return
+		}
+		if err := (storage.LocalChunkStore{}).Delete(hash); err != nil {
+			stats.Errors++
+			return
+		}
+		stats.Deleted++
+	}
+}
+
+func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, geometry ECGeometry, enc *ec.Encoder, stats *AntiEntropyStats) {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 
@@ -160,7 +167,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 	}
 
 	if hasWholeChunk, err := local.Exists(hash); err == nil && hasWholeChunk {
-		r.convertWholeChunkToShards(ctx, hash, owners, enc, stats)
+		r.convertWholeChunkToShards(ctx, hash, geometry, owners, enc, stats)
 		return
 	}
 
@@ -175,7 +182,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 		if _, mine := myShards[i]; mine {
 			continue
 		}
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		existsLocal, err := local.Exists(key)
 		if err != nil {
 			stats.Errors++
@@ -215,7 +222,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 
 	missing := []int{}
 	for i := range myShards {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		existsLocal, err := local.Exists(key)
 		if err != nil {
 			stats.Errors++
@@ -231,7 +238,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 
 	unrepaired := []int{}
 	for _, i := range missing {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		owner := owners[i]
 		if owner == self {
 			unrepaired = append(unrepaired, i)
@@ -248,7 +255,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 		return
 	}
 
-	shards := r.collectECShards(ctx, hash, owners, enc, unrepaired)
+	shards := r.collectECShards(ctx, hash, geometry, owners, enc, unrepaired)
 	if err := enc.Reconstruct(shards); err != nil {
 		stats.Errors += len(unrepaired)
 		return
@@ -258,7 +265,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 			stats.Errors++
 			continue
 		}
-		if err := local.PutRaw(ec.ShardKey(hash, i), shards[i]); err != nil {
+		if err := local.PutRaw(r.Cluster.shardKey(geometry, hash, i), shards[i]); err != nil {
 			stats.Errors++
 			continue
 		}
@@ -266,11 +273,10 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 	}
 }
 
-func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, stats *AntiEntropyStats) {
-	var local storage.LocalChunkStore
+func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, geometry ECGeometry, owners []NodeID, enc *ec.Encoder, stats *AntiEntropyStats) {
 	view := r.Cluster.View()
 
-	missing := r.missingShards(ctx, hash, owners, view, enc)
+	missing := r.missingShards(ctx, hash, geometry, owners, view, enc)
 	if len(missing) == 0 {
 		r.dropWholeChunk(hash, stats)
 		return
@@ -282,9 +288,19 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 		return
 	}
 
+	if r.placeShards(ctx, hash, geometry, owners, view, shards, missing, stats) {
+		r.dropWholeChunk(hash, stats)
+	}
+}
+
+// placeShards writes the missing shards of hash to their owners and reports whether all of them
+// were stored.
+func (r *Runtime) placeShards(ctx context.Context, hash string, geometry ECGeometry, owners []NodeID, view View, shards [][]byte, missing []int, stats *AntiEntropyStats) bool {
+	var local storage.LocalChunkStore
+
 	placed := true
 	for _, i := range missing {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 
 		if owners[i] == r.Cluster.Self() {
 			if err := local.PutRaw(key, shards[i]); err != nil {
@@ -303,18 +319,120 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 		}
 		stats.Reconstructed++
 	}
+	return placed
+}
 
-	if placed {
-		r.dropWholeChunk(hash, stats)
+// reencodeEarlierShards stores again in the current geometry a chunk this node holds shards of
+// from an earlier one, and drops those shards once the current owners hold the chunk.
+func (r *Runtime) reencodeEarlierShards(ctx context.Context, hash string, earlier ECGeometry, stats *AntiEntropyStats) {
+	var local storage.LocalChunkStore
+
+	var held []string
+	for i := range earlier.Total() {
+		key := r.Cluster.shardKey(earlier, hash, i)
+		if ok, err := local.Exists(key); err == nil && ok {
+			held = append(held, key)
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+
+	if !r.storeInCurrentGeometry(ctx, hash, stats) {
+		stats.Errors++
+		return
+	}
+	for _, key := range held {
+		if err := local.Delete(key); err != nil {
+			stats.Errors++
+			continue
+		}
+		stats.Deleted++
 	}
 }
 
-func (r *Runtime) missingShards(ctx context.Context, hash string, owners []NodeID, view View, enc *ec.Encoder) []int {
+// storeInCurrentGeometry reports whether every owner of hash in the current geometry holds its
+// copy or shard, first writing the ones they lack from the chunk read in any geometry.
+func (r *Runtime) storeInCurrentGeometry(ctx context.Context, hash string, stats *AntiEntropyStats) bool {
+	geometry := r.Cluster.Geometry()
+	if !geometry.Enabled() {
+		return r.storeReplicated(ctx, hash)
+	}
+
+	enc, err := encoderFor(geometry)
+	if err != nil {
+		return false
+	}
+	owners := r.Cluster.ChunkOwnersStable(hash, enc.Total())
+	if len(owners) < enc.Total() {
+		return false
+	}
+	view := r.Cluster.View()
+	missing := r.missingShards(ctx, hash, geometry, owners, view, enc)
+	if len(missing) == 0 {
+		return true
+	}
+
+	payload, err := r.readChunkAnywhere(hash)
+	if err != nil {
+		return false
+	}
+	shards, err := enc.Encode(payload)
+	if err != nil {
+		return false
+	}
+	return r.placeShards(ctx, hash, geometry, owners, view, shards, missing, stats)
+}
+
+func (r *Runtime) storeReplicated(ctx context.Context, hash string) bool {
+	var local storage.LocalChunkStore
+
+	owners := r.Cluster.ChunkOwners(hash, chunkRF)
+	if len(owners) < min(chunkRF, r.Cluster.placementNodeCount()) {
+		return false
+	}
+
+	var payload []byte
+	for _, owner := range owners {
+		self := owner == r.Cluster.Self()
+		if self {
+			if ok, err := local.Exists(hash); err == nil && ok {
+				continue
+			}
+		} else if r.verifyChunkOnOwners(ctx, hash, []NodeID{owner}) {
+			continue
+		}
+
+		if payload == nil {
+			data, err := r.readChunkAnywhere(hash)
+			if err != nil {
+				return false
+			}
+			payload = data
+		}
+		if self {
+			if err := local.PutRaw(hash, payload); err != nil {
+				return false
+			}
+			continue
+		}
+		if !r.pushShardTo(ctx, owner, hash, payload) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Runtime) readChunkAnywhere(hash string) ([]byte, error) {
+	return NewClusteredChunkStore(r.Cluster, r.Pool).readStored(hash)
+}
+
+func (r *Runtime) missingShards(ctx context.Context, hash string, geometry ECGeometry, owners []NodeID, view View, enc *ec.Encoder) []int {
 	var local storage.LocalChunkStore
 
 	var missing []int
 	for i := 0; i < enc.Total(); i++ {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 
 		if owners[i] == r.Cluster.Self() {
 			if ok, err := local.Exists(key); err != nil || !ok {
@@ -347,7 +465,7 @@ func encodeLocalWholeChunk(hash string, enc *ec.Encoder) ([][]byte, error) {
 	return enc.Encode(payload)
 }
 
-func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, skipLocal []int) [][]byte {
+func (r *Runtime) collectECShards(ctx context.Context, hash string, geometry ECGeometry, owners []NodeID, enc *ec.Encoder, skipLocal []int) [][]byte {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 	skip := map[int]struct{}{}
@@ -358,7 +476,7 @@ func (r *Runtime) collectECShards(ctx context.Context, hash string, owners []Nod
 	shards := make([][]byte, enc.Total())
 	have := 0
 	for i := 0; i < enc.Total() && have < enc.Total(); i++ {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		owner := owners[i]
 		if owner == self {
 			if _, miss := skip[i]; miss {
@@ -398,6 +516,7 @@ func (r *Runtime) pullShardBytes(ctx context.Context, owner NodeID, key string) 
 	if err != nil {
 		return nil, false
 	}
+	defer func() { _ = stream.Close() }()
 	var buf bytes.Buffer
 	for {
 		msg, rerr := stream.Recv()
@@ -434,6 +553,7 @@ func (r *Runtime) pushShardTo(ctx context.Context, owner NodeID, key string, pay
 	if err != nil {
 		return false
 	}
+	defer func() { _ = stream.Close() }()
 	const frame = 256 * 1024
 	for off := 0; off < len(payload); off += frame {
 		end := off + frame

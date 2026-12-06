@@ -118,8 +118,8 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 | `hangar_cluster_alive_peers` | gauge | Nodes this node sees as `active`, itself included. |
 | `hangar_cluster_total_peers` | gauge | Nodes this node knows, itself included. |
 | `hangar_cluster_gc_leader` | gauge | `1` if this node runs the cluster-wide scheduled jobs, `0` otherwise. |
-| `hangar_cluster_ec_data_shards` | gauge | Configured erasure coding `k`. |
-| `hangar_cluster_ec_parity_shards` | gauge | Configured erasure coding `m`. |
+| `hangar_cluster_ec_data_shards` | gauge | Erasure coding `k` the cluster stores new chunks with, `0` for replication. |
+| `hangar_cluster_ec_parity_shards` | gauge | Erasure coding `m` the cluster stores new chunks with. |
 
 ## What to alert on
 
@@ -131,7 +131,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 - `hangar_disk_free_bytes` projected to fall under your `min_free_bytes` within the hour, for example with `predict_linear(hangar_disk_free_bytes[6h], 3600) < 5368709120`.
 - `rate(hangar_requests_total{status=~"5.."}[5m]) > 0` sustained.
 - `histogram_quantile(0.99, sum(rate(hangar_request_duration_seconds_bucket[5m])) by (le, api))` above your latency objective.
-- `time() - hangar_gc_last_tick_seconds > 2 * 24 * 3600` with the default GC interval: garbage collection has stopped. Skip this one in cluster mode.
+- `time() - hangar_gc_last_tick_seconds > 2 * 24 * 3600` with the default GC interval: garbage collection has stopped. In cluster mode, read it on the node where `hangar_cluster_gc_leader` is `1`.
 - `hangar_notify_oldest_pending_seconds > 300`: a webhook target is failing or too slow. `GET /admin/notify/status` shows its last error.
 - `hangar_replication_oldest_pending_seconds > 300`: a replication target is unreachable or too slow. `hangar replication status` shows its last error.
 - `increase(hangar_replication_failed_total[15m]) > 0` with no `increase(hangar_replication_completed_total[15m])`: every send to a target fails.
@@ -141,7 +141,7 @@ Published in [cluster mode](/docs/cluster/overview/), sampled every 5 seconds. T
 
 - The metrics endpoint has no authentication. Keep it on a private interface.
 - Each node publishes its own series. In cluster mode, scrape every node.
-- In cluster mode, garbage collection does not run, so the `hangar_gc_*` series stay at `0`.
+- In cluster mode, only the node that runs garbage collection updates the `hangar_gc_*` series, with the chunks of every node.
 - The latency histogram keeps one set of buckets per `api`, `method` and `status` combination. The number of combinations is bounded by the HTTP methods and status codes Hangar returns.
 
 ## Next
