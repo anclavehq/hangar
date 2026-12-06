@@ -64,9 +64,12 @@ func TestClusteredChunkStoreReplicationFactor(t *testing.T) {
 			if c.ECEnabled() != tc.expectECEnabled {
 				t.Fatalf("ECEnabled=%v want %v", c.ECEnabled(), tc.expectECEnabled)
 			}
-			cs := NewClusteredChunkStore(c, nil)
-			if got := cs.replicationFactor(); got != tc.expectReplicaCnt {
-				t.Fatalf("replicationFactor=%d want %d", got, tc.expectReplicaCnt)
+			got := chunkRF
+			if geometry := c.Geometry(); geometry.Enabled() {
+				got = geometry.Total()
+			}
+			if got != tc.expectReplicaCnt {
+				t.Fatalf("copies per chunk=%d want %d", got, tc.expectReplicaCnt)
 			}
 		})
 	}
@@ -79,7 +82,7 @@ func TestClusteredChunkStoreOwnersStableInECMode(t *testing.T) {
 
 	hash := "deadbeef000000000000000000000000000000000000000000000000feedface"
 
-	owners1 := cs.owners(hash)
+	owners1 := cs.shardOwners(cs.cl.Geometry(), hash)
 	if len(owners1) != 6 {
 		t.Fatalf("owners len=%d want 6", len(owners1))
 	}
@@ -104,7 +107,7 @@ func TestClusteredChunkStoreOwnersStableInECMode(t *testing.T) {
 	}
 	c.mu.Unlock()
 
-	owners2 := cs.owners(hash)
+	owners2 := cs.shardOwners(cs.cl.Geometry(), hash)
 	if len(owners2) != len(owners1) {
 		t.Fatalf("ec owners len changed by liveness: was %d now %d", len(owners1), len(owners2))
 	}
@@ -121,7 +124,7 @@ func TestClusteredChunkStoreOwnersReplicatedFollowsLiveness(t *testing.T) {
 	cs := NewClusteredChunkStore(c, nil)
 
 	hash := "abc"
-	owners := cs.owners(hash)
+	owners := cs.replicatedOwners(hash)
 	if len(owners) != chunkRF {
 		t.Fatalf("owners len=%d want %d", len(owners), chunkRF)
 	}
@@ -132,7 +135,7 @@ func TestClusteredChunkStoreOwnersReplicatedFollowsLiveness(t *testing.T) {
 	c.view.Nodes["a"] = ns
 	c.mu.Unlock()
 
-	owners2 := cs.owners(hash)
+	owners2 := cs.replicatedOwners(hash)
 	for _, o := range owners2 {
 		if o == "a" {
 			t.Fatalf("replicated mode included down node: %v", owners2)
@@ -169,7 +172,7 @@ func TestClusteredChunkStoreDeleteCleansShardKeys(t *testing.T) {
 	cs := NewClusteredChunkStore(c, pool)
 
 	hash := "0000000000000000000000000000000000000000000000000000000000abcdef"
-	owners := cs.owners(hash)
+	owners := cs.shardOwners(cs.cl.Geometry(), hash)
 
 	selfShard := -1
 	for i, o := range owners {

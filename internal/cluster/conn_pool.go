@@ -105,3 +105,11 @@ func (p *ConnPool) Drop(id NodeID) {
 		delete(p.conns, id)
 	}
 }
+
+// lostConnection reports whether a call failed because drpc closed the shared connection to cancel
+// another call on it, which it still does when the connection is busy at that moment. Only calls
+// that change nothing when sent twice, such as a record with the same ballot or a chunk under its
+// own hash, are sent again.
+func lostConnection(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) && ctx.Err() == nil
+}

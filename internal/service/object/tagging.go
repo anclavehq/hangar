@@ -11,12 +11,18 @@ import (
 func loadObjectForTagging(bucketName, key, versionID string) (*storage.Metadatas, error) {
 	if versionID != "" {
 		m, err := GetVersionMetadata(bucketName, key, versionID)
+		if Unavailable(err) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, ErrObjectNotFound
 		}
 		return m, nil
 	}
 	m, err := storage.GetMetadataFromBucket(bucketName, key)
+	if Unavailable(err) {
+		return nil, err
+	}
 	if err != nil || m == nil {
 		return nil, ErrObjectNotFound
 	}

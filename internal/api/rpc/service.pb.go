@@ -21,15 +21,71 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type BackupPhase int32
+
+const (
+	BackupPhase_BACKUP_HOLD    BackupPhase = 0
+	BackupPhase_BACKUP_STAGE   BackupPhase = 1
+	BackupPhase_BACKUP_RELEASE BackupPhase = 2
+	BackupPhase_BACKUP_WRITE   BackupPhase = 3
+	BackupPhase_BACKUP_ABORT   BackupPhase = 4
+)
+
+// Enum value maps for BackupPhase.
+var (
+	BackupPhase_name = map[int32]string{
+		0: "BACKUP_HOLD",
+		1: "BACKUP_STAGE",
+		2: "BACKUP_RELEASE",
+		3: "BACKUP_WRITE",
+		4: "BACKUP_ABORT",
+	}
+	BackupPhase_value = map[string]int32{
+		"BACKUP_HOLD":    0,
+		"BACKUP_STAGE":   1,
+		"BACKUP_RELEASE": 2,
+		"BACKUP_WRITE":   3,
+		"BACKUP_ABORT":   4,
+	}
+)
+
+func (x BackupPhase) Enum() *BackupPhase {
+	p := new(BackupPhase)
+	*p = x
+	return p
+}
+
+func (x BackupPhase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BackupPhase) Descriptor() protoreflect.EnumDescriptor {
+	return file_internal_api_rpc_service_proto_enumTypes[0].Descriptor()
+}
+
+func (BackupPhase) Type() protoreflect.EnumType {
+	return &file_internal_api_rpc_service_proto_enumTypes[0]
+}
+
+func (x BackupPhase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BackupPhase.Descriptor instead.
+func (BackupPhase) EnumDescriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{0}
+}
+
 type Hello struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Nonce         []byte                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	Ts            int64                  `protobuf:"varint,3,opt,name=ts,proto3" json:"ts,omitempty"`
-	Hmac          []byte                 `protobuf:"bytes,4,opt,name=hmac,proto3" json:"hmac,omitempty"`
-	ProtoVersion  uint32                 `protobuf:"varint,5,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NodeId          string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Nonce           []byte                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Ts              int64                  `protobuf:"varint,3,opt,name=ts,proto3" json:"ts,omitempty"`
+	Hmac            []byte                 `protobuf:"bytes,4,opt,name=hmac,proto3" json:"hmac,omitempty"`
+	ProtoVersion    uint32                 `protobuf:"varint,5,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`
+	MinProtoVersion uint32                 `protobuf:"varint,6,opt,name=min_proto_version,json=minProtoVersion,proto3" json:"min_proto_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -97,15 +153,23 @@ func (x *Hello) GetProtoVersion() uint32 {
 	return 0
 }
 
+func (x *Hello) GetMinProtoVersion() uint32 {
+	if x != nil {
+		return x.MinProtoVersion
+	}
+	return 0
+}
+
 type HelloAck struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Accepted      bool                   `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	ViewVersion   uint64                 `protobuf:"varint,3,opt,name=view_version,json=viewVersion,proto3" json:"view_version,omitempty"`
-	LayoutVersion uint64                 `protobuf:"varint,4,opt,name=layout_version,json=layoutVersion,proto3" json:"layout_version,omitempty"`
-	ProtoVersion  uint32                 `protobuf:"varint,5,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Accepted        bool                   `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	Reason          string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	ViewVersion     uint64                 `protobuf:"varint,3,opt,name=view_version,json=viewVersion,proto3" json:"view_version,omitempty"`
+	LayoutVersion   uint64                 `protobuf:"varint,4,opt,name=layout_version,json=layoutVersion,proto3" json:"layout_version,omitempty"`
+	ProtoVersion    uint32                 `protobuf:"varint,5,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`
+	MinProtoVersion uint32                 `protobuf:"varint,6,opt,name=min_proto_version,json=minProtoVersion,proto3" json:"min_proto_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *HelloAck) Reset() {
@@ -173,17 +237,29 @@ func (x *HelloAck) GetProtoVersion() uint32 {
 	return 0
 }
 
+func (x *HelloAck) GetMinProtoVersion() uint32 {
+	if x != nil {
+		return x.MinProtoVersion
+	}
+	return 0
+}
+
 type Heartbeat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	ViewVersion   uint64                 `protobuf:"varint,3,opt,name=view_version,json=viewVersion,proto3" json:"view_version,omitempty"`
-	LayoutVersion uint64                 `protobuf:"varint,4,opt,name=layout_version,json=layoutVersion,proto3" json:"layout_version,omitempty"`
-	GcLeaderHint  string                 `protobuf:"bytes,5,opt,name=gc_leader_hint,json=gcLeaderHint,proto3" json:"gc_leader_hint,omitempty"`
-	Ts            int64                  `protobuf:"varint,6,opt,name=ts,proto3" json:"ts,omitempty"`
-	LoadScore     uint64                 `protobuf:"varint,7,opt,name=load_score,json=loadScore,proto3" json:"load_score,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	NodeId         string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Generation     uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	ViewVersion    uint64                 `protobuf:"varint,3,opt,name=view_version,json=viewVersion,proto3" json:"view_version,omitempty"`
+	LayoutVersion  uint64                 `protobuf:"varint,4,opt,name=layout_version,json=layoutVersion,proto3" json:"layout_version,omitempty"`
+	GcLeaderHint   string                 `protobuf:"bytes,5,opt,name=gc_leader_hint,json=gcLeaderHint,proto3" json:"gc_leader_hint,omitempty"`
+	Ts             int64                  `protobuf:"varint,6,opt,name=ts,proto3" json:"ts,omitempty"`
+	LoadScore      uint64                 `protobuf:"varint,7,opt,name=load_score,json=loadScore,proto3" json:"load_score,omitempty"`
+	MetadataSynced uint64                 `protobuf:"varint,8,opt,name=metadata_synced,json=metadataSynced,proto3" json:"metadata_synced,omitempty"`
+	MetadataLogSeq uint64                 `protobuf:"varint,9,opt,name=metadata_log_seq,json=metadataLogSeq,proto3" json:"metadata_log_seq,omitempty"`
+	EcData         uint32                 `protobuf:"varint,10,opt,name=ec_data,json=ecData,proto3" json:"ec_data,omitempty"`
+	EcParity       uint32                 `protobuf:"varint,11,opt,name=ec_parity,json=ecParity,proto3" json:"ec_parity,omitempty"`
+	ProtoVersion   uint32                 `protobuf:"varint,12,opt,name=proto_version,json=protoVersion,proto3" json:"proto_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
@@ -261,6 +337,41 @@ func (x *Heartbeat) GetTs() int64 {
 func (x *Heartbeat) GetLoadScore() uint64 {
 	if x != nil {
 		return x.LoadScore
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetMetadataSynced() uint64 {
+	if x != nil {
+		return x.MetadataSynced
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetMetadataLogSeq() uint64 {
+	if x != nil {
+		return x.MetadataLogSeq
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetEcData() uint32 {
+	if x != nil {
+		return x.EcData
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetEcParity() uint32 {
+	if x != nil {
+		return x.EcParity
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetProtoVersion() uint32 {
+	if x != nil {
+		return x.ProtoVersion
 	}
 	return 0
 }
@@ -833,18 +944,215 @@ func (x *Metadata) GetMetadata() []byte {
 	return nil
 }
 
+type MetadataRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Bucket        string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Metadata      []byte                 `protobuf:"bytes,3,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	Clock         uint64                 `protobuf:"varint,4,opt,name=clock,proto3" json:"clock,omitempty"`
+	Origin        string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`
+	Tombstone     bool                   `protobuf:"varint,6,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
+	Found         bool                   `protobuf:"varint,7,opt,name=found,proto3" json:"found,omitempty"`
+	Lease         string                 `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetadataRecord) Reset() {
+	*x = MetadataRecord{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetadataRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetadataRecord) ProtoMessage() {}
+
+func (x *MetadataRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetadataRecord.ProtoReflect.Descriptor instead.
+func (*MetadataRecord) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *MetadataRecord) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+func (x *MetadataRecord) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *MetadataRecord) GetMetadata() []byte {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *MetadataRecord) GetClock() uint64 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *MetadataRecord) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *MetadataRecord) GetTombstone() bool {
+	if x != nil {
+		return x.Tombstone
+	}
+	return false
+}
+
+func (x *MetadataRecord) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *MetadataRecord) GetLease() string {
+	if x != nil {
+		return x.Lease
+	}
+	return ""
+}
+
+type MetadataKeys struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          []*MetadataKey         `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	RestoreCut    string                 `protobuf:"bytes,2,opt,name=restore_cut,json=restoreCut,proto3" json:"restore_cut,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetadataKeys) Reset() {
+	*x = MetadataKeys{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetadataKeys) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetadataKeys) ProtoMessage() {}
+
+func (x *MetadataKeys) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetadataKeys.ProtoReflect.Descriptor instead.
+func (*MetadataKeys) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *MetadataKeys) GetKeys() []*MetadataKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+func (x *MetadataKeys) GetRestoreCut() string {
+	if x != nil {
+		return x.RestoreCut
+	}
+	return ""
+}
+
+type MetadataRecords struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Records       []*MetadataRecord      `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetadataRecords) Reset() {
+	*x = MetadataRecords{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetadataRecords) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetadataRecords) ProtoMessage() {}
+
+func (x *MetadataRecords) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetadataRecords.ProtoReflect.Descriptor instead.
+func (*MetadataRecords) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *MetadataRecords) GetRecords() []*MetadataRecord {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
 type MetadataAck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Error         string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	WalSeq        uint64                 `protobuf:"varint,3,opt,name=wal_seq,json=walSeq,proto3" json:"wal_seq,omitempty"`
+	NewerClock    uint64                 `protobuf:"varint,4,opt,name=newer_clock,json=newerClock,proto3" json:"newer_clock,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MetadataAck) Reset() {
 	*x = MetadataAck{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[13]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +1164,7 @@ func (x *MetadataAck) String() string {
 func (*MetadataAck) ProtoMessage() {}
 
 func (x *MetadataAck) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[13]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +1177,7 @@ func (x *MetadataAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetadataAck.ProtoReflect.Descriptor instead.
 func (*MetadataAck) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{13}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MetadataAck) GetOk() bool {
@@ -893,6 +1201,13 @@ func (x *MetadataAck) GetWalSeq() uint64 {
 	return 0
 }
 
+func (x *MetadataAck) GetNewerClock() uint64 {
+	if x != nil {
+		return x.NewerClock
+	}
+	return 0
+}
+
 type ListRequest struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Bucket            string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
@@ -901,13 +1216,14 @@ type ListRequest struct {
 	ContinuationToken string                 `protobuf:"bytes,4,opt,name=continuation_token,json=continuationToken,proto3" json:"continuation_token,omitempty"`
 	MaxKeys           int32                  `protobuf:"varint,5,opt,name=max_keys,json=maxKeys,proto3" json:"max_keys,omitempty"`
 	Delimiter         string                 `protobuf:"bytes,6,opt,name=delimiter,proto3" json:"delimiter,omitempty"`
+	Start             string                 `protobuf:"bytes,7,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[14]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -919,7 +1235,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[14]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -932,7 +1248,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{14}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListRequest) GetBucket() string {
@@ -977,18 +1293,124 @@ func (x *ListRequest) GetDelimiter() string {
 	return ""
 }
 
+func (x *ListRequest) GetStart() string {
+	if x != nil {
+		return x.Start
+	}
+	return ""
+}
+
+type BucketUsageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Bucket        string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BucketUsageRequest) Reset() {
+	*x = BucketUsageRequest{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BucketUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BucketUsageRequest) ProtoMessage() {}
+
+func (x *BucketUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BucketUsageRequest.ProtoReflect.Descriptor instead.
+func (*BucketUsageRequest) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *BucketUsageRequest) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+type BucketUsageReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Bytes         int64                  `protobuf:"varint,1,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Objects       int64                  `protobuf:"varint,2,opt,name=objects,proto3" json:"objects,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BucketUsageReply) Reset() {
+	*x = BucketUsageReply{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BucketUsageReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BucketUsageReply) ProtoMessage() {}
+
+func (x *BucketUsageReply) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BucketUsageReply.ProtoReflect.Descriptor instead.
+func (*BucketUsageReply) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *BucketUsageReply) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *BucketUsageReply) GetObjects() int64 {
+	if x != nil {
+		return x.Objects
+	}
+	return 0
+}
+
 type MetadataEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Bucket        string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
 	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	Metadata      []byte                 `protobuf:"bytes,3,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	Clock         uint64                 `protobuf:"varint,4,opt,name=clock,proto3" json:"clock,omitempty"`
+	Origin        string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`
+	Tombstone     bool                   `protobuf:"varint,6,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MetadataEntry) Reset() {
 	*x = MetadataEntry{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[15]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1000,7 +1422,7 @@ func (x *MetadataEntry) String() string {
 func (*MetadataEntry) ProtoMessage() {}
 
 func (x *MetadataEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[15]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1013,7 +1435,7 @@ func (x *MetadataEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetadataEntry.ProtoReflect.Descriptor instead.
 func (*MetadataEntry) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{15}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MetadataEntry) GetBucket() string {
@@ -1037,6 +1459,27 @@ func (x *MetadataEntry) GetMetadata() []byte {
 	return nil
 }
 
+func (x *MetadataEntry) GetClock() uint64 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *MetadataEntry) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *MetadataEntry) GetTombstone() bool {
+	if x != nil {
+		return x.Tombstone
+	}
+	return false
+}
+
 type MPUPart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Bucket        string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
@@ -1050,7 +1493,7 @@ type MPUPart struct {
 
 func (x *MPUPart) Reset() {
 	*x = MPUPart{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[16]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1062,7 +1505,7 @@ func (x *MPUPart) String() string {
 func (*MPUPart) ProtoMessage() {}
 
 func (x *MPUPart) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[16]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1075,7 +1518,7 @@ func (x *MPUPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MPUPart.ProtoReflect.Descriptor instead.
 func (*MPUPart) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{16}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *MPUPart) GetBucket() string {
@@ -1126,7 +1569,7 @@ type MPUComplete struct {
 
 func (x *MPUComplete) Reset() {
 	*x = MPUComplete{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[17]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1138,7 +1581,7 @@ func (x *MPUComplete) String() string {
 func (*MPUComplete) ProtoMessage() {}
 
 func (x *MPUComplete) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[17]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1151,7 +1594,7 @@ func (x *MPUComplete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MPUComplete.ProtoReflect.Descriptor instead.
 func (*MPUComplete) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{17}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *MPUComplete) GetBucket() string {
@@ -1200,7 +1643,7 @@ type MPUAbort struct {
 
 func (x *MPUAbort) Reset() {
 	*x = MPUAbort{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[18]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1212,7 +1655,7 @@ func (x *MPUAbort) String() string {
 func (*MPUAbort) ProtoMessage() {}
 
 func (x *MPUAbort) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[18]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1225,7 +1668,7 @@ func (x *MPUAbort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MPUAbort.ProtoReflect.Descriptor instead.
 func (*MPUAbort) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{18}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *MPUAbort) GetBucket() string {
@@ -1260,7 +1703,7 @@ type BucketOpRequest struct {
 
 func (x *BucketOpRequest) Reset() {
 	*x = BucketOpRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[19]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1272,7 +1715,7 @@ func (x *BucketOpRequest) String() string {
 func (*BucketOpRequest) ProtoMessage() {}
 
 func (x *BucketOpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[19]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1285,7 +1728,7 @@ func (x *BucketOpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BucketOpRequest.ProtoReflect.Descriptor instead.
 func (*BucketOpRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{19}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *BucketOpRequest) GetOp() string {
@@ -1319,7 +1762,7 @@ type BucketOpResponse struct {
 
 func (x *BucketOpResponse) Reset() {
 	*x = BucketOpResponse{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[20]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1331,7 +1774,7 @@ func (x *BucketOpResponse) String() string {
 func (*BucketOpResponse) ProtoMessage() {}
 
 func (x *BucketOpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[20]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1344,7 +1787,7 @@ func (x *BucketOpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BucketOpResponse.ProtoReflect.Descriptor instead.
 func (*BucketOpResponse) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{20}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *BucketOpResponse) GetResult() []byte {
@@ -1371,7 +1814,7 @@ type RefDelta struct {
 
 func (x *RefDelta) Reset() {
 	*x = RefDelta{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[21]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1383,7 +1826,7 @@ func (x *RefDelta) String() string {
 func (*RefDelta) ProtoMessage() {}
 
 func (x *RefDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[21]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1396,7 +1839,7 @@ func (x *RefDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefDelta.ProtoReflect.Descriptor instead.
 func (*RefDelta) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{21}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RefDelta) GetHashes() []string {
@@ -1424,7 +1867,7 @@ type LeaseRequest struct {
 
 func (x *LeaseRequest) Reset() {
 	*x = LeaseRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[22]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1436,7 +1879,7 @@ func (x *LeaseRequest) String() string {
 func (*LeaseRequest) ProtoMessage() {}
 
 func (x *LeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[22]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1449,7 +1892,7 @@ func (x *LeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseRequest.ProtoReflect.Descriptor instead.
 func (*LeaseRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{22}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *LeaseRequest) GetHash() string {
@@ -1483,7 +1926,7 @@ type CatchupCursor struct {
 
 func (x *CatchupCursor) Reset() {
 	*x = CatchupCursor{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[23]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1495,7 +1938,7 @@ func (x *CatchupCursor) String() string {
 func (*CatchupCursor) ProtoMessage() {}
 
 func (x *CatchupCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[23]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1508,7 +1951,7 @@ func (x *CatchupCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatchupCursor.ProtoReflect.Descriptor instead.
 func (*CatchupCursor) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{23}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CatchupCursor) GetShardId() string {
@@ -1537,7 +1980,7 @@ type WALEntry struct {
 
 func (x *WALEntry) Reset() {
 	*x = WALEntry{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[24]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1549,7 +1992,7 @@ func (x *WALEntry) String() string {
 func (*WALEntry) ProtoMessage() {}
 
 func (x *WALEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[24]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1562,7 +2005,7 @@ func (x *WALEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WALEntry.ProtoReflect.Descriptor instead.
 func (*WALEntry) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{24}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *WALEntry) GetSeq() uint64 {
@@ -1602,7 +2045,7 @@ type LayoutRequest struct {
 
 func (x *LayoutRequest) Reset() {
 	*x = LayoutRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[25]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1614,7 +2057,7 @@ func (x *LayoutRequest) String() string {
 func (*LayoutRequest) ProtoMessage() {}
 
 func (x *LayoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[25]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1627,7 +2070,7 @@ func (x *LayoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayoutRequest.ProtoReflect.Descriptor instead.
 func (*LayoutRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{25}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *LayoutRequest) GetVersion() uint64 {
@@ -1646,7 +2089,7 @@ type LayoutResponse struct {
 
 func (x *LayoutResponse) Reset() {
 	*x = LayoutResponse{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[26]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1658,7 +2101,7 @@ func (x *LayoutResponse) String() string {
 func (*LayoutResponse) ProtoMessage() {}
 
 func (x *LayoutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[26]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1671,7 +2114,7 @@ func (x *LayoutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayoutResponse.ProtoReflect.Descriptor instead.
 func (*LayoutResponse) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{26}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *LayoutResponse) GetSignedLayout() []byte {
@@ -1692,7 +2135,7 @@ type KVOp struct {
 
 func (x *KVOp) Reset() {
 	*x = KVOp{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[27]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +2147,7 @@ func (x *KVOp) String() string {
 func (*KVOp) ProtoMessage() {}
 
 func (x *KVOp) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[27]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +2160,7 @@ func (x *KVOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVOp.ProtoReflect.Descriptor instead.
 func (*KVOp) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{27}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *KVOp) GetOp() string {
@@ -1751,7 +2194,7 @@ type KVAck struct {
 
 func (x *KVAck) Reset() {
 	*x = KVAck{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[28]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1763,7 +2206,7 @@ func (x *KVAck) String() string {
 func (*KVAck) ProtoMessage() {}
 
 func (x *KVAck) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[28]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1776,7 +2219,7 @@ func (x *KVAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVAck.ProtoReflect.Descriptor instead.
 func (*KVAck) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{28}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *KVAck) GetOk() bool {
@@ -1802,7 +2245,7 @@ type KVBulkRequest struct {
 
 func (x *KVBulkRequest) Reset() {
 	*x = KVBulkRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[29]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1814,7 +2257,7 @@ func (x *KVBulkRequest) String() string {
 func (*KVBulkRequest) ProtoMessage() {}
 
 func (x *KVBulkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[29]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1827,7 +2270,7 @@ func (x *KVBulkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVBulkRequest.ProtoReflect.Descriptor instead.
 func (*KVBulkRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{29}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *KVBulkRequest) GetPrefixes() [][]byte {
@@ -1847,7 +2290,7 @@ type KVEntry struct {
 
 func (x *KVEntry) Reset() {
 	*x = KVEntry{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[30]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1859,7 +2302,7 @@ func (x *KVEntry) String() string {
 func (*KVEntry) ProtoMessage() {}
 
 func (x *KVEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[30]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1872,7 +2315,7 @@ func (x *KVEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVEntry.ProtoReflect.Descriptor instead.
 func (*KVEntry) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{30}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *KVEntry) GetKey() []byte {
@@ -1885,6 +2328,978 @@ func (x *KVEntry) GetKey() []byte {
 func (x *KVEntry) GetValue() []byte {
 	if x != nil {
 		return x.Value
+	}
+	return nil
+}
+
+type RecordState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Clock         uint64                 `protobuf:"varint,1,opt,name=clock,proto3" json:"clock,omitempty"`
+	Origin        string                 `protobuf:"bytes,2,opt,name=origin,proto3" json:"origin,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Seq           uint64                 `protobuf:"varint,4,opt,name=seq,proto3" json:"seq,omitempty"`
+	Tombstone     bool                   `protobuf:"varint,5,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordState) Reset() {
+	*x = RecordState{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordState) ProtoMessage() {}
+
+func (x *RecordState) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordState.ProtoReflect.Descriptor instead.
+func (*RecordState) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *RecordState) GetClock() uint64 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *RecordState) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *RecordState) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *RecordState) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *RecordState) GetTombstone() bool {
+	if x != nil {
+		return x.Tombstone
+	}
+	return false
+}
+
+type ReplicatedKeys struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          [][]byte               `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicatedKeys) Reset() {
+	*x = ReplicatedKeys{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicatedKeys) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicatedKeys) ProtoMessage() {}
+
+func (x *ReplicatedKeys) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicatedKeys.ProtoReflect.Descriptor instead.
+func (*ReplicatedKeys) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ReplicatedKeys) GetKeys() [][]byte {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type HeldRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         *RecordState           `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	Present       bool                   `protobuf:"varint,2,opt,name=present,proto3" json:"present,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeldRecord) Reset() {
+	*x = HeldRecord{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeldRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeldRecord) ProtoMessage() {}
+
+func (x *HeldRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeldRecord.ProtoReflect.Descriptor instead.
+func (*HeldRecord) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *HeldRecord) GetState() *RecordState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+func (x *HeldRecord) GetPresent() bool {
+	if x != nil {
+		return x.Present
+	}
+	return false
+}
+
+type HeldRecords struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Records       []*HeldRecord          `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeldRecords) Reset() {
+	*x = HeldRecords{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeldRecords) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeldRecords) ProtoMessage() {}
+
+func (x *HeldRecords) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeldRecords.ProtoReflect.Descriptor instead.
+func (*HeldRecords) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *HeldRecords) GetRecords() []*HeldRecord {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+type KeyLease struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Bucket        string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Lease         string                 `protobuf:"bytes,3,opt,name=lease,proto3" json:"lease,omitempty"`
+	TtlMs         uint32                 `protobuf:"varint,4,opt,name=ttl_ms,json=ttlMs,proto3" json:"ttl_ms,omitempty"`
+	LastWriter    *ReplicationCursor     `protobuf:"bytes,5,opt,name=last_writer,json=lastWriter,proto3" json:"last_writer,omitempty"`
+	LayoutVersion uint64                 `protobuf:"varint,6,opt,name=layout_version,json=layoutVersion,proto3" json:"layout_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyLease) Reset() {
+	*x = KeyLease{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyLease) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyLease) ProtoMessage() {}
+
+func (x *KeyLease) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyLease.ProtoReflect.Descriptor instead.
+func (*KeyLease) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *KeyLease) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+func (x *KeyLease) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *KeyLease) GetLease() string {
+	if x != nil {
+		return x.Lease
+	}
+	return ""
+}
+
+func (x *KeyLease) GetTtlMs() uint32 {
+	if x != nil {
+		return x.TtlMs
+	}
+	return 0
+}
+
+func (x *KeyLease) GetLastWriter() *ReplicationCursor {
+	if x != nil {
+		return x.LastWriter
+	}
+	return nil
+}
+
+func (x *KeyLease) GetLayoutVersion() uint64 {
+	if x != nil {
+		return x.LayoutVersion
+	}
+	return 0
+}
+
+type KeyLeaseGrant struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Granted       bool                   `protobuf:"varint,1,opt,name=granted,proto3" json:"granted,omitempty"`
+	LastWriter    *ReplicationCursor     `protobuf:"bytes,2,opt,name=last_writer,json=lastWriter,proto3" json:"last_writer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyLeaseGrant) Reset() {
+	*x = KeyLeaseGrant{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyLeaseGrant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyLeaseGrant) ProtoMessage() {}
+
+func (x *KeyLeaseGrant) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyLeaseGrant.ProtoReflect.Descriptor instead.
+func (*KeyLeaseGrant) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *KeyLeaseGrant) GetGranted() bool {
+	if x != nil {
+		return x.Granted
+	}
+	return false
+}
+
+func (x *KeyLeaseGrant) GetLastWriter() *ReplicationCursor {
+	if x != nil {
+		return x.LastWriter
+	}
+	return nil
+}
+
+type SeenMarksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeenMarksRequest) Reset() {
+	*x = SeenMarksRequest{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeenMarksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeenMarksRequest) ProtoMessage() {}
+
+func (x *SeenMarksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeenMarksRequest.ProtoReflect.Descriptor instead.
+func (*SeenMarksRequest) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *SeenMarksRequest) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+type ObservedMarks struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	LogEpoch       uint64                 `protobuf:"varint,1,opt,name=log_epoch,json=logEpoch,proto3" json:"log_epoch,omitempty"`
+	LogSeq         uint64                 `protobuf:"varint,2,opt,name=log_seq,json=logSeq,proto3" json:"log_seq,omitempty"`
+	MetadataLogSeq uint64                 `protobuf:"varint,3,opt,name=metadata_log_seq,json=metadataLogSeq,proto3" json:"metadata_log_seq,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ObservedMarks) Reset() {
+	*x = ObservedMarks{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ObservedMarks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ObservedMarks) ProtoMessage() {}
+
+func (x *ObservedMarks) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ObservedMarks.ProtoReflect.Descriptor instead.
+func (*ObservedMarks) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ObservedMarks) GetLogEpoch() uint64 {
+	if x != nil {
+		return x.LogEpoch
+	}
+	return 0
+}
+
+func (x *ObservedMarks) GetLogSeq() uint64 {
+	if x != nil {
+		return x.LogSeq
+	}
+	return 0
+}
+
+func (x *ObservedMarks) GetMetadataLogSeq() uint64 {
+	if x != nil {
+		return x.MetadataLogSeq
+	}
+	return 0
+}
+
+type ReplicatedRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           []byte                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Tombstone     bool                   `protobuf:"varint,3,opt,name=tombstone,proto3" json:"tombstone,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicatedRecord) Reset() {
+	*x = ReplicatedRecord{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicatedRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicatedRecord) ProtoMessage() {}
+
+func (x *ReplicatedRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicatedRecord.ProtoReflect.Descriptor instead.
+func (*ReplicatedRecord) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ReplicatedRecord) GetKey() []byte {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *ReplicatedRecord) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *ReplicatedRecord) GetTombstone() bool {
+	if x != nil {
+		return x.Tombstone
+	}
+	return false
+}
+
+type ReplicationEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Clock         uint64                 `protobuf:"varint,2,opt,name=clock,proto3" json:"clock,omitempty"`
+	Origin        string                 `protobuf:"bytes,3,opt,name=origin,proto3" json:"origin,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Records       []*ReplicatedRecord    `protobuf:"bytes,5,rep,name=records,proto3" json:"records,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationEntry) Reset() {
+	*x = ReplicationEntry{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationEntry) ProtoMessage() {}
+
+func (x *ReplicationEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationEntry.ProtoReflect.Descriptor instead.
+func (*ReplicationEntry) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ReplicationEntry) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *ReplicationEntry) GetClock() uint64 {
+	if x != nil {
+		return x.Clock
+	}
+	return 0
+}
+
+func (x *ReplicationEntry) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *ReplicationEntry) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *ReplicationEntry) GetRecords() []*ReplicatedRecord {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+type ReplicationLogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	AfterSeq      uint64                 `protobuf:"varint,3,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationLogRequest) Reset() {
+	*x = ReplicationLogRequest{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationLogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationLogRequest) ProtoMessage() {}
+
+func (x *ReplicationLogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationLogRequest.ProtoReflect.Descriptor instead.
+func (*ReplicationLogRequest) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ReplicationLogRequest) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ReplicationLogRequest) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *ReplicationLogRequest) GetAfterSeq() uint64 {
+	if x != nil {
+		return x.AfterSeq
+	}
+	return 0
+}
+
+type ReplicationLogBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Floor         uint64                 `protobuf:"varint,2,opt,name=floor,proto3" json:"floor,omitempty"`
+	LastSeq       uint64                 `protobuf:"varint,3,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
+	Entries       [][]byte               `protobuf:"bytes,4,rep,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationLogBatch) Reset() {
+	*x = ReplicationLogBatch{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationLogBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationLogBatch) ProtoMessage() {}
+
+func (x *ReplicationLogBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationLogBatch.ProtoReflect.Descriptor instead.
+func (*ReplicationLogBatch) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *ReplicationLogBatch) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *ReplicationLogBatch) GetFloor() uint64 {
+	if x != nil {
+		return x.Floor
+	}
+	return 0
+}
+
+func (x *ReplicationLogBatch) GetLastSeq() uint64 {
+	if x != nil {
+		return x.LastSeq
+	}
+	return 0
+}
+
+func (x *ReplicationLogBatch) GetEntries() [][]byte {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+type ReplicationNotice struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationNotice) Reset() {
+	*x = ReplicationNotice{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationNotice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationNotice) ProtoMessage() {}
+
+func (x *ReplicationNotice) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationNotice.ProtoReflect.Descriptor instead.
+func (*ReplicationNotice) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{48}
+}
+
+type ReplicationCursor struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Seq           uint64                 `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationCursor) Reset() {
+	*x = ReplicationCursor{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationCursor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationCursor) ProtoMessage() {}
+
+func (x *ReplicationCursor) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationCursor.ProtoReflect.Descriptor instead.
+func (*ReplicationCursor) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *ReplicationCursor) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ReplicationCursor) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *ReplicationCursor) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+type ReplicationSnapshotRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RestoreCut    string                 `protobuf:"bytes,1,opt,name=restore_cut,json=restoreCut,proto3" json:"restore_cut,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationSnapshotRequest) Reset() {
+	*x = ReplicationSnapshotRequest{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationSnapshotRequest) ProtoMessage() {}
+
+func (x *ReplicationSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*ReplicationSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ReplicationSnapshotRequest) GetRestoreCut() string {
+	if x != nil {
+		return x.RestoreCut
+	}
+	return ""
+}
+
+type SnapshotRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           []byte                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	State         *RecordState           `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotRecord) Reset() {
+	*x = SnapshotRecord{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotRecord) ProtoMessage() {}
+
+func (x *SnapshotRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotRecord.ProtoReflect.Descriptor instead.
+func (*SnapshotRecord) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *SnapshotRecord) GetKey() []byte {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *SnapshotRecord) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *SnapshotRecord) GetState() *RecordState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+type ReplicationSnapshotChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cursors       []*ReplicationCursor   `protobuf:"bytes,1,rep,name=cursors,proto3" json:"cursors,omitempty"`
+	Records       []*SnapshotRecord      `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationSnapshotChunk) Reset() {
+	*x = ReplicationSnapshotChunk{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationSnapshotChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationSnapshotChunk) ProtoMessage() {}
+
+func (x *ReplicationSnapshotChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationSnapshotChunk.ProtoReflect.Descriptor instead.
+func (*ReplicationSnapshotChunk) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *ReplicationSnapshotChunk) GetCursors() []*ReplicationCursor {
+	if x != nil {
+		return x.Cursors
+	}
+	return nil
+}
+
+func (x *ReplicationSnapshotChunk) GetRecords() []*SnapshotRecord {
+	if x != nil {
+		return x.Records
 	}
 	return nil
 }
@@ -1902,7 +3317,7 @@ type JoinRequest struct {
 
 func (x *JoinRequest) Reset() {
 	*x = JoinRequest{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[31]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1914,7 +3329,7 @@ func (x *JoinRequest) String() string {
 func (*JoinRequest) ProtoMessage() {}
 
 func (x *JoinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[31]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1927,7 +3342,7 @@ func (x *JoinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinRequest.ProtoReflect.Descriptor instead.
 func (*JoinRequest) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{31}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *JoinRequest) GetId() string {
@@ -1976,7 +3391,7 @@ type JoinResponse struct {
 
 func (x *JoinResponse) Reset() {
 	*x = JoinResponse{}
-	mi := &file_internal_api_rpc_service_proto_msgTypes[32]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1988,7 +3403,7 @@ func (x *JoinResponse) String() string {
 func (*JoinResponse) ProtoMessage() {}
 
 func (x *JoinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_api_rpc_service_proto_msgTypes[32]
+	mi := &file_internal_api_rpc_service_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2001,7 +3416,7 @@ func (x *JoinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinResponse.ProtoReflect.Descriptor instead.
 func (*JoinResponse) Descriptor() ([]byte, []int) {
-	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{32}
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *JoinResponse) GetAccepted() bool {
@@ -2025,23 +3440,393 @@ func (x *JoinResponse) GetSignedLayout() []byte {
 	return nil
 }
 
+type GCSession struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	DeadlineMs    int64                  `protobuf:"varint,2,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GCSession) Reset() {
+	*x = GCSession{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GCSession) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GCSession) ProtoMessage() {}
+
+func (x *GCSession) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GCSession.ProtoReflect.Descriptor instead.
+func (*GCSession) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *GCSession) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GCSession) GetDeadlineMs() int64 {
+	if x != nil {
+		return x.DeadlineMs
+	}
+	return 0
+}
+
+type GCHeld struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Chunks        []string               `protobuf:"bytes,1,rep,name=chunks,proto3" json:"chunks,omitempty"`
+	LogHead       *ReplicationCursor     `protobuf:"bytes,2,opt,name=log_head,json=logHead,proto3" json:"log_head,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GCHeld) Reset() {
+	*x = GCHeld{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GCHeld) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GCHeld) ProtoMessage() {}
+
+func (x *GCHeld) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GCHeld.ProtoReflect.Descriptor instead.
+func (*GCHeld) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *GCHeld) GetChunks() []string {
+	if x != nil {
+		return x.Chunks
+	}
+	return nil
+}
+
+func (x *GCHeld) GetLogHead() *ReplicationCursor {
+	if x != nil {
+		return x.LogHead
+	}
+	return nil
+}
+
+type GCSweepPart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Live          []byte                 `protobuf:"bytes,2,opt,name=live,proto3" json:"live,omitempty"`
+	Held          []string               `protobuf:"bytes,3,rep,name=held,proto3" json:"held,omitempty"`
+	DryRun        bool                   `protobuf:"varint,4,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GCSweepPart) Reset() {
+	*x = GCSweepPart{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GCSweepPart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GCSweepPart) ProtoMessage() {}
+
+func (x *GCSweepPart) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GCSweepPart.ProtoReflect.Descriptor instead.
+func (*GCSweepPart) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *GCSweepPart) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GCSweepPart) GetLive() []byte {
+	if x != nil {
+		return x.Live
+	}
+	return nil
+}
+
+func (x *GCSweepPart) GetHeld() []string {
+	if x != nil {
+		return x.Held
+	}
+	return nil
+}
+
+func (x *GCSweepPart) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+type GCSweepReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Total         int64                  `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	Orphans       int64                  `protobuf:"varint,2,opt,name=orphans,proto3" json:"orphans,omitempty"`
+	Deleted       int64                  `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	FreedBytes    int64                  `protobuf:"varint,4,opt,name=freed_bytes,json=freedBytes,proto3" json:"freed_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GCSweepReply) Reset() {
+	*x = GCSweepReply{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GCSweepReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GCSweepReply) ProtoMessage() {}
+
+func (x *GCSweepReply) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GCSweepReply.ProtoReflect.Descriptor instead.
+func (*GCSweepReply) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *GCSweepReply) GetTotal() int64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *GCSweepReply) GetOrphans() int64 {
+	if x != nil {
+		return x.Orphans
+	}
+	return 0
+}
+
+func (x *GCSweepReply) GetDeleted() int64 {
+	if x != nil {
+		return x.Deleted
+	}
+	return 0
+}
+
+func (x *GCSweepReply) GetFreedBytes() int64 {
+	if x != nil {
+		return x.FreedBytes
+	}
+	return 0
+}
+
+type BackupStep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cut           string                 `protobuf:"bytes,1,opt,name=cut,proto3" json:"cut,omitempty"`
+	Phase         BackupPhase            `protobuf:"varint,2,opt,name=phase,proto3,enum=hangar.cluster.v1.BackupPhase" json:"phase,omitempty"`
+	Dir           string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupStep) Reset() {
+	*x = BackupStep{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupStep) ProtoMessage() {}
+
+func (x *BackupStep) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupStep.ProtoReflect.Descriptor instead.
+func (*BackupStep) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *BackupStep) GetCut() string {
+	if x != nil {
+		return x.Cut
+	}
+	return ""
+}
+
+func (x *BackupStep) GetPhase() BackupPhase {
+	if x != nil {
+		return x.Phase
+	}
+	return BackupPhase_BACKUP_HOLD
+}
+
+func (x *BackupStep) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+type BackupReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dir           string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
+	StoreBytes    int64                  `protobuf:"varint,2,opt,name=store_bytes,json=storeBytes,proto3" json:"store_bytes,omitempty"`
+	ChunkBytes    int64                  `protobuf:"varint,3,opt,name=chunk_bytes,json=chunkBytes,proto3" json:"chunk_bytes,omitempty"`
+	ChunkFiles    int64                  `protobuf:"varint,4,opt,name=chunk_files,json=chunkFiles,proto3" json:"chunk_files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupReport) Reset() {
+	*x = BackupReport{}
+	mi := &file_internal_api_rpc_service_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupReport) ProtoMessage() {}
+
+func (x *BackupReport) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_api_rpc_service_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupReport.ProtoReflect.Descriptor instead.
+func (*BackupReport) Descriptor() ([]byte, []int) {
+	return file_internal_api_rpc_service_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *BackupReport) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *BackupReport) GetStoreBytes() int64 {
+	if x != nil {
+		return x.StoreBytes
+	}
+	return 0
+}
+
+func (x *BackupReport) GetChunkBytes() int64 {
+	if x != nil {
+		return x.ChunkBytes
+	}
+	return 0
+}
+
+func (x *BackupReport) GetChunkFiles() int64 {
+	if x != nil {
+		return x.ChunkFiles
+	}
+	return 0
+}
+
 var File_internal_api_rpc_service_proto protoreflect.FileDescriptor
 
 const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1einternal/api/rpc/service.proto\x12\x11hangar.cluster.v1\"\x7f\n" +
+	"\x1einternal/api/rpc/service.proto\x12\x11hangar.cluster.v1\"\xab\x01\n" +
 	"\x05Hello\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\fR\x05nonce\x12\x0e\n" +
 	"\x02ts\x18\x03 \x01(\x03R\x02ts\x12\x12\n" +
 	"\x04hmac\x18\x04 \x01(\fR\x04hmac\x12#\n" +
-	"\rproto_version\x18\x05 \x01(\rR\fprotoVersion\"\xad\x01\n" +
+	"\rproto_version\x18\x05 \x01(\rR\fprotoVersion\x12*\n" +
+	"\x11min_proto_version\x18\x06 \x01(\rR\x0fminProtoVersion\"\xd9\x01\n" +
 	"\bHelloAck\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12!\n" +
 	"\fview_version\x18\x03 \x01(\x04R\vviewVersion\x12%\n" +
 	"\x0elayout_version\x18\x04 \x01(\x04R\rlayoutVersion\x12#\n" +
-	"\rproto_version\x18\x05 \x01(\rR\fprotoVersion\"\xe3\x01\n" +
+	"\rproto_version\x18\x05 \x01(\rR\fprotoVersion\x12*\n" +
+	"\x11min_proto_version\x18\x06 \x01(\rR\x0fminProtoVersion\"\x91\x03\n" +
 	"\tHeartbeat\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1e\n" +
 	"\n" +
@@ -2052,7 +3837,13 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\x0egc_leader_hint\x18\x05 \x01(\tR\fgcLeaderHint\x12\x0e\n" +
 	"\x02ts\x18\x06 \x01(\x03R\x02ts\x12\x1d\n" +
 	"\n" +
-	"load_score\x18\a \x01(\x04R\tloadScore\"Q\n" +
+	"load_score\x18\a \x01(\x04R\tloadScore\x12'\n" +
+	"\x0fmetadata_synced\x18\b \x01(\x04R\x0emetadataSynced\x12(\n" +
+	"\x10metadata_log_seq\x18\t \x01(\x04R\x0emetadataLogSeq\x12\x17\n" +
+	"\aec_data\x18\n" +
+	" \x01(\rR\x06ecData\x12\x1b\n" +
+	"\tec_parity\x18\v \x01(\rR\becParity\x12#\n" +
+	"\rproto_version\x18\f \x01(\rR\fprotoVersion\"Q\n" +
 	"\bChunkRef\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x1b\n" +
 	"\tshard_idx\x18\x02 \x01(\x05R\bshardIdx\x12\x14\n" +
@@ -2090,11 +3881,28 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\x03key\x18\x04 \x01(\tR\x03key\"<\n" +
 	"\bMetadata\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x1a\n" +
-	"\bmetadata\x18\x02 \x01(\fR\bmetadata\"L\n" +
+	"\bmetadata\x18\x02 \x01(\fR\bmetadata\"\xce\x01\n" +
+	"\x0eMetadataRecord\x12\x16\n" +
+	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1a\n" +
+	"\bmetadata\x18\x03 \x01(\fR\bmetadata\x12\x14\n" +
+	"\x05clock\x18\x04 \x01(\x04R\x05clock\x12\x16\n" +
+	"\x06origin\x18\x05 \x01(\tR\x06origin\x12\x1c\n" +
+	"\ttombstone\x18\x06 \x01(\bR\ttombstone\x12\x14\n" +
+	"\x05found\x18\a \x01(\bR\x05found\x12\x14\n" +
+	"\x05lease\x18\b \x01(\tR\x05lease\"c\n" +
+	"\fMetadataKeys\x122\n" +
+	"\x04keys\x18\x01 \x03(\v2\x1e.hangar.cluster.v1.MetadataKeyR\x04keys\x12\x1f\n" +
+	"\vrestore_cut\x18\x02 \x01(\tR\n" +
+	"restoreCut\"N\n" +
+	"\x0fMetadataRecords\x12;\n" +
+	"\arecords\x18\x01 \x03(\v2!.hangar.cluster.v1.MetadataRecordR\arecords\"m\n" +
 	"\vMetadataAck\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12\x17\n" +
-	"\awal_seq\x18\x03 \x01(\x04R\x06walSeq\"\xc6\x01\n" +
+	"\awal_seq\x18\x03 \x01(\x04R\x06walSeq\x12\x1f\n" +
+	"\vnewer_clock\x18\x04 \x01(\x04R\n" +
+	"newerClock\"\xdc\x01\n" +
 	"\vListRequest\x12\x16\n" +
 	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x16\n" +
 	"\x06prefix\x18\x02 \x01(\tR\x06prefix\x12\x1f\n" +
@@ -2102,11 +3910,20 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"startAfter\x12-\n" +
 	"\x12continuation_token\x18\x04 \x01(\tR\x11continuationToken\x12\x19\n" +
 	"\bmax_keys\x18\x05 \x01(\x05R\amaxKeys\x12\x1c\n" +
-	"\tdelimiter\x18\x06 \x01(\tR\tdelimiter\"U\n" +
+	"\tdelimiter\x18\x06 \x01(\tR\tdelimiter\x12\x14\n" +
+	"\x05start\x18\a \x01(\tR\x05start\",\n" +
+	"\x12BucketUsageRequest\x12\x16\n" +
+	"\x06bucket\x18\x01 \x01(\tR\x06bucket\"B\n" +
+	"\x10BucketUsageReply\x12\x14\n" +
+	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12\x18\n" +
+	"\aobjects\x18\x02 \x01(\x03R\aobjects\"\xa1\x01\n" +
 	"\rMetadataEntry\x12\x16\n" +
 	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1a\n" +
-	"\bmetadata\x18\x03 \x01(\fR\bmetadata\"\x8e\x01\n" +
+	"\bmetadata\x18\x03 \x01(\fR\bmetadata\x12\x14\n" +
+	"\x05clock\x18\x04 \x01(\x04R\x05clock\x12\x16\n" +
+	"\x06origin\x18\x05 \x01(\tR\x06origin\x12\x1c\n" +
+	"\ttombstone\x18\x06 \x01(\bR\ttombstone\"\x8e\x01\n" +
 	"\aMPUPart\x12\x16\n" +
 	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1b\n" +
@@ -2163,7 +3980,73 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\bprefixes\x18\x01 \x03(\fR\bprefixes\"1\n" +
 	"\aKVEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\fR\x05value\"u\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value\"\x81\x01\n" +
+	"\vRecordState\x12\x14\n" +
+	"\x05clock\x18\x01 \x01(\x04R\x05clock\x12\x16\n" +
+	"\x06origin\x18\x02 \x01(\tR\x06origin\x12\x14\n" +
+	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x10\n" +
+	"\x03seq\x18\x04 \x01(\x04R\x03seq\x12\x1c\n" +
+	"\ttombstone\x18\x05 \x01(\bR\ttombstone\"$\n" +
+	"\x0eReplicatedKeys\x12\x12\n" +
+	"\x04keys\x18\x01 \x03(\fR\x04keys\"\\\n" +
+	"\n" +
+	"HeldRecord\x124\n" +
+	"\x05state\x18\x01 \x01(\v2\x1e.hangar.cluster.v1.RecordStateR\x05state\x12\x18\n" +
+	"\apresent\x18\x02 \x01(\bR\apresent\"F\n" +
+	"\vHeldRecords\x127\n" +
+	"\arecords\x18\x01 \x03(\v2\x1d.hangar.cluster.v1.HeldRecordR\arecords\"\xcf\x01\n" +
+	"\bKeyLease\x12\x16\n" +
+	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05lease\x18\x03 \x01(\tR\x05lease\x12\x15\n" +
+	"\x06ttl_ms\x18\x04 \x01(\rR\x05ttlMs\x12E\n" +
+	"\vlast_writer\x18\x05 \x01(\v2$.hangar.cluster.v1.ReplicationCursorR\n" +
+	"lastWriter\x12%\n" +
+	"\x0elayout_version\x18\x06 \x01(\x04R\rlayoutVersion\"p\n" +
+	"\rKeyLeaseGrant\x12\x18\n" +
+	"\agranted\x18\x01 \x01(\bR\agranted\x12E\n" +
+	"\vlast_writer\x18\x02 \x01(\v2$.hangar.cluster.v1.ReplicationCursorR\n" +
+	"lastWriter\"+\n" +
+	"\x10SeenMarksRequest\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\"o\n" +
+	"\rObservedMarks\x12\x1b\n" +
+	"\tlog_epoch\x18\x01 \x01(\x04R\blogEpoch\x12\x17\n" +
+	"\alog_seq\x18\x02 \x01(\x04R\x06logSeq\x12(\n" +
+	"\x10metadata_log_seq\x18\x03 \x01(\x04R\x0emetadataLogSeq\"X\n" +
+	"\x10ReplicatedRecord\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value\x12\x1c\n" +
+	"\ttombstone\x18\x03 \x01(\bR\ttombstone\"\xa7\x01\n" +
+	"\x10ReplicationEntry\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x14\n" +
+	"\x05clock\x18\x02 \x01(\x04R\x05clock\x12\x16\n" +
+	"\x06origin\x18\x03 \x01(\tR\x06origin\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\x12=\n" +
+	"\arecords\x18\x05 \x03(\v2#.hangar.cluster.v1.ReplicatedRecordR\arecords\"c\n" +
+	"\x15ReplicationLogRequest\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1b\n" +
+	"\tafter_seq\x18\x03 \x01(\x04R\bafterSeq\"v\n" +
+	"\x13ReplicationLogBatch\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x14\n" +
+	"\x05floor\x18\x02 \x01(\x04R\x05floor\x12\x19\n" +
+	"\blast_seq\x18\x03 \x01(\x04R\alastSeq\x12\x18\n" +
+	"\aentries\x18\x04 \x03(\fR\aentries\"\x13\n" +
+	"\x11ReplicationNotice\"T\n" +
+	"\x11ReplicationCursor\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x04R\x03seq\"=\n" +
+	"\x1aReplicationSnapshotRequest\x12\x1f\n" +
+	"\vrestore_cut\x18\x01 \x01(\tR\n" +
+	"restoreCut\"n\n" +
+	"\x0eSnapshotRecord\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value\x124\n" +
+	"\x05state\x18\x03 \x01(\v2\x1e.hangar.cluster.v1.RecordStateR\x05state\"\x97\x01\n" +
+	"\x18ReplicationSnapshotChunk\x12>\n" +
+	"\acursors\x18\x01 \x03(\v2$.hangar.cluster.v1.ReplicationCursorR\acursors\x12;\n" +
+	"\arecords\x18\x02 \x03(\v2!.hangar.cluster.v1.SnapshotRecordR\arecords\"u\n" +
 	"\vJoinRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04addr\x18\x02 \x01(\tR\x04addr\x12\x12\n" +
@@ -2173,7 +4056,44 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\fJoinResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12#\n" +
-	"\rsigned_layout\x18\x03 \x01(\fR\fsignedLayout2\xc2\x10\n" +
+	"\rsigned_layout\x18\x03 \x01(\fR\fsignedLayout\"<\n" +
+	"\tGCSession\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vdeadline_ms\x18\x02 \x01(\x03R\n" +
+	"deadlineMs\"a\n" +
+	"\x06GCHeld\x12\x16\n" +
+	"\x06chunks\x18\x01 \x03(\tR\x06chunks\x12?\n" +
+	"\blog_head\x18\x02 \x01(\v2$.hangar.cluster.v1.ReplicationCursorR\alogHead\"^\n" +
+	"\vGCSweepPart\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04live\x18\x02 \x01(\fR\x04live\x12\x12\n" +
+	"\x04held\x18\x03 \x03(\tR\x04held\x12\x17\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRun\"y\n" +
+	"\fGCSweepReply\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x18\n" +
+	"\aorphans\x18\x02 \x01(\x03R\aorphans\x12\x18\n" +
+	"\adeleted\x18\x03 \x01(\x03R\adeleted\x12\x1f\n" +
+	"\vfreed_bytes\x18\x04 \x01(\x03R\n" +
+	"freedBytes\"f\n" +
+	"\n" +
+	"BackupStep\x12\x10\n" +
+	"\x03cut\x18\x01 \x01(\tR\x03cut\x124\n" +
+	"\x05phase\x18\x02 \x01(\x0e2\x1e.hangar.cluster.v1.BackupPhaseR\x05phase\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\"\x83\x01\n" +
+	"\fBackupReport\x12\x10\n" +
+	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x1f\n" +
+	"\vstore_bytes\x18\x02 \x01(\x03R\n" +
+	"storeBytes\x12\x1f\n" +
+	"\vchunk_bytes\x18\x03 \x01(\x03R\n" +
+	"chunkBytes\x12\x1f\n" +
+	"\vchunk_files\x18\x04 \x01(\x03R\n" +
+	"chunkFiles*h\n" +
+	"\vBackupPhase\x12\x0f\n" +
+	"\vBACKUP_HOLD\x10\x00\x12\x10\n" +
+	"\fBACKUP_STAGE\x10\x01\x12\x12\n" +
+	"\x0eBACKUP_RELEASE\x10\x02\x12\x10\n" +
+	"\fBACKUP_WRITE\x10\x03\x12\x10\n" +
+	"\fBACKUP_ABORT\x10\x042\x86\x19\n" +
 	"\aCluster\x12B\n" +
 	"\tHandshake\x12\x18.hangar.cluster.v1.Hello\x1a\x1b.hangar.cluster.v1.HelloAck\x12Q\n" +
 	"\x0fHeartbeatStream\x12\x1c.hangar.cluster.v1.Heartbeat\x1a\x1c.hangar.cluster.v1.Heartbeat(\x010\x01\x12I\n" +
@@ -2183,11 +4103,12 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\bGetChunk\x12\x1b.hangar.cluster.v1.ChunkRef\x1a\x1c.hangar.cluster.v1.ChunkData0\x01\x12I\n" +
 	"\x12DeleteChunkReplica\x12\x1b.hangar.cluster.v1.ChunkRef\x1a\x16.hangar.cluster.v1.Ack\x12I\n" +
 	"\x0eAcquirePending\x12\x1f.hangar.cluster.v1.LeaseRequest\x1a\x16.hangar.cluster.v1.Ack\x12I\n" +
-	"\x0eReleasePending\x12\x1f.hangar.cluster.v1.LeaseRequest\x1a\x16.hangar.cluster.v1.Ack\x12L\n" +
-	"\vPutMetadata\x12\x1d.hangar.cluster.v1.MetadataOp\x1a\x1e.hangar.cluster.v1.MetadataAck\x12J\n" +
-	"\vGetMetadata\x12\x1e.hangar.cluster.v1.MetadataKey\x1a\x1b.hangar.cluster.v1.Metadata\x12M\n" +
-	"\x0eDeleteMetadata\x12\x1e.hangar.cluster.v1.MetadataKey\x1a\x1b.hangar.cluster.v1.Metadata\x12R\n" +
-	"\fListMetadata\x12\x1e.hangar.cluster.v1.ListRequest\x1a .hangar.cluster.v1.MetadataEntry0\x01\x12K\n" +
+	"\x0eReleasePending\x12\x1f.hangar.cluster.v1.LeaseRequest\x1a\x16.hangar.cluster.v1.Ack\x12P\n" +
+	"\vPutMetadata\x12!.hangar.cluster.v1.MetadataRecord\x1a\x1e.hangar.cluster.v1.MetadataAck\x12P\n" +
+	"\vGetMetadata\x12\x1e.hangar.cluster.v1.MetadataKey\x1a!.hangar.cluster.v1.MetadataRecord\x12W\n" +
+	"\x10MetadataVersions\x12\x1f.hangar.cluster.v1.MetadataKeys\x1a\".hangar.cluster.v1.MetadataRecords\x12R\n" +
+	"\fListMetadata\x12\x1e.hangar.cluster.v1.ListRequest\x1a .hangar.cluster.v1.MetadataEntry0\x01\x12Y\n" +
+	"\vBucketUsage\x12%.hangar.cluster.v1.BucketUsageRequest\x1a#.hangar.cluster.v1.BucketUsageReply\x12K\n" +
 	"\n" +
 	"PutVersion\x12\x1d.hangar.cluster.v1.MetadataOp\x1a\x1e.hangar.cluster.v1.MetadataAck\x12I\n" +
 	"\n" +
@@ -2206,7 +4127,19 @@ const file_internal_api_rpc_service_proto_rawDesc = "" +
 	"\vReplicateKV\x12\x17.hangar.cluster.v1.KVOp\x1a\x18.hangar.cluster.v1.KVAck\x12L\n" +
 	"\n" +
 	"BulkSyncKV\x12 .hangar.cluster.v1.KVBulkRequest\x1a\x1a.hangar.cluster.v1.KVEntry0\x01\x12G\n" +
-	"\x04Join\x12\x1e.hangar.cluster.v1.JoinRequest\x1a\x1f.hangar.cluster.v1.JoinResponseB2Z0github.com/anclavehq/hangar/internal/api/rpc;rpcb\x06proto3"
+	"\x04Join\x12\x1e.hangar.cluster.v1.JoinRequest\x1a\x1f.hangar.cluster.v1.JoinResponse\x12f\n" +
+	"\x12PullReplicationLog\x12(.hangar.cluster.v1.ReplicationLogRequest\x1a&.hangar.cluster.v1.ReplicationLogBatch\x12Q\n" +
+	"\x11NotifyReplication\x12$.hangar.cluster.v1.ReplicationNotice\x1a\x16.hangar.cluster.v1.Ack\x12s\n" +
+	"\x13ReplicationSnapshot\x12-.hangar.cluster.v1.ReplicationSnapshotRequest\x1a+.hangar.cluster.v1.ReplicationSnapshotChunk0\x01\x12V\n" +
+	"\x11ReplicationStates\x12!.hangar.cluster.v1.ReplicatedKeys\x1a\x1e.hangar.cluster.v1.HeldRecords\x12R\n" +
+	"\tSeenMarks\x12#.hangar.cluster.v1.SeenMarksRequest\x1a .hangar.cluster.v1.ObservedMarks\x12H\n" +
+	"\aLockKey\x12\x1b.hangar.cluster.v1.KeyLease\x1a .hangar.cluster.v1.KeyLeaseGrant\x12@\n" +
+	"\tUnlockKey\x12\x1b.hangar.cluster.v1.KeyLease\x1a\x16.hangar.cluster.v1.Ack\x12B\n" +
+	"\aGCBegin\x12\x1c.hangar.cluster.v1.GCSession\x1a\x19.hangar.cluster.v1.GCHeld\x12I\n" +
+	"\fGCHeldChunks\x12\x1c.hangar.cluster.v1.GCSession\x1a\x19.hangar.cluster.v1.GCHeld0\x01\x12L\n" +
+	"\aGCSweep\x12\x1e.hangar.cluster.v1.GCSweepPart\x1a\x1f.hangar.cluster.v1.GCSweepReply(\x01\x12=\n" +
+	"\x05GCEnd\x12\x1c.hangar.cluster.v1.GCSession\x1a\x16.hangar.cluster.v1.Ack\x12O\n" +
+	"\rClusterBackup\x12\x1d.hangar.cluster.v1.BackupStep\x1a\x1f.hangar.cluster.v1.BackupReportB2Z0github.com/anclavehq/hangar/internal/api/rpc;rpcb\x06proto3"
 
 var (
 	file_internal_api_rpc_service_proto_rawDescOnce sync.Once
@@ -2220,106 +4153,174 @@ func file_internal_api_rpc_service_proto_rawDescGZIP() []byte {
 	return file_internal_api_rpc_service_proto_rawDescData
 }
 
-var file_internal_api_rpc_service_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_internal_api_rpc_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_internal_api_rpc_service_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_internal_api_rpc_service_proto_goTypes = []any{
-	(*Hello)(nil),              // 0: hangar.cluster.v1.Hello
-	(*HelloAck)(nil),           // 1: hangar.cluster.v1.HelloAck
-	(*Heartbeat)(nil),          // 2: hangar.cluster.v1.Heartbeat
-	(*ChunkRef)(nil),           // 3: hangar.cluster.v1.ChunkRef
-	(*ChunkPresence)(nil),      // 4: hangar.cluster.v1.ChunkPresence
-	(*ChunkPresenceBatch)(nil), // 5: hangar.cluster.v1.ChunkPresenceBatch
-	(*ChunkRefBatch)(nil),      // 6: hangar.cluster.v1.ChunkRefBatch
-	(*ChunkData)(nil),          // 7: hangar.cluster.v1.ChunkData
-	(*PutChunkAck)(nil),        // 8: hangar.cluster.v1.PutChunkAck
-	(*Ack)(nil),                // 9: hangar.cluster.v1.Ack
-	(*MetadataKey)(nil),        // 10: hangar.cluster.v1.MetadataKey
-	(*MetadataOp)(nil),         // 11: hangar.cluster.v1.MetadataOp
-	(*Metadata)(nil),           // 12: hangar.cluster.v1.Metadata
-	(*MetadataAck)(nil),        // 13: hangar.cluster.v1.MetadataAck
-	(*ListRequest)(nil),        // 14: hangar.cluster.v1.ListRequest
-	(*MetadataEntry)(nil),      // 15: hangar.cluster.v1.MetadataEntry
-	(*MPUPart)(nil),            // 16: hangar.cluster.v1.MPUPart
-	(*MPUComplete)(nil),        // 17: hangar.cluster.v1.MPUComplete
-	(*MPUAbort)(nil),           // 18: hangar.cluster.v1.MPUAbort
-	(*BucketOpRequest)(nil),    // 19: hangar.cluster.v1.BucketOpRequest
-	(*BucketOpResponse)(nil),   // 20: hangar.cluster.v1.BucketOpResponse
-	(*RefDelta)(nil),           // 21: hangar.cluster.v1.RefDelta
-	(*LeaseRequest)(nil),       // 22: hangar.cluster.v1.LeaseRequest
-	(*CatchupCursor)(nil),      // 23: hangar.cluster.v1.CatchupCursor
-	(*WALEntry)(nil),           // 24: hangar.cluster.v1.WALEntry
-	(*LayoutRequest)(nil),      // 25: hangar.cluster.v1.LayoutRequest
-	(*LayoutResponse)(nil),     // 26: hangar.cluster.v1.LayoutResponse
-	(*KVOp)(nil),               // 27: hangar.cluster.v1.KVOp
-	(*KVAck)(nil),              // 28: hangar.cluster.v1.KVAck
-	(*KVBulkRequest)(nil),      // 29: hangar.cluster.v1.KVBulkRequest
-	(*KVEntry)(nil),            // 30: hangar.cluster.v1.KVEntry
-	(*JoinRequest)(nil),        // 31: hangar.cluster.v1.JoinRequest
-	(*JoinResponse)(nil),       // 32: hangar.cluster.v1.JoinResponse
+	(BackupPhase)(0),                   // 0: hangar.cluster.v1.BackupPhase
+	(*Hello)(nil),                      // 1: hangar.cluster.v1.Hello
+	(*HelloAck)(nil),                   // 2: hangar.cluster.v1.HelloAck
+	(*Heartbeat)(nil),                  // 3: hangar.cluster.v1.Heartbeat
+	(*ChunkRef)(nil),                   // 4: hangar.cluster.v1.ChunkRef
+	(*ChunkPresence)(nil),              // 5: hangar.cluster.v1.ChunkPresence
+	(*ChunkPresenceBatch)(nil),         // 6: hangar.cluster.v1.ChunkPresenceBatch
+	(*ChunkRefBatch)(nil),              // 7: hangar.cluster.v1.ChunkRefBatch
+	(*ChunkData)(nil),                  // 8: hangar.cluster.v1.ChunkData
+	(*PutChunkAck)(nil),                // 9: hangar.cluster.v1.PutChunkAck
+	(*Ack)(nil),                        // 10: hangar.cluster.v1.Ack
+	(*MetadataKey)(nil),                // 11: hangar.cluster.v1.MetadataKey
+	(*MetadataOp)(nil),                 // 12: hangar.cluster.v1.MetadataOp
+	(*Metadata)(nil),                   // 13: hangar.cluster.v1.Metadata
+	(*MetadataRecord)(nil),             // 14: hangar.cluster.v1.MetadataRecord
+	(*MetadataKeys)(nil),               // 15: hangar.cluster.v1.MetadataKeys
+	(*MetadataRecords)(nil),            // 16: hangar.cluster.v1.MetadataRecords
+	(*MetadataAck)(nil),                // 17: hangar.cluster.v1.MetadataAck
+	(*ListRequest)(nil),                // 18: hangar.cluster.v1.ListRequest
+	(*BucketUsageRequest)(nil),         // 19: hangar.cluster.v1.BucketUsageRequest
+	(*BucketUsageReply)(nil),           // 20: hangar.cluster.v1.BucketUsageReply
+	(*MetadataEntry)(nil),              // 21: hangar.cluster.v1.MetadataEntry
+	(*MPUPart)(nil),                    // 22: hangar.cluster.v1.MPUPart
+	(*MPUComplete)(nil),                // 23: hangar.cluster.v1.MPUComplete
+	(*MPUAbort)(nil),                   // 24: hangar.cluster.v1.MPUAbort
+	(*BucketOpRequest)(nil),            // 25: hangar.cluster.v1.BucketOpRequest
+	(*BucketOpResponse)(nil),           // 26: hangar.cluster.v1.BucketOpResponse
+	(*RefDelta)(nil),                   // 27: hangar.cluster.v1.RefDelta
+	(*LeaseRequest)(nil),               // 28: hangar.cluster.v1.LeaseRequest
+	(*CatchupCursor)(nil),              // 29: hangar.cluster.v1.CatchupCursor
+	(*WALEntry)(nil),                   // 30: hangar.cluster.v1.WALEntry
+	(*LayoutRequest)(nil),              // 31: hangar.cluster.v1.LayoutRequest
+	(*LayoutResponse)(nil),             // 32: hangar.cluster.v1.LayoutResponse
+	(*KVOp)(nil),                       // 33: hangar.cluster.v1.KVOp
+	(*KVAck)(nil),                      // 34: hangar.cluster.v1.KVAck
+	(*KVBulkRequest)(nil),              // 35: hangar.cluster.v1.KVBulkRequest
+	(*KVEntry)(nil),                    // 36: hangar.cluster.v1.KVEntry
+	(*RecordState)(nil),                // 37: hangar.cluster.v1.RecordState
+	(*ReplicatedKeys)(nil),             // 38: hangar.cluster.v1.ReplicatedKeys
+	(*HeldRecord)(nil),                 // 39: hangar.cluster.v1.HeldRecord
+	(*HeldRecords)(nil),                // 40: hangar.cluster.v1.HeldRecords
+	(*KeyLease)(nil),                   // 41: hangar.cluster.v1.KeyLease
+	(*KeyLeaseGrant)(nil),              // 42: hangar.cluster.v1.KeyLeaseGrant
+	(*SeenMarksRequest)(nil),           // 43: hangar.cluster.v1.SeenMarksRequest
+	(*ObservedMarks)(nil),              // 44: hangar.cluster.v1.ObservedMarks
+	(*ReplicatedRecord)(nil),           // 45: hangar.cluster.v1.ReplicatedRecord
+	(*ReplicationEntry)(nil),           // 46: hangar.cluster.v1.ReplicationEntry
+	(*ReplicationLogRequest)(nil),      // 47: hangar.cluster.v1.ReplicationLogRequest
+	(*ReplicationLogBatch)(nil),        // 48: hangar.cluster.v1.ReplicationLogBatch
+	(*ReplicationNotice)(nil),          // 49: hangar.cluster.v1.ReplicationNotice
+	(*ReplicationCursor)(nil),          // 50: hangar.cluster.v1.ReplicationCursor
+	(*ReplicationSnapshotRequest)(nil), // 51: hangar.cluster.v1.ReplicationSnapshotRequest
+	(*SnapshotRecord)(nil),             // 52: hangar.cluster.v1.SnapshotRecord
+	(*ReplicationSnapshotChunk)(nil),   // 53: hangar.cluster.v1.ReplicationSnapshotChunk
+	(*JoinRequest)(nil),                // 54: hangar.cluster.v1.JoinRequest
+	(*JoinResponse)(nil),               // 55: hangar.cluster.v1.JoinResponse
+	(*GCSession)(nil),                  // 56: hangar.cluster.v1.GCSession
+	(*GCHeld)(nil),                     // 57: hangar.cluster.v1.GCHeld
+	(*GCSweepPart)(nil),                // 58: hangar.cluster.v1.GCSweepPart
+	(*GCSweepReply)(nil),               // 59: hangar.cluster.v1.GCSweepReply
+	(*BackupStep)(nil),                 // 60: hangar.cluster.v1.BackupStep
+	(*BackupReport)(nil),               // 61: hangar.cluster.v1.BackupReport
 }
 var file_internal_api_rpc_service_proto_depIdxs = []int32{
-	4,  // 0: hangar.cluster.v1.ChunkPresenceBatch.entries:type_name -> hangar.cluster.v1.ChunkPresence
-	3,  // 1: hangar.cluster.v1.ChunkRefBatch.refs:type_name -> hangar.cluster.v1.ChunkRef
-	0,  // 2: hangar.cluster.v1.Cluster.Handshake:input_type -> hangar.cluster.v1.Hello
-	2,  // 3: hangar.cluster.v1.Cluster.HeartbeatStream:input_type -> hangar.cluster.v1.Heartbeat
-	3,  // 4: hangar.cluster.v1.Cluster.HasChunk:input_type -> hangar.cluster.v1.ChunkRef
-	6,  // 5: hangar.cluster.v1.Cluster.HasChunks:input_type -> hangar.cluster.v1.ChunkRefBatch
-	7,  // 6: hangar.cluster.v1.Cluster.PutChunk:input_type -> hangar.cluster.v1.ChunkData
-	3,  // 7: hangar.cluster.v1.Cluster.GetChunk:input_type -> hangar.cluster.v1.ChunkRef
-	3,  // 8: hangar.cluster.v1.Cluster.DeleteChunkReplica:input_type -> hangar.cluster.v1.ChunkRef
-	22, // 9: hangar.cluster.v1.Cluster.AcquirePending:input_type -> hangar.cluster.v1.LeaseRequest
-	22, // 10: hangar.cluster.v1.Cluster.ReleasePending:input_type -> hangar.cluster.v1.LeaseRequest
-	11, // 11: hangar.cluster.v1.Cluster.PutMetadata:input_type -> hangar.cluster.v1.MetadataOp
-	10, // 12: hangar.cluster.v1.Cluster.GetMetadata:input_type -> hangar.cluster.v1.MetadataKey
-	10, // 13: hangar.cluster.v1.Cluster.DeleteMetadata:input_type -> hangar.cluster.v1.MetadataKey
-	14, // 14: hangar.cluster.v1.Cluster.ListMetadata:input_type -> hangar.cluster.v1.ListRequest
-	11, // 15: hangar.cluster.v1.Cluster.PutVersion:input_type -> hangar.cluster.v1.MetadataOp
-	10, // 16: hangar.cluster.v1.Cluster.GetVersion:input_type -> hangar.cluster.v1.MetadataKey
-	10, // 17: hangar.cluster.v1.Cluster.DeleteVersion:input_type -> hangar.cluster.v1.MetadataKey
-	16, // 18: hangar.cluster.v1.Cluster.InitiateMPU:input_type -> hangar.cluster.v1.MPUPart
-	16, // 19: hangar.cluster.v1.Cluster.PutMPUPart:input_type -> hangar.cluster.v1.MPUPart
-	17, // 20: hangar.cluster.v1.Cluster.CompleteMPU:input_type -> hangar.cluster.v1.MPUComplete
-	18, // 21: hangar.cluster.v1.Cluster.AbortMPU:input_type -> hangar.cluster.v1.MPUAbort
-	19, // 22: hangar.cluster.v1.Cluster.BucketOp:input_type -> hangar.cluster.v1.BucketOpRequest
-	21, // 23: hangar.cluster.v1.Cluster.IncRefs:input_type -> hangar.cluster.v1.RefDelta
-	21, // 24: hangar.cluster.v1.Cluster.DecRefs:input_type -> hangar.cluster.v1.RefDelta
-	23, // 25: hangar.cluster.v1.Cluster.ReplicaCatchup:input_type -> hangar.cluster.v1.CatchupCursor
-	25, // 26: hangar.cluster.v1.Cluster.GetLayout:input_type -> hangar.cluster.v1.LayoutRequest
-	27, // 27: hangar.cluster.v1.Cluster.ReplicateKV:input_type -> hangar.cluster.v1.KVOp
-	29, // 28: hangar.cluster.v1.Cluster.BulkSyncKV:input_type -> hangar.cluster.v1.KVBulkRequest
-	31, // 29: hangar.cluster.v1.Cluster.Join:input_type -> hangar.cluster.v1.JoinRequest
-	1,  // 30: hangar.cluster.v1.Cluster.Handshake:output_type -> hangar.cluster.v1.HelloAck
-	2,  // 31: hangar.cluster.v1.Cluster.HeartbeatStream:output_type -> hangar.cluster.v1.Heartbeat
-	4,  // 32: hangar.cluster.v1.Cluster.HasChunk:output_type -> hangar.cluster.v1.ChunkPresence
-	5,  // 33: hangar.cluster.v1.Cluster.HasChunks:output_type -> hangar.cluster.v1.ChunkPresenceBatch
-	8,  // 34: hangar.cluster.v1.Cluster.PutChunk:output_type -> hangar.cluster.v1.PutChunkAck
-	7,  // 35: hangar.cluster.v1.Cluster.GetChunk:output_type -> hangar.cluster.v1.ChunkData
-	9,  // 36: hangar.cluster.v1.Cluster.DeleteChunkReplica:output_type -> hangar.cluster.v1.Ack
-	9,  // 37: hangar.cluster.v1.Cluster.AcquirePending:output_type -> hangar.cluster.v1.Ack
-	9,  // 38: hangar.cluster.v1.Cluster.ReleasePending:output_type -> hangar.cluster.v1.Ack
-	13, // 39: hangar.cluster.v1.Cluster.PutMetadata:output_type -> hangar.cluster.v1.MetadataAck
-	12, // 40: hangar.cluster.v1.Cluster.GetMetadata:output_type -> hangar.cluster.v1.Metadata
-	12, // 41: hangar.cluster.v1.Cluster.DeleteMetadata:output_type -> hangar.cluster.v1.Metadata
-	15, // 42: hangar.cluster.v1.Cluster.ListMetadata:output_type -> hangar.cluster.v1.MetadataEntry
-	13, // 43: hangar.cluster.v1.Cluster.PutVersion:output_type -> hangar.cluster.v1.MetadataAck
-	12, // 44: hangar.cluster.v1.Cluster.GetVersion:output_type -> hangar.cluster.v1.Metadata
-	12, // 45: hangar.cluster.v1.Cluster.DeleteVersion:output_type -> hangar.cluster.v1.Metadata
-	9,  // 46: hangar.cluster.v1.Cluster.InitiateMPU:output_type -> hangar.cluster.v1.Ack
-	9,  // 47: hangar.cluster.v1.Cluster.PutMPUPart:output_type -> hangar.cluster.v1.Ack
-	13, // 48: hangar.cluster.v1.Cluster.CompleteMPU:output_type -> hangar.cluster.v1.MetadataAck
-	9,  // 49: hangar.cluster.v1.Cluster.AbortMPU:output_type -> hangar.cluster.v1.Ack
-	20, // 50: hangar.cluster.v1.Cluster.BucketOp:output_type -> hangar.cluster.v1.BucketOpResponse
-	9,  // 51: hangar.cluster.v1.Cluster.IncRefs:output_type -> hangar.cluster.v1.Ack
-	9,  // 52: hangar.cluster.v1.Cluster.DecRefs:output_type -> hangar.cluster.v1.Ack
-	24, // 53: hangar.cluster.v1.Cluster.ReplicaCatchup:output_type -> hangar.cluster.v1.WALEntry
-	26, // 54: hangar.cluster.v1.Cluster.GetLayout:output_type -> hangar.cluster.v1.LayoutResponse
-	28, // 55: hangar.cluster.v1.Cluster.ReplicateKV:output_type -> hangar.cluster.v1.KVAck
-	30, // 56: hangar.cluster.v1.Cluster.BulkSyncKV:output_type -> hangar.cluster.v1.KVEntry
-	32, // 57: hangar.cluster.v1.Cluster.Join:output_type -> hangar.cluster.v1.JoinResponse
-	30, // [30:58] is the sub-list for method output_type
-	2,  // [2:30] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	5,  // 0: hangar.cluster.v1.ChunkPresenceBatch.entries:type_name -> hangar.cluster.v1.ChunkPresence
+	4,  // 1: hangar.cluster.v1.ChunkRefBatch.refs:type_name -> hangar.cluster.v1.ChunkRef
+	11, // 2: hangar.cluster.v1.MetadataKeys.keys:type_name -> hangar.cluster.v1.MetadataKey
+	14, // 3: hangar.cluster.v1.MetadataRecords.records:type_name -> hangar.cluster.v1.MetadataRecord
+	37, // 4: hangar.cluster.v1.HeldRecord.state:type_name -> hangar.cluster.v1.RecordState
+	39, // 5: hangar.cluster.v1.HeldRecords.records:type_name -> hangar.cluster.v1.HeldRecord
+	50, // 6: hangar.cluster.v1.KeyLease.last_writer:type_name -> hangar.cluster.v1.ReplicationCursor
+	50, // 7: hangar.cluster.v1.KeyLeaseGrant.last_writer:type_name -> hangar.cluster.v1.ReplicationCursor
+	45, // 8: hangar.cluster.v1.ReplicationEntry.records:type_name -> hangar.cluster.v1.ReplicatedRecord
+	37, // 9: hangar.cluster.v1.SnapshotRecord.state:type_name -> hangar.cluster.v1.RecordState
+	50, // 10: hangar.cluster.v1.ReplicationSnapshotChunk.cursors:type_name -> hangar.cluster.v1.ReplicationCursor
+	52, // 11: hangar.cluster.v1.ReplicationSnapshotChunk.records:type_name -> hangar.cluster.v1.SnapshotRecord
+	50, // 12: hangar.cluster.v1.GCHeld.log_head:type_name -> hangar.cluster.v1.ReplicationCursor
+	0,  // 13: hangar.cluster.v1.BackupStep.phase:type_name -> hangar.cluster.v1.BackupPhase
+	1,  // 14: hangar.cluster.v1.Cluster.Handshake:input_type -> hangar.cluster.v1.Hello
+	3,  // 15: hangar.cluster.v1.Cluster.HeartbeatStream:input_type -> hangar.cluster.v1.Heartbeat
+	4,  // 16: hangar.cluster.v1.Cluster.HasChunk:input_type -> hangar.cluster.v1.ChunkRef
+	7,  // 17: hangar.cluster.v1.Cluster.HasChunks:input_type -> hangar.cluster.v1.ChunkRefBatch
+	8,  // 18: hangar.cluster.v1.Cluster.PutChunk:input_type -> hangar.cluster.v1.ChunkData
+	4,  // 19: hangar.cluster.v1.Cluster.GetChunk:input_type -> hangar.cluster.v1.ChunkRef
+	4,  // 20: hangar.cluster.v1.Cluster.DeleteChunkReplica:input_type -> hangar.cluster.v1.ChunkRef
+	28, // 21: hangar.cluster.v1.Cluster.AcquirePending:input_type -> hangar.cluster.v1.LeaseRequest
+	28, // 22: hangar.cluster.v1.Cluster.ReleasePending:input_type -> hangar.cluster.v1.LeaseRequest
+	14, // 23: hangar.cluster.v1.Cluster.PutMetadata:input_type -> hangar.cluster.v1.MetadataRecord
+	11, // 24: hangar.cluster.v1.Cluster.GetMetadata:input_type -> hangar.cluster.v1.MetadataKey
+	15, // 25: hangar.cluster.v1.Cluster.MetadataVersions:input_type -> hangar.cluster.v1.MetadataKeys
+	18, // 26: hangar.cluster.v1.Cluster.ListMetadata:input_type -> hangar.cluster.v1.ListRequest
+	19, // 27: hangar.cluster.v1.Cluster.BucketUsage:input_type -> hangar.cluster.v1.BucketUsageRequest
+	12, // 28: hangar.cluster.v1.Cluster.PutVersion:input_type -> hangar.cluster.v1.MetadataOp
+	11, // 29: hangar.cluster.v1.Cluster.GetVersion:input_type -> hangar.cluster.v1.MetadataKey
+	11, // 30: hangar.cluster.v1.Cluster.DeleteVersion:input_type -> hangar.cluster.v1.MetadataKey
+	22, // 31: hangar.cluster.v1.Cluster.InitiateMPU:input_type -> hangar.cluster.v1.MPUPart
+	22, // 32: hangar.cluster.v1.Cluster.PutMPUPart:input_type -> hangar.cluster.v1.MPUPart
+	23, // 33: hangar.cluster.v1.Cluster.CompleteMPU:input_type -> hangar.cluster.v1.MPUComplete
+	24, // 34: hangar.cluster.v1.Cluster.AbortMPU:input_type -> hangar.cluster.v1.MPUAbort
+	25, // 35: hangar.cluster.v1.Cluster.BucketOp:input_type -> hangar.cluster.v1.BucketOpRequest
+	27, // 36: hangar.cluster.v1.Cluster.IncRefs:input_type -> hangar.cluster.v1.RefDelta
+	27, // 37: hangar.cluster.v1.Cluster.DecRefs:input_type -> hangar.cluster.v1.RefDelta
+	29, // 38: hangar.cluster.v1.Cluster.ReplicaCatchup:input_type -> hangar.cluster.v1.CatchupCursor
+	31, // 39: hangar.cluster.v1.Cluster.GetLayout:input_type -> hangar.cluster.v1.LayoutRequest
+	33, // 40: hangar.cluster.v1.Cluster.ReplicateKV:input_type -> hangar.cluster.v1.KVOp
+	35, // 41: hangar.cluster.v1.Cluster.BulkSyncKV:input_type -> hangar.cluster.v1.KVBulkRequest
+	54, // 42: hangar.cluster.v1.Cluster.Join:input_type -> hangar.cluster.v1.JoinRequest
+	47, // 43: hangar.cluster.v1.Cluster.PullReplicationLog:input_type -> hangar.cluster.v1.ReplicationLogRequest
+	49, // 44: hangar.cluster.v1.Cluster.NotifyReplication:input_type -> hangar.cluster.v1.ReplicationNotice
+	51, // 45: hangar.cluster.v1.Cluster.ReplicationSnapshot:input_type -> hangar.cluster.v1.ReplicationSnapshotRequest
+	38, // 46: hangar.cluster.v1.Cluster.ReplicationStates:input_type -> hangar.cluster.v1.ReplicatedKeys
+	43, // 47: hangar.cluster.v1.Cluster.SeenMarks:input_type -> hangar.cluster.v1.SeenMarksRequest
+	41, // 48: hangar.cluster.v1.Cluster.LockKey:input_type -> hangar.cluster.v1.KeyLease
+	41, // 49: hangar.cluster.v1.Cluster.UnlockKey:input_type -> hangar.cluster.v1.KeyLease
+	56, // 50: hangar.cluster.v1.Cluster.GCBegin:input_type -> hangar.cluster.v1.GCSession
+	56, // 51: hangar.cluster.v1.Cluster.GCHeldChunks:input_type -> hangar.cluster.v1.GCSession
+	58, // 52: hangar.cluster.v1.Cluster.GCSweep:input_type -> hangar.cluster.v1.GCSweepPart
+	56, // 53: hangar.cluster.v1.Cluster.GCEnd:input_type -> hangar.cluster.v1.GCSession
+	60, // 54: hangar.cluster.v1.Cluster.ClusterBackup:input_type -> hangar.cluster.v1.BackupStep
+	2,  // 55: hangar.cluster.v1.Cluster.Handshake:output_type -> hangar.cluster.v1.HelloAck
+	3,  // 56: hangar.cluster.v1.Cluster.HeartbeatStream:output_type -> hangar.cluster.v1.Heartbeat
+	5,  // 57: hangar.cluster.v1.Cluster.HasChunk:output_type -> hangar.cluster.v1.ChunkPresence
+	6,  // 58: hangar.cluster.v1.Cluster.HasChunks:output_type -> hangar.cluster.v1.ChunkPresenceBatch
+	9,  // 59: hangar.cluster.v1.Cluster.PutChunk:output_type -> hangar.cluster.v1.PutChunkAck
+	8,  // 60: hangar.cluster.v1.Cluster.GetChunk:output_type -> hangar.cluster.v1.ChunkData
+	10, // 61: hangar.cluster.v1.Cluster.DeleteChunkReplica:output_type -> hangar.cluster.v1.Ack
+	10, // 62: hangar.cluster.v1.Cluster.AcquirePending:output_type -> hangar.cluster.v1.Ack
+	10, // 63: hangar.cluster.v1.Cluster.ReleasePending:output_type -> hangar.cluster.v1.Ack
+	17, // 64: hangar.cluster.v1.Cluster.PutMetadata:output_type -> hangar.cluster.v1.MetadataAck
+	14, // 65: hangar.cluster.v1.Cluster.GetMetadata:output_type -> hangar.cluster.v1.MetadataRecord
+	16, // 66: hangar.cluster.v1.Cluster.MetadataVersions:output_type -> hangar.cluster.v1.MetadataRecords
+	21, // 67: hangar.cluster.v1.Cluster.ListMetadata:output_type -> hangar.cluster.v1.MetadataEntry
+	20, // 68: hangar.cluster.v1.Cluster.BucketUsage:output_type -> hangar.cluster.v1.BucketUsageReply
+	17, // 69: hangar.cluster.v1.Cluster.PutVersion:output_type -> hangar.cluster.v1.MetadataAck
+	13, // 70: hangar.cluster.v1.Cluster.GetVersion:output_type -> hangar.cluster.v1.Metadata
+	13, // 71: hangar.cluster.v1.Cluster.DeleteVersion:output_type -> hangar.cluster.v1.Metadata
+	10, // 72: hangar.cluster.v1.Cluster.InitiateMPU:output_type -> hangar.cluster.v1.Ack
+	10, // 73: hangar.cluster.v1.Cluster.PutMPUPart:output_type -> hangar.cluster.v1.Ack
+	17, // 74: hangar.cluster.v1.Cluster.CompleteMPU:output_type -> hangar.cluster.v1.MetadataAck
+	10, // 75: hangar.cluster.v1.Cluster.AbortMPU:output_type -> hangar.cluster.v1.Ack
+	26, // 76: hangar.cluster.v1.Cluster.BucketOp:output_type -> hangar.cluster.v1.BucketOpResponse
+	10, // 77: hangar.cluster.v1.Cluster.IncRefs:output_type -> hangar.cluster.v1.Ack
+	10, // 78: hangar.cluster.v1.Cluster.DecRefs:output_type -> hangar.cluster.v1.Ack
+	30, // 79: hangar.cluster.v1.Cluster.ReplicaCatchup:output_type -> hangar.cluster.v1.WALEntry
+	32, // 80: hangar.cluster.v1.Cluster.GetLayout:output_type -> hangar.cluster.v1.LayoutResponse
+	34, // 81: hangar.cluster.v1.Cluster.ReplicateKV:output_type -> hangar.cluster.v1.KVAck
+	36, // 82: hangar.cluster.v1.Cluster.BulkSyncKV:output_type -> hangar.cluster.v1.KVEntry
+	55, // 83: hangar.cluster.v1.Cluster.Join:output_type -> hangar.cluster.v1.JoinResponse
+	48, // 84: hangar.cluster.v1.Cluster.PullReplicationLog:output_type -> hangar.cluster.v1.ReplicationLogBatch
+	10, // 85: hangar.cluster.v1.Cluster.NotifyReplication:output_type -> hangar.cluster.v1.Ack
+	53, // 86: hangar.cluster.v1.Cluster.ReplicationSnapshot:output_type -> hangar.cluster.v1.ReplicationSnapshotChunk
+	40, // 87: hangar.cluster.v1.Cluster.ReplicationStates:output_type -> hangar.cluster.v1.HeldRecords
+	44, // 88: hangar.cluster.v1.Cluster.SeenMarks:output_type -> hangar.cluster.v1.ObservedMarks
+	42, // 89: hangar.cluster.v1.Cluster.LockKey:output_type -> hangar.cluster.v1.KeyLeaseGrant
+	10, // 90: hangar.cluster.v1.Cluster.UnlockKey:output_type -> hangar.cluster.v1.Ack
+	57, // 91: hangar.cluster.v1.Cluster.GCBegin:output_type -> hangar.cluster.v1.GCHeld
+	57, // 92: hangar.cluster.v1.Cluster.GCHeldChunks:output_type -> hangar.cluster.v1.GCHeld
+	59, // 93: hangar.cluster.v1.Cluster.GCSweep:output_type -> hangar.cluster.v1.GCSweepReply
+	10, // 94: hangar.cluster.v1.Cluster.GCEnd:output_type -> hangar.cluster.v1.Ack
+	61, // 95: hangar.cluster.v1.Cluster.ClusterBackup:output_type -> hangar.cluster.v1.BackupReport
+	55, // [55:96] is the sub-list for method output_type
+	14, // [14:55] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_internal_api_rpc_service_proto_init() }
@@ -2332,13 +4333,14 @@ func file_internal_api_rpc_service_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_api_rpc_service_proto_rawDesc), len(file_internal_api_rpc_service_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   33,
+			NumEnums:      1,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_internal_api_rpc_service_proto_goTypes,
 		DependencyIndexes: file_internal_api_rpc_service_proto_depIdxs,
+		EnumInfos:         file_internal_api_rpc_service_proto_enumTypes,
 		MessageInfos:      file_internal_api_rpc_service_proto_msgTypes,
 	}.Build()
 	File_internal_api_rpc_service_proto = out.File

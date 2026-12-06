@@ -164,3 +164,51 @@ func TestDialTLSRoundtrip(t *testing.T) {
 	cancel()
 	wg.Wait()
 }
+
+func TestBoundNodeIdentityRefusesAnIDTheCertificateDoesNotName(t *testing.T) {
+	cert, key, ca := writeSelfSignedTLS(t)
+	srvCfg, cliCfg, err := BuildTLSConfigs(TLSOptions{CertFile: cert, KeyFile: key, CAFile: ca, ServerName: "127.0.0.1"})
+	if err != nil {
+		t.Fatalf("BuildTLSConfigs: %v", err)
+	}
+	loadTestServerConfig(t)
+
+	secret := testSecret(0x78)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt, err := Start(ctx, Config{
+		NodeID:           "localhost",
+		Listen:           freeAddrRuntime(t),
+		Secret:           secret,
+		HeartbeatMS:      60000,
+		TLSServer:        srvCfg,
+		TLSClient:        cliCfg,
+		BindNodeIdentity: true,
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer rt.Stop()
+
+	tests := []struct {
+		nodeID string
+		want   bool
+	}{
+		{nodeID: "hangar-test", want: true},
+		{nodeID: "intruder", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.nodeID, func(t *testing.T) {
+			dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer dialCancel()
+
+			conn, _, err := Dial(dialCtx, rt.Addr(), tt.nodeID, secret, cliCfg)
+			if conn != nil {
+				defer conn.Close()
+			}
+			if accepted := err == nil; accepted != tt.want {
+				t.Fatalf("handshake as %s: err=%v, want accepted=%v", tt.nodeID, err, tt.want)
+			}
+		})
+	}
+}

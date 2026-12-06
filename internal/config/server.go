@@ -98,11 +98,14 @@ type serverConfig struct {
 		ECParityShards     int      `toml:"ec_parity_shards"`
 		MetaShards         int      `toml:"meta_shards"`
 		Heartbeat          Duration `toml:"heartbeat"`
+		LogRetention       Duration `toml:"log_retention"`
+		ResyncWait         Duration `toml:"resync_wait"`
 		MetadataSyncQuorum bool     `toml:"metadata_sync_quorum"`
 		TLSCert            string   `toml:"tls_cert"`
 		TLSKey             string   `toml:"tls_key"`
 		TLSCA              string   `toml:"tls_ca"`
 		TLSServerName      string   `toml:"tls_server_name"`
+		TLSBindNodeID      bool     `toml:"tls_bind_node_id"`
 	} `toml:"cluster"`
 
 	Notify struct {
@@ -170,6 +173,7 @@ func DefaultServerConfig() *serverConfig {
 
 	config.Cluster.MetaShards = defaultMetaShards
 	config.Cluster.Heartbeat = Duration(defaultHeartbeat)
+	config.Cluster.LogRetention = Duration(defaultLogRetention)
 
 	config.Notify.Concurrency = defaultNotifyConcurrency
 	config.Replication.Concurrency = defaultReplicationConcurrency
@@ -657,6 +661,18 @@ func ClusterHeartbeat() time.Duration {
 	return time.Duration(c.Cluster.Heartbeat)
 }
 
+func ClusterLogRetention() time.Duration {
+	mu.RLock()
+	defer mu.RUnlock()
+	return time.Duration(c.Cluster.LogRetention)
+}
+
+func ClusterResyncWait() time.Duration {
+	mu.RLock()
+	defer mu.RUnlock()
+	return time.Duration(c.Cluster.ResyncWait)
+}
+
 func MetadataSyncQuorum() bool {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -679,6 +695,12 @@ func ClusterTLSCA() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return c.Cluster.TLSCA
+}
+
+func ClusterTLSBindNodeID() bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return c.Cluster.TLSBindNodeID
 }
 
 func ClusterTLSServerName() string {

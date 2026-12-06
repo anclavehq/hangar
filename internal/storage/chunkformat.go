@@ -35,6 +35,7 @@ const (
 	maxChunkCollisionProbes = 32
 
 	chunkShardSep       = "_s"
+	chunkGeometrySep    = "_e"
 	maxShardIndexDigits = 3
 
 	chunkHeaderLen          = 5
@@ -160,20 +161,33 @@ func (l ChunkLayout) digest(data []byte) []byte {
 	return hasher.Sum(nil)
 }
 
+// ValidateChunkKey accepts a chunk id, alone or followed by a shard suffix: `_s<index>`, after
+// `_e<data>-<parity>` for a shard of a cluster geometry other than its first.
 func ValidateChunkKey(key string) error {
 	id := key
 	if idx := strings.LastIndex(key, chunkShardSep); idx >= 0 {
-		shard := key[idx+len(chunkShardSep):]
-		if shard == "" || len(shard) > maxShardIndexDigits || strings.Trim(shard, "0123456789") != "" {
+		if !isShardNumber(key[idx+len(chunkShardSep):]) {
 			return fmt.Errorf("%w: %q", ErrInvalidChunkID, key)
 		}
 		id = key[:idx]
+
+		if g := strings.LastIndex(id, chunkGeometrySep); g >= 0 {
+			data, parity, ok := strings.Cut(id[g+len(chunkGeometrySep):], "-")
+			if !ok || !isShardNumber(data) || !isShardNumber(parity) {
+				return fmt.Errorf("%w: %q", ErrInvalidChunkID, key)
+			}
+			id = id[:g]
+		}
 	}
 
 	if _, _, err := ParseChunkID(id); err != nil {
 		return err
 	}
 	return nil
+}
+
+func isShardNumber(s string) bool {
+	return s != "" && len(s) <= maxShardIndexDigits && strings.Trim(s, "0123456789") == ""
 }
 
 func localChunkPath(key string) (string, error) {

@@ -147,3 +147,33 @@ func IsChunkSweepable(hash string) bool {
 	_, touched := s.touched[hash]
 	return !touched
 }
+
+// MarkChunkTouched records that a writer reused the chunk stored under key while a sweep runs, so
+// the sweep keeps it even when no record it marked holds it yet.
+func MarkChunkTouched(key string) {
+	if key == "" || !sweepActive.Load() {
+		return
+	}
+	s := shardFor(key)
+	s.mu.Lock()
+	s.touched[key] = struct{}{}
+	s.mu.Unlock()
+}
+
+// HeldChunks returns the chunks pinned by writes in flight on this node, and the ones touched
+// since the sweep began.
+func HeldChunks() []string {
+	var out []string
+	for i := range pinShards {
+		s := &pinShards[i]
+		s.mu.Lock()
+		for hash := range s.counts {
+			out = append(out, hash)
+		}
+		for hash := range s.touched {
+			out = append(out, hash)
+		}
+		s.mu.Unlock()
+	}
+	return out
+}

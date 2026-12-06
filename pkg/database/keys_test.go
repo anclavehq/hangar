@@ -70,6 +70,18 @@ func TestGetChunkHashFromPath(t *testing.T) {
 			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400-2.v3_s11"),
 			want:       "3da6487ccbccb8360000000000000400-2.v3",
 		},
+		{
+			name:       "shard of another geometry",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400-2.v3_e4-2_s5"),
+			want:       "3da6487ccbccb8360000000000000400-2.v3",
+		},
+		{
+			name:       "suffix that is not a shard",
+			chunksPath: "data/chunks",
+			fullPath:   filepath.Join("data", "chunks", "3d", "a6", "3da6487ccbccb8360000000000000400.v3_s"),
+			want:       "3da6487ccbccb8360000000000000400.v3_s",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

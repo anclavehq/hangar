@@ -35,7 +35,8 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 		return stats, nil
 	}
 
-	enc, err := ec.NewEncoder(r.Cluster.ECData(), r.Cluster.ECParity())
+	geometry := r.Cluster.Geometry()
+	enc, err := encoderFor(geometry)
 	if err != nil {
 		return stats, err
 	}
@@ -79,12 +80,12 @@ func (r *Runtime) RunDeepScrub(ctx context.Context) (stats DeepScrubStats, err e
 			return stats, ctx.Err()
 		}
 		stats.Scanned++
-		r.deepScrubChunk(ctx, hash, enc, &stats)
+		r.deepScrubChunk(ctx, hash, geometry, enc, &stats)
 	}
 	return stats, nil
 }
 
-func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ec.Encoder, stats *DeepScrubStats) {
+func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, geometry ECGeometry, enc *ec.Encoder, stats *DeepScrubStats) {
 	var local storage.LocalChunkStore
 	self := r.Cluster.Self()
 
@@ -98,7 +99,7 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ec.Encod
 	localOwned := make([]bool, enc.Total())
 	have := 0
 	for i := 0; i < enc.Total(); i++ {
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		if existsLocal, _ := local.Exists(key); existsLocal {
 			rc, err := local.OpenRaw(key)
 			if err == nil {
@@ -157,7 +158,7 @@ func (r *Runtime) deepScrubChunk(ctx context.Context, hash string, enc *ec.Encod
 		if !localOwned[i] {
 			continue
 		}
-		key := ec.ShardKey(hash, i)
+		key := r.Cluster.shardKey(geometry, hash, i)
 		if err := local.Delete(key); err != nil {
 			stats.Errors++
 			continue

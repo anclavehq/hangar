@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/anclavehq/hangar/internal/database"
 	"github.com/anclavehq/hangar/internal/storage"
 	"github.com/anclavehq/hangar/pkg/pathutil"
 )
@@ -54,10 +53,6 @@ func DecodeContinuationToken(token string) (string, error) {
 }
 
 func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
-	db := database.LocalStore()
-	if db == nil {
-		return nil, fmt.Errorf("database not initialized")
-	}
 	if req.MaxKeys <= 0 {
 		req.MaxKeys = 1000
 	}
@@ -77,99 +72,104 @@ func ListObjectsV2(req *ListObjectsV2Request) (*ListObjectsV2Result, error) {
 	}
 
 	searchPrefix := fmt.Sprintf("metadata:%s/", req.Bucket)
-	iter, err := db.NewIteratorWithPrefix([]byte(searchPrefix))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create iterator: %w", err)
-	}
-	defer iter.Close()
-
-	seekKey := req.Prefix
-	if startKey > seekKey {
-		seekKey = startKey
+	page := &listPage{
+		req:          req,
+		searchPrefix: searchPrefix,
+		startKey:     startKey,
+		skipStartKey: skipStartKey,
+		seenPrefixes: map[string]struct{}{},
+		result:       &ListObjectsV2Result{},
 	}
 
-	result := &ListObjectsV2Result{}
-	seenPrefixes := map[string]struct{}{}
-	localMetadata := storage.MetadataStoreIsLocal()
-
-	for valid := iter.SeekGE([]byte(searchPrefix + seekKey)); valid; valid = iter.Next() {
-		objectKey := strings.TrimPrefix(string(iter.Key()), searchPrefix)
-
-		if !strings.HasPrefix(objectKey, req.Prefix) {
-			break
+	store := storage.ActiveMetadataStore()
+	seek := searchPrefix + max(req.Prefix, startKey)
+	for seek != "" {
+		page.resumeAt = ""
+		if err := store.ListRaw(searchPrefix+req.Prefix, seek, page.visit); err != nil {
+			return nil, fmt.Errorf("list objects of %s: %w", req.Bucket, err)
 		}
-
-		if skipStartKey && objectKey == startKey {
-			continue
-		}
-
-		if req.Delimiter != "" {
-			rest := objectKey[len(req.Prefix):]
-			if idx := strings.Index(rest, req.Delimiter); idx >= 0 {
-				cp := req.Prefix + rest[:idx+len(req.Delimiter)]
-				if _, ok := seenPrefixes[cp]; ok {
-					continue
-				}
-				if skipStartKey && cp <= startKey {
-					continue
-				}
-				if meta, err := listedEntry(req.Bucket, objectKey, iter.Value(), localMetadata); err != nil || meta.IsDeleteMarker {
-					continue
-				}
-				if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {
-					result.IsTruncated = true
-					result.NextContinuationToken = EncodeContinuationToken(objectKey)
-					break
-				}
-				seenPrefixes[cp] = struct{}{}
-				result.CommonPrefixes = append(result.CommonPrefixes, cp)
-
-				if upper := prefixUpperBound([]byte(searchPrefix + cp)); upper != nil {
-					iter.SeekLT(upper)
-				}
-				continue
-			}
-		}
-
-		meta, err := listedEntry(req.Bucket, objectKey, iter.Value(), localMetadata)
-		if err != nil {
-			continue
-		}
-		if meta.IsDeleteMarker {
-			continue
-		}
-
-		if len(result.Objects)+len(result.CommonPrefixes) >= req.MaxKeys {
-			result.IsTruncated = true
-			result.NextContinuationToken = EncodeContinuationToken(objectKey)
-			break
-		}
-
-		result.Objects = append(result.Objects, ObjectInfo{
-			Key:         objectKey,
-			Filename:    pathutil.ExtractFilename(objectKey),
-			ETag:        meta.ETag,
-			Size:        meta.Size,
-			ContentType: meta.ContentType,
-			CreatedAt:   meta.CreatedAt,
-			ObjectHash:  meta.ObjectHash,
-		})
+		seek = page.resumeAt
 	}
 
-	result.KeyCount = len(result.Objects) + len(result.CommonPrefixes)
-	return result, nil
+	page.result.KeyCount = len(page.result.Objects) + len(page.result.CommonPrefixes)
+	return page.result, nil
 }
 
-func listedEntry(bucketName, key string, raw []byte, local bool) (storage.ListEntry, error) {
-	if local {
-		return storage.DecodeListEntry(raw)
+type listPage struct {
+	req          *ListObjectsV2Request
+	searchPrefix string
+	startKey     string
+	skipStartKey bool
+	seenPrefixes map[string]struct{}
+	result       *ListObjectsV2Result
+
+	resumeAt string
+}
+
+func (p *listPage) full() bool {
+	return len(p.result.Objects)+len(p.result.CommonPrefixes) >= p.req.MaxKeys
+}
+
+func (p *listPage) truncate(objectKey string) bool {
+	p.result.IsTruncated = true
+	p.result.NextContinuationToken = EncodeContinuationToken(objectKey)
+	return false
+}
+
+// visit takes the next listed record. After a common prefix it stops the listing and sets
+// resumeAt past every key under that prefix, so the listing restarts there.
+func (p *listPage) visit(key, value []byte) bool {
+	objectKey := strings.TrimPrefix(string(key), p.searchPrefix)
+	if p.skipStartKey && objectKey == p.startKey {
+		return true
 	}
 
-	m, err := storage.GetMetadataFromBucket(bucketName, key)
-	if err != nil {
-		return storage.ListEntry{}, err
+	meta, err := storage.DecodeListEntry(value)
+	if err != nil || meta.IsDeleteMarker {
+		return true
 	}
-	return m.ListEntry(), nil
+
+	if p.req.Delimiter != "" {
+		rest := objectKey[len(p.req.Prefix):]
+		if idx := strings.Index(rest, p.req.Delimiter); idx >= 0 {
+			return p.visitCommonPrefix(objectKey, p.req.Prefix+rest[:idx+len(p.req.Delimiter)])
+		}
+	}
+
+	if p.full() {
+		return p.truncate(objectKey)
+	}
+	p.result.Objects = append(p.result.Objects, ObjectInfo{
+		Key:         objectKey,
+		Filename:    pathutil.ExtractFilename(objectKey),
+		ETag:        meta.ETag,
+		Size:        meta.Size,
+		ContentType: meta.ContentType,
+		CreatedAt:   meta.CreatedAt,
+		ObjectHash:  meta.ObjectHash,
+	})
+	return true
+}
+
+func (p *listPage) visitCommonPrefix(objectKey, commonPrefix string) bool {
+	if _, ok := p.seenPrefixes[commonPrefix]; ok {
+		return true
+	}
+	if p.skipStartKey && commonPrefix <= p.startKey {
+		return true
+	}
+	if p.full() {
+		return p.truncate(objectKey)
+	}
+
+	p.seenPrefixes[commonPrefix] = struct{}{}
+	p.result.CommonPrefixes = append(p.result.CommonPrefixes, commonPrefix)
+
+	if upper := prefixUpperBound([]byte(p.searchPrefix + commonPrefix)); upper != nil {
+		p.resumeAt = string(upper)
+		return false
+	}
+	return true
 }
 
 func prefixUpperBound(prefix []byte) []byte {

@@ -33,6 +33,7 @@ func TestAdminErrorStatuses(t *testing.T) {
 		{name: "duplicate bucket", method: http.MethodPut, path: "/admin/buckets/errs", wantStatus: http.StatusConflict, wantError: "bucket already exists"},
 		{name: "missing s3 key", method: http.MethodDelete, path: "/admin/s3keys/AKIAMISSING", wantStatus: http.StatusNotFound, wantError: "s3 key not found"},
 		{name: "cluster layout outside cluster mode", method: http.MethodPut, path: "/admin/cluster/layout", body: `{"version":1}`, wantStatus: http.StatusServiceUnavailable, wantError: "cluster mode disabled"},
+		{name: "cluster backup outside cluster mode", method: http.MethodPost, path: "/admin/cluster/backup", body: `{"dir":"/backups"}`, wantStatus: http.StatusServiceUnavailable, wantError: "cluster mode disabled"},
 	}
 
 	for _, tt := range tests {

@@ -350,6 +350,10 @@ func TestValidateChunkKey(t *testing.T) {
 		{name: "shard before probe", key: "0123456789abcdef0000000000400000_s1-7" + chunkIDSuffixV3, wantErr: true},
 		{name: "probe after shard", key: v3 + "_s1-7", wantErr: true},
 		{name: "double shard", key: v3 + "_s1_s2", wantErr: true},
+		{name: "shard of another geometry", key: v3Probe + "_e4-2_s5"},
+		{name: "geometry without parity", key: v3 + "_e4_s5", wantErr: true},
+		{name: "geometry with a path", key: v3 + "_e4-../_s5", wantErr: true},
+		{name: "geometry without shard", key: v3 + "_e4-2", wantErr: true},
 	}
 
 	for _, tc := range tests {

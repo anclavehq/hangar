@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"storj.io/drpc/drpcmux"
 	"storj.io/drpc/drpcserver"
 
@@ -27,8 +30,13 @@ type fakePeer struct {
 	chunkPuts []string
 	layouts   map[uint64]*Layout
 	current   uint64
-	kvOps     []*rpc.KVOp
-	kvGate    chan struct{}
+	log       [][]byte
+	held      map[string]*rpc.HeldRecord
+	marks     *rpc.ObservedMarks
+	walLog    []WALEntry
+
+	backup       *clusterBackup
+	restoredFrom string
 }
 
 func startFakePeer(t *testing.T, id NodeID, secret []byte) *fakePeer {
@@ -40,11 +48,14 @@ func startFakePeer(t *testing.T, id NodeID, secret []byte) *fakePeer {
 	}
 
 	peer := &fakePeer{id: id, addr: ln.Addr().String(), chunks: map[string][]byte{}, layouts: map[uint64]*Layout{}}
+	peer.backup = &clusterBackup{writer: &recordingBackupWriter{}, self: id}
 
 	srv := rpc.NewServer(New(Config{NodeID: id, Listen: peer.addr, Secret: secret, HeartbeatMS: 60000}))
 	srv.Chunks = peer
 	srv.Layout = peer
-	srv.KV = peer
+	srv.Replication = peer
+	srv.Catchup = peer
+	srv.Backup = peer.backup
 
 	mux := drpcmux.New()
 	if err := rpc.DRPCRegisterCluster(mux, srv); err != nil {
@@ -71,6 +82,12 @@ func (p *fakePeer) PutChunk(hash string, payload []byte) error {
 	p.chunks[hash] = append([]byte(nil), payload...)
 	p.chunkPuts = append(p.chunkPuts, hash)
 	return nil
+}
+
+func (p *fakePeer) receivedChunkPuts() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.chunkPuts...)
 }
 
 func (p *fakePeer) OpenChunk(hash string) (io.ReadCloser, error) {
@@ -101,17 +118,43 @@ func (p *fakePeer) DeleteChunkReplica(hash string) error {
 	return nil
 }
 
-func (p *fakePeer) receivedChunkPuts() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]string(nil), p.chunkPuts...)
-}
-
 func (p *fakePeer) chunk(hash string) ([]byte, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	data, ok := p.chunks[hash]
 	return data, ok
+}
+
+func (p *fakePeer) States(keys [][]byte) ([]*rpc.HeldRecord, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]*rpc.HeldRecord, len(keys))
+	for i, key := range keys {
+		if held, ok := p.held[string(key)]; ok {
+			out[i] = held
+		} else {
+			out[i] = &rpc.HeldRecord{}
+		}
+	}
+	return out, nil
+}
+
+func (p *fakePeer) ObservedMarks(string) (*rpc.ObservedMarks, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.marks == nil {
+		return &rpc.ObservedMarks{}, nil
+	}
+	return proto.Clone(p.marks).(*rpc.ObservedMarks), nil
+}
+
+func (p *fakePeer) hold(key string, held *rpc.HeldRecord) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.held == nil {
+		p.held = map[string]*rpc.HeldRecord{}
+	}
+	p.held[key] = held
 }
 
 func (p *fakePeer) GetLayout(version uint64) ([]byte, error) {
@@ -124,45 +167,65 @@ func (p *fakePeer) GetLayout(version uint64) ([]byte, error) {
 	return json.Marshal(l)
 }
 
-func (p *fakePeer) ReplicateKV(op *rpc.KVOp) error {
-	p.mu.Lock()
-	gate := p.kvGate
-	p.mu.Unlock()
+const fakePeerEpoch = 1
 
-	if gate != nil {
-		<-gate
+func (p *fakePeer) appendEntry(t *testing.T, records ...*rpc.ReplicatedRecord) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	seq := uint64(len(p.log) + 1)
+	entry := &rpc.ReplicationEntry{Seq: seq, Clock: clockAt(time.Now()) + seq, Origin: string(p.id), Epoch: fakePeerEpoch, Records: records}
+	data, err := proto.Marshal(entry)
+	if err != nil {
+		t.Fatalf("encode entry: %v", err)
+	}
+	p.log = append(p.log, data)
+}
+
+func (p *fakePeer) PullLog(req *rpc.ReplicationLogRequest) (*rpc.ReplicationLogBatch, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	batch := &rpc.ReplicationLogBatch{Epoch: fakePeerEpoch, LastSeq: uint64(len(p.log))}
+	after := req.AfterSeq
+	if req.Epoch != fakePeerEpoch {
+		after = 0
+	}
+	if after < uint64(len(p.log)) {
+		batch.Entries = p.log[after:]
+	}
+	return batch, nil
+}
+
+func (p *fakePeer) Notify(*rpc.ReplicationNotice) {}
+
+func (p *fakePeer) Snapshot(restoreCut string, send func(*rpc.ReplicationSnapshotChunk) error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.restoredFrom != "" && p.restoredFrom != restoreCut {
+		return errReplicationRestoring
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.kvOps = append(p.kvOps, op)
-	return nil
-}
+	versions := make([]uint64, 0, len(p.layouts))
+	for v := range p.layouts {
+		versions = append(versions, v)
+	}
+	slices.Sort(versions)
 
-func (p *fakePeer) receivedKVOps() []*rpc.KVOp {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]*rpc.KVOp(nil), p.kvOps...)
-}
-
-func (p *fakePeer) BulkSync(_ [][]byte, fn func(key, value []byte) bool) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	for v, l := range p.layouts {
-		data, err := json.Marshal(l)
+	chunk := &rpc.ReplicationSnapshotChunk{}
+	for _, v := range versions {
+		data, err := json.Marshal(p.layouts[v])
 		if err != nil {
 			return err
 		}
-		if !fn(layoutKey(v), data) {
-			return nil
-		}
+		chunk.Records = append(chunk.Records, &rpc.SnapshotRecord{Key: layoutKey(v), Value: data})
 	}
 
 	var pointer [8]byte
 	binary.BigEndian.PutUint64(pointer[:], p.current)
-	fn([]byte(layoutCurrentKey), pointer[:])
-	return nil
+	chunk.Records = append(chunk.Records, &rpc.SnapshotRecord{Key: []byte(layoutCurrentKey), Value: pointer[:]})
+	return send(chunk)
 }
 
 func (p *fakePeer) holdLayout(l *Layout, current bool) {
@@ -210,4 +273,34 @@ func markPeersActive(rt *Runtime, peers ...*fakePeer) {
 	for _, p := range peers {
 		rt.Cluster.view.Upsert(NodeState{ID: p.id, Addr: p.addr, Status: StatusActive, LastSeen: now})
 	}
+}
+
+func (p *fakePeer) holdWAL(seqs ...uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, seq := range seqs {
+		p.walLog = append(p.walLog, WALEntry{Seq: seq, Op: "put", Bucket: "b", Key: fmt.Sprintf("k%d", seq)})
+	}
+}
+
+func (p *fakePeer) ReplicaCatchup(afterSeq uint64, fn func(*rpc.WALEntry) bool) error {
+	p.mu.Lock()
+	entries := append([]WALEntry(nil), p.walLog...)
+	p.mu.Unlock()
+
+	sent := 0
+	for _, entry := range entries {
+		if entry.Seq <= afterSeq || sent == WALCatchupSize {
+			continue
+		}
+		payload, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		if !fn(&rpc.WALEntry{Seq: entry.Seq, OpType: entry.Op, Payload: payload}) {
+			return nil
+		}
+		sent++
+	}
+	return nil
 }

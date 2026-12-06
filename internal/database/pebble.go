@@ -17,9 +17,11 @@ type nopLogger struct{}
 func (nopLogger) Fatalf(format string, args ...interface{}) {}
 func (nopLogger) Infof(format string, args ...interface{})  {}
 
+// WriteHook extends every hooked write with the records that must commit in the same batch. The
+// finish function Augment returns runs once the commit is decided, with its error.
 type WriteHook interface {
-	OnPut(key, value []byte)
-	OnDelete(key []byte)
+	Augment(ops []BatchOp) (augmented []BatchOp, finish func(err error), err error)
+	CheckRange(start, end []byte) error
 }
 
 type metaCopy struct {
@@ -262,15 +264,35 @@ func (p *PebbleDB) delete(op string, key []byte) error {
 	return c.db.Delete(key, p.writeOpts)
 }
 
+func (p *PebbleDB) commitHooked(op string, hook WriteHook, ops []BatchOp) error {
+	augmented, finish, err := hook.Augment(ops)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+
+	err = p.commitOps(op, augmented, nil)
+	if finish != nil {
+		finish(err)
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, write := range ops {
+		invalidateCachedRecord(write.Key)
+	}
+	return nil
+}
+
 func (p *PebbleDB) Put(key, value []byte) error {
+	if hook := p.currentHook(); hook != nil {
+		return p.commitHooked("put", hook, []BatchOp{{Key: key, Value: value}})
+	}
+
 	if err := p.set("put", key, value); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
-
-	if hook := p.currentHook(); hook != nil {
-		hook.OnPut(key, value)
-	}
 	return nil
 }
 
@@ -283,14 +305,14 @@ func (p *PebbleDB) PutSilent(key, value []byte) error {
 }
 
 func (p *PebbleDB) Delete(key []byte) error {
+	if hook := p.currentHook(); hook != nil {
+		return p.commitHooked("delete", hook, []BatchOp{{Key: key, Delete: true}})
+	}
+
 	if err := p.delete("delete", key); err != nil {
 		return err
 	}
 	invalidateCachedRecord(key)
-
-	if hook := p.currentHook(); hook != nil {
-		hook.OnDelete(key)
-	}
 	return nil
 }
 
@@ -311,6 +333,10 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	for i, k := range keys {
 		ops[i] = BatchOp{Key: k, Delete: true}
 	}
+	if hook := p.currentHook(); hook != nil {
+		return p.commitHooked("delete batch", hook, ops)
+	}
+
 	if err := p.commitOps("delete batch", ops, nil); err != nil {
 		return err
 	}
@@ -318,19 +344,16 @@ func (p *PebbleDB) DeleteBatch(keys [][]byte) error {
 	for _, k := range keys {
 		invalidateCachedRecord(k)
 	}
-
-	hook := p.currentHook()
-	if hook == nil {
-		return nil
-	}
-
-	for _, k := range keys {
-		hook.OnDelete(k)
-	}
 	return nil
 }
 
 func (p *PebbleDB) DeleteRange(start, end []byte) error {
+	if hook := p.currentHook(); hook != nil {
+		if err := hook.CheckRange(start, end); err != nil {
+			return fmt.Errorf("delete range: %w", err)
+		}
+	}
+
 	if p.mirror != nil {
 		return p.mirror.commit("delete range", nil, []keyRange{{start: start, end: end}})
 	}
@@ -398,6 +421,19 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 	if len(ops) == 0 {
 		return nil
 	}
+	if hook := p.currentHook(); hook != nil {
+		return p.commitHooked("apply batch", hook, ops)
+	}
+
+	return p.ApplyBatchSilent(ops)
+}
+
+// ApplyBatchSilent commits ops atomically without the write hook: replication applies writes that
+// another node already logged.
+func (p *PebbleDB) ApplyBatchSilent(ops []BatchOp) error {
+	if len(ops) == 0 {
+		return nil
+	}
 
 	if err := p.commitOps("apply batch", ops, nil); err != nil {
 		return err
@@ -406,25 +442,27 @@ func (p *PebbleDB) ApplyBatch(ops []BatchOp) error {
 	for _, op := range ops {
 		invalidateCachedRecord(op.Key)
 	}
-
-	hook := p.currentHook()
-	if hook == nil {
-		return nil
-	}
-
-	for _, op := range ops {
-		if op.Delete {
-			hook.OnDelete(op.Key)
-			continue
-		}
-		hook.OnPut(op.Key, op.Value)
-	}
 	return nil
 }
 
 type Snapshot struct {
 	snap *pebble.Snapshot
 	hold gateHold
+}
+
+// SyncWAL makes every write committed so far durable, even when sync_writes is off.
+func (p *PebbleDB) SyncWAL() error {
+	if p.mirror != nil {
+		return p.mirror.syncWAL()
+	}
+
+	c, slot, err := p.enter("sync wal")
+	if err != nil {
+		return err
+	}
+	defer c.gate.leave(slot)
+
+	return c.db.LogData(nil, pebble.Sync)
 }
 
 func (p *PebbleDB) NewSnapshot() (*Snapshot, error) {

@@ -17,6 +17,7 @@ type clusterNodeOut struct {
 	Generation uint64   `json:"generation"`
 	LastSeenMS int64    `json:"last_seen_ms"`
 	Status     string   `json:"status"`
+	Protocol   uint32   `json:"protocol,omitempty"`
 }
 
 func ClusterStatus(c *fiber.Ctx) error {
@@ -38,6 +39,7 @@ func ClusterStatus(c *fiber.Ctx) error {
 			Generation: n.Generation,
 			LastSeenMS: n.LastSeen.UnixMilli(),
 			Status:     n.Status.String(),
+			Protocol:   n.Protocol,
 		})
 	}
 
@@ -50,6 +52,8 @@ func ClusterStatus(c *fiber.Ctx) error {
 		"self":             string(cl.Self()),
 		"view_version":     v.Version,
 		"layout_version":   cl.LayoutVersion(),
+		"erasure_coding":   cl.Geometry().String(),
+		"protocol":         cl.ClusterProtocol(),
 		"heartbeat_ms":     int(cl.HeartbeatInterval().Milliseconds()),
 		"nodes":            nodes,
 		"eager_rebalances": rebalances,
@@ -185,4 +189,26 @@ func ClusterNodeDrain(c *fiber.Ctx) error {
 		return response.ServiceError(c, err)
 	}
 	return response.JSON(c, fiber.Map{"draining": string(id), "layout_version": cl.LayoutVersion()})
+}
+
+type clusterBackupIn struct {
+	Dir string `json:"dir"`
+}
+
+func ClusterBackupCreate(c *fiber.Ctx) error {
+	rt := cluster.GlobalRuntime()
+	if rt == nil {
+		return response.Error(c, fiber.StatusServiceUnavailable, response.CodeClusterModeDisabled, "cluster mode disabled")
+	}
+	var in clusterBackupIn
+	if err := c.BodyParser(&in); err != nil {
+		return response.InvalidBody(c, "Invalid JSON body")
+	}
+	nodes, err := rt.BackupCluster(c.UserContext(), in.Dir)
+	recordAdmin(c, "cluster.backup.create", "cluster", in.Dir, err)
+
+	if err != nil {
+		return response.ServiceError(c, err)
+	}
+	return response.JSON(c, fiber.Map{"dir": in.Dir, "nodes": nodes})
 }

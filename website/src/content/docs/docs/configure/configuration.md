@@ -388,7 +388,7 @@ The server checks the file and the environment before it opens the database or w
 - `kms.backend` other than `local`, `vault` or `kes`, or an empty `kms.default_key`. With `vault`: an endpoint that is not an `http` or `https` URL, an empty `mount`, an `auth` other than `token` or `approle`, or an empty environment variable for the chosen auth. With `kes`: an endpoint that is not an `https` URL, or a missing `cert_file` or `key_file`. With either, a certificate or CA file that cannot be read.
 - `replication.concurrency` outside 1 to 256, a negative `replication.queue_limit`, or a `replication.heal_interval` that is not a duration or is outside 1 minute to 24 hours.
 - `notify.concurrency` outside 1 to 256, a `[[notify.webhook]]` with a missing, malformed or duplicate `id`, an `endpoint` that is not an `http` or `https` URL with a host, or a negative `queue_limit`.
-- With the cluster enabled: no `bind_addr`, a missing or malformed `shared_secret_b64`, only one of `ec_data_shards` and `ec_parity_shards` set, or a `heartbeat` below 10 ms.
+- With the cluster enabled: no `bind_addr`, a missing or malformed `shared_secret_b64`, only one of `ec_data_shards` and `ec_parity_shards` set, a `heartbeat` below 10 ms, a `log_retention` below 1 second, or a `resync_wait` set below 1 second.
 - A `data_directory` that holds no database while its `data/` subdirectory does, the layout older Docker setups used. Set `data_directory` to that subdirectory.
 
 A rejected configuration creates nothing in the data directory.

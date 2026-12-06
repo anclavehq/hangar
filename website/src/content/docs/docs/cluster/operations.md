@@ -20,6 +20,7 @@ hangar cluster status -o json
   "self": "n1",
   "view_version": 14,
   "layout_version": 3,
+  "erasure_coding": "4+2",
   "heartbeat_ms": 500,
   "eager_rebalances": 2,
   "nodes": [
@@ -40,6 +41,9 @@ hangar cluster status -o json
 | `self` | Id of the node that answered. |
 | `view_version` | Version of this node's membership view. It rises on every change it observes. |
 | `layout_version` | Layout this node applies. All nodes should report the same value. |
+| `erasure_coding` | How the cluster stores new chunks: `k+m`, or `replication`. |
+| `protocol` | Cluster protocol version every node of the layout speaks. |
+| `nodes[].protocol` | Highest cluster protocol version that node speaks. |
 | `eager_rebalances` | Anti-entropy passes started by layout changes since this node started. |
 | `nodes[].status` | `active` when heartbeats arrive, `down` after three missed heartbeats, `unknown` for a node listed in the layout but never reached. |
 
@@ -60,7 +64,7 @@ curl -X PUT -H "Authorization: Bearer $HANGAR_ADMIN_TOKEN" \
   http://localhost:8080/admin/cluster/layout
 ```
 
-The node signs the new layout and passes it to the others. A layout whose `version` is not above the current one is refused with `400`. `hangar cluster layout apply -f layout.json` does the same from the CLI.
+The node signs the new layout and passes it to the others. A layout whose `version` is not above the current one is refused with `400`. When two nodes apply different layouts at the same version, every node switches to the one applied last and logs a warning. Check the result with `hangar cluster layout get`. `hangar cluster layout apply -f layout.json` does the same from the CLI.
 
 ## Add a node
 
@@ -72,7 +76,7 @@ Start the new node with the shared secret and `seeds` pointing to any existing n
 hangar cluster node drain n3
 ```
 
-A draining node stays in the layout and keeps serving reads, but receives no new replicated data and no new object metadata. Under erasure coding it still receives its shards, so draining does not empty it. In the layout, a draining node shows `"status": 4`.
+A draining node stays in the layout and keeps serving reads, but receives no new chunk, shard or object metadata. Its next anti-entropy pass hands each chunk and shard it holds to the node that now owns it, and deletes its copy once that node has it. Under erasure coding, removing a node from the shard placement moves some other shards between the remaining nodes too. The node is empty when a pass on it reports `"scanned": 0`. In the layout, a draining node shows `"status": 4`.
 
 ## Remove a node
 
@@ -82,7 +86,7 @@ hangar cluster node remove n3 --server http://10.0.0.1:8080
 
 Send the request to another node: a node refuses to remove itself. The layout gains a version without `n3`, and the remaining nodes start an anti-entropy pass. Stop the `n3` process afterwards.
 
-To take a node out cleanly, drain it, wait for traffic to settle, remove it, run an anti-entropy pass on the remaining nodes, then stop it.
+To take a node out cleanly, drain it, run anti-entropy passes on it until one reports `"scanned": 0`, remove it, then stop it.
 
 ## Repair data
 
@@ -120,6 +124,19 @@ Deep-scrub reads every shard of each chunk the node references or stores, checks
 
 For replicated data, use the [integrity scrub](/docs/operate/scrub/).
 
+Deep-scrub checks the shards of the current `k` and `m`. Shards left from earlier values are checked when anti-entropy stores their chunk again.
+
+## Change erasure coding
+
+You can change `k` and `m`, turn erasure coding on over replicated data, or turn it off, without stopping the cluster:
+
+1. Check that the layout lists at least `k + m` nodes that are not draining.
+2. On each node in turn, set the new `ec_data_shards` and `ec_parity_shards`, restart it, and wait until `hangar cluster status` shows it `active`.
+3. Once the last node runs with the new values and every node is up, the leader switches the cluster to them and `erasure_coding` shows the new values. Until then the cluster keeps storing with the previous ones, whatever each node is configured with.
+4. The switch is a layout change, so anti-entropy starts on every node: it stores each chunk again with the new values, then deletes the earlier copies or shards. Run `hangar cluster anti-entropy run` on each node to finish sooner.
+
+Chunks stay readable throughout. Until anti-entropy has stored a chunk again, it takes the space of both forms, so check free space first. Changing `m` also changes how many nodes keep each object's metadata: it moves to its new owners like after any layout change. A node configured with values the cluster does not use logs it at start, and the leader logs why it cannot switch, for example when the layout has fewer than `k + m` nodes.
+
 ## Rotate the shared secret
 
 `shared_secret_b64` accepts up to two comma-separated entries. A node signs with the first and accepts both. Rotate in three rolling passes, restarting one node at a time and waiting for it to show `active` before the next:
@@ -149,17 +166,20 @@ The fingerprints identify each secret without revealing it.
 | A node stops answering | After three missed heartbeats (1.5 s by default) it is `down`. New replicated data and metadata go to other nodes. Reads use the other copy, or rebuild from `k` shards under erasure coding. |
 | A replicated write while a node is down | Before the node is marked `down`, a write that needs it fails with `503 ServiceUnavailable` and the client retries. Once it is `down`, its share goes to the next node. On a two-node cluster, writes keep failing until the node returns. |
 | An erasure-coded write while nodes are down | It succeeds if `k + 1` shards are stored (all of them when `m` is 1), otherwise it fails with `503 ServiceUnavailable`. The node that owns a missing shard rebuilds it in its next anti-entropy pass. |
-| The node comes back | It replays the metadata writes it missed, within the [limits](/docs/cluster/overview/#limits). Missing copies return with the next anti-entropy pass; start one by hand to speed it up. |
+| The node comes back | It replays the changes to [cluster-wide settings](/docs/cluster/overview/#cluster-wide-settings) it missed, deletions included, before it serves again, and the metadata writes it missed, within the [limits](/docs/cluster/overview/#limits). Missing copies return with the next anti-entropy pass; start one by hand to speed it up. |
 | The node running scheduled jobs goes down | The active node with the next lowest id takes over the scheduled scrub and lifecycle. |
 
 ## Upgrade
 
-1. Take a [backup](/docs/operate/backup-restore/) of each node. Each node must be stopped for its backup.
-2. Stop every node.
-3. Install the new release on every node.
-4. Start the nodes and check `hangar cluster status` on each.
+From 0.18 on, a release also speaks the cluster protocol of the release before it, and two nodes use the highest version both speak. Upgrade one node at a time:
 
-Nodes refuse peers that speak another cluster protocol version, so a mixed cluster does not form.
+1. Stop the node and take a [backup](/docs/operate/backup-restore/) of it.
+2. Install the new release and start the node.
+3. Wait until `hangar cluster status` shows it `active`, then move to the next node.
+
+`protocol` in `hangar cluster status` is the version every node speaks, and `nodes[].protocol` the version each one runs. It reaches the new version once the last node is upgraded; a change older releases cannot handle waits until then. A node refuses a peer whose versions do not overlap its own, so upgrade through every release that raised the protocol version.
+
+From 0.17 or earlier, which speak only version 1, stop every node, install 0.18 on every node, then start them.
 
 ## Limits
 

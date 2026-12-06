@@ -63,12 +63,25 @@ func (LocalChunkStore) Exists(hash string) (bool, error) {
 	return false, err
 }
 
-func (LocalChunkStore) Touch(hash string) (bool, error) {
+// touchVerifyAge bounds the cost of verifying on touch: a copy is read back at most once per
+// period, however often writers deduplicate against it.
+const touchVerifyAge = 24 * time.Hour
+
+// Touch refreshes the mtime of a copy a writer deduplicated against without reading it. A copy
+// untouched for touchVerifyAge is verified first, and a damaged one is quarantined and reported
+// absent, so the writer restores its quorum from a sound copy.
+func (store LocalChunkStore) Touch(hash string) (bool, error) {
 	path, err := localChunkPath(hash)
 	if err != nil {
 		return false, err
 	}
 
+	sound, err := store.soundAfterIdle(hash, path)
+	if err != nil || !sound {
+		return false, err
+	}
+
+	MarkChunkTouched(hash)
 	now := time.Now()
 	err = os.Chtimes(path, now, now)
 	if err == nil {
@@ -78,6 +91,34 @@ func (LocalChunkStore) Touch(hash string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("touch chunk %s: %w", hash, err)
+}
+
+func (store LocalChunkStore) soundAfterIdle(hash, path string) (bool, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("stat chunk %s: %w", hash, err)
+	}
+	if time.Since(info.ModTime()) < touchVerifyAge {
+		return true, nil
+	}
+	if _, _, err := ParseChunkID(hash); err != nil {
+		return true, nil
+	}
+
+	health, err := store.Verify(context.Background(), hash)
+	if err != nil {
+		return false, err
+	}
+	if !health.Damaged {
+		return true, nil
+	}
+	if err := store.Quarantine(hash); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 func (LocalChunkStore) Delete(hash string) error {

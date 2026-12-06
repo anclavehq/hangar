@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/phuslu/log"
 	"storj.io/drpc/drpcmux"
 	"storj.io/drpc/drpcserver"
 
@@ -41,6 +42,19 @@ type Runtime struct {
 	rebalanceDisabled atomic.Bool
 
 	layoutPullRunning atomic.Bool
+
+	metadata          *metadataReplica
+	usage             *usageLedger
+	gc                *clusterGC
+	backup            *clusterBackup
+	restoreCut        atomic.Pointer[string]
+	metadataSyncNudge chan struct{}
+
+	replication        *replicationLog
+	replicationNudge   chan struct{}
+	replicationWritten chan struct{}
+	logRetention       time.Duration
+	resyncWait         time.Duration
 }
 
 func Start(ctx context.Context, cfg Config) (*Runtime, error) {
@@ -69,20 +83,54 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 
 	pool := NewConnPoolTLS(cl.Self(), cl.Secret(), cl.NodeAddr, cfg.TLSClient)
 	rt := &Runtime{
-		Cluster:  cl,
-		Pool:     pool,
-		listener: ln,
-		ctx:      runCtx,
-		cancel:   cancel,
-		peers:    map[NodeID]*peerSession{},
+		Cluster:            cl,
+		Pool:               pool,
+		listener:           ln,
+		ctx:                runCtx,
+		cancel:             cancel,
+		peers:              map[NodeID]*peerSession{},
+		metadata:           newMetadataReplica(cl.cfg.NowFn),
+		backup:             &clusterBackup{self: cl.Self()},
+		metadataSyncNudge:  make(chan struct{}, 1),
+		replicationNudge:   make(chan struct{}, 1),
+		replicationWritten: make(chan struct{}, 1),
+		logRetention:       cfg.LogRetention,
+		resyncWait:         cfg.ResyncWait,
+	}
+	if rt.logRetention <= 0 {
+		rt.logRetention = DefaultLogRetention
+	}
+
+	if db := database.LocalStore(); db != nil {
+		replication, err := openReplicationLog(db, cl.Self(), cl.cfg.NowFn)
+		if err != nil {
+			_ = ln.Close()
+			cancel()
+			return nil, fmt.Errorf("cluster: open replication log: %w", err)
+		}
+		replication.written = rt.signalReplicationWrite
+		replication.retention = rt.logRetention
+		replication.onRollback = func() error { return rt.enterRestore(0) }
+		rt.replication = replication
+		rt.usage = &usageLedger{db: db}
+	}
+	if err := rt.loadMetadataState(); err != nil {
+		_ = ln.Close()
+		cancel()
+		return nil, fmt.Errorf("cluster: load metadata state: %w", err)
 	}
 
 	srv := rpc.NewServer(cl)
-	srv.Metadata = localMetadataAdapter{}
+	srv.Metadata = metadataService{replica: rt.metadata, sameRestoreCut: rt.sameRestoreCut}
 	srv.Chunks = localChunkAdapter{}
 	srv.Layout = localLayoutAdapter{}
-	srv.KV = localKVHandler{}
+	if rt.replication != nil {
+		srv.Replication = replicationService{rt: rt}
+	}
 	srv.Catchup = localCatchupHandler{}
+	rt.gc = &clusterGC{rt: rt}
+	srv.GC = rt.gc
+	srv.Backup = rt.backup
 	srv.Joiner = &joinHandler{rt: rt}
 	srv.Auth = connAuth
 
@@ -97,12 +145,13 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 
 	cl.SetLayoutCallback(func() {
 		rt.reconcilePeers()
+		rt.nudgeMetadataSync()
 		rt.triggerEagerRebalance()
 	})
 	cl.SetLayoutBehindCallback(rt.onPeerLayoutAhead)
 
-	if db := database.LocalStore(); db != nil {
-		db.SetHook(newKVReplicator(cl, pool))
+	if rt.replication != nil {
+		rt.replication.db.SetHook(rt.replication)
 	}
 
 	rt.wg.Add(2)
@@ -139,6 +188,7 @@ func (r *Runtime) Bootstrap(ctx context.Context, seeds []string) error {
 			Nodes: []LayoutNode{
 				r.selfLayoutNode(),
 			},
+			ECGeometries: []ECGeometry{r.Cluster.configuredGeometry()},
 		}
 		if err := r.Cluster.ApplyLayout(l); err != nil {
 			return fmt.Errorf("auto-apply layout: %w", err)
@@ -294,38 +344,21 @@ func (r *Runtime) Stop() {
 	r.peerWG.Wait()
 	r.wg.Wait()
 
-	if db := database.LocalStore(); db != nil {
-		db.ClearHook()
+	if r.metadata != nil {
+		if err := r.metadata.leases.close(); err != nil {
+			log.Warn().Err(err).Msg("Failed to record the end of the granted key leases: the next start waits a full lease length before granting.")
+		}
+	}
+	if r.replication != nil {
+		if err := r.replication.close(); err != nil {
+			log.Warn().Err(err).Msg("Failed to record a clean replication shutdown: peers will resynchronise from this node after its next start.")
+		}
 	}
 	if r.Pool != nil {
 		r.Pool.Close()
 	}
 	SetGlobal(nil)
 	SetGlobalRuntime(nil)
-}
-
-func (r *Runtime) BootstrapPeerSync(ctx context.Context, attempts int, delay time.Duration) (int, error) {
-	if r == nil || r.Cluster == nil || r.Pool == nil {
-		return 0, nil
-	}
-	for i := 0; i < attempts; i++ {
-		view := r.Cluster.View()
-		for id, ns := range view.Nodes {
-			if id == r.Cluster.Self() || ns.Status != StatusActive {
-				continue
-			}
-			count, err := r.PullBulkSyncFrom(ctx, id)
-			if err == nil {
-				return count, nil
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-time.After(delay):
-		}
-	}
-	return 0, nil
 }
 
 func (r *Runtime) Addr() string {

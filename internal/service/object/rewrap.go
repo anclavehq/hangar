@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cockroachdb/pebble"
@@ -33,11 +34,11 @@ const (
 
 var (
 	ErrRewrapRunning          = errors.New("a kms rewrap job is already running")
-	ErrRewrapClusterMode      = errors.New("kms rewrap is not available in cluster mode")
 	ErrRewrapNotStarted       = errors.New("kms rewrap worker is not running")
 	ErrRewrapBucketNotFound   = errors.New("kms rewrap bucket not found")
 	errRewrapNoNewerVersion   = errors.New("data key already sealed under the latest version")
 	errRewrapNotEnvelopeKeyed = errors.New("object has no sealed data key")
+	errRewrapTakenOver        = errors.New("another node took the kms rewrap job over")
 )
 
 type RewrapCursor struct {
@@ -49,6 +50,7 @@ type RewrapCursor struct {
 
 type RewrapStatus struct {
 	State      string       `json:"state"`
+	Node       string       `json:"node,omitempty"`
 	Bucket     string       `json:"bucket,omitempty"`
 	Cursor     RewrapCursor `json:"cursor"`
 	Scanned    int64        `json:"scanned"`
@@ -70,7 +72,35 @@ type Rewrapper struct {
 var (
 	rewrapperMu sync.RWMutex
 	rewrapper   *Rewrapper
+
+	rewrapNodes atomic.Pointer[rewrapCluster]
 )
+
+// rewrapCluster tells the rewrap job which node runs it. In cluster mode its state is a cluster-wide
+// setting every node reads, and only the node that started the job resumes it.
+type rewrapCluster struct {
+	self  string
+	alive func(node string) bool
+}
+
+func SetRewrapCluster(self string, alive func(node string) bool) {
+	rewrapNodes.Store(&rewrapCluster{self: self, alive: alive})
+}
+
+func rewrapSelf() string {
+	if c := rewrapNodes.Load(); c != nil {
+		return c.self
+	}
+	return ""
+}
+
+func rewrapRunsElsewhere(status RewrapStatus) bool {
+	c := rewrapNodes.Load()
+	if c == nil || status.State != RewrapRunning || status.Node == "" || status.Node == c.self {
+		return false
+	}
+	return c.alive(status.Node)
+}
 
 func StartKMSRewrapper(ctx context.Context) (*Rewrapper, error) {
 	r := &Rewrapper{ctx: ctx}
@@ -83,7 +113,7 @@ func StartKMSRewrapper(ctx context.Context) (*Rewrapper, error) {
 	if err != nil {
 		return r, err
 	}
-	if status.State == RewrapRunning {
+	if status.State == RewrapRunning && (status.Node == "" || status.Node == rewrapSelf()) {
 		r.launch(status)
 	}
 	return r, nil
@@ -112,9 +142,6 @@ func StartKMSRewrap(ctx context.Context, bucketName string) (RewrapStatus, error
 }
 
 func (r *Rewrapper) Start(ctx context.Context, bucketName string) (RewrapStatus, error) {
-	if !storage.MetadataStoreIsLocal() {
-		return RewrapStatus{}, ErrRewrapClusterMode
-	}
 	if bucketName != "" {
 		if _, err := bucket.GetBucket(bucketName); err != nil {
 			return RewrapStatus{}, fmt.Errorf("%w: %s", ErrRewrapBucketNotFound, bucketName)
@@ -139,12 +166,16 @@ func (r *Rewrapper) Start(ctx context.Context, bucketName string) (RewrapStatus,
 	if err != nil {
 		return RewrapStatus{}, err
 	}
+	if rewrapRunsElsewhere(status) {
+		return RewrapStatus{}, fmt.Errorf("%w on node %s", ErrRewrapRunning, status.Node)
+	}
 
 	resumable := (status.State == RewrapRunning || status.State == RewrapFailed) && status.Bucket == bucketName && status.Cursor.Bucket != ""
 	if !resumable {
 		status = RewrapStatus{Bucket: bucketName}
 	}
 	status.State = RewrapRunning
+	status.Node = rewrapSelf()
 	status.LastError = ""
 	status.FinishedAt = 0
 	if status.StartedAt == 0 {
@@ -193,7 +224,7 @@ func runRewrap(ctx context.Context, status RewrapStatus) RewrapStatus {
 
 	err := job.run(ctx)
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, errors.Is(err, errRewrapTakenOver):
 		return job.status
 	case err != nil:
 		job.status.State = RewrapFailed
@@ -298,10 +329,23 @@ func (j *rewrapJob) rewrapCurrent(ctx context.Context, bucketName string) error 
 			j.status.Cursor.AfterKey = m.Key
 		}
 
-		if err := saveRewrapStatus(j.status); err != nil {
+		if err := j.save(); err != nil {
 			return err
 		}
 	}
+}
+
+// save records the progress of the job, unless another node took it over after this one stopped
+// answering.
+func (j *rewrapJob) save() error {
+	stored, err := loadRewrapStatus()
+	if err != nil {
+		return err
+	}
+	if stored.Node != j.status.Node {
+		return errRewrapTakenOver
+	}
+	return saveRewrapStatus(j.status)
 }
 
 func (j *rewrapJob) stop(cause error) error {
@@ -350,7 +394,7 @@ func (j *rewrapJob) rewrapVersions(ctx context.Context, bucketName string) error
 		}
 
 		j.status.Cursor.VersionCursor = next
-		if err := saveRewrapStatus(j.status); err != nil {
+		if err := j.save(); err != nil {
 			return err
 		}
 		if next == nil {

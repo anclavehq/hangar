@@ -207,7 +207,7 @@ Other SDKs work the same way: set the endpoint, turn on path-style addressing if
 ## Limits
 
 - One server process per data directory. A second `hangar server` pointed at the same directory fails to start, so never run two containers on the same volume.
-- `hangar backup create` needs the server stopped, and `hangar backup restore` needs an empty data directory. There is no online or incremental backup.
+- `hangar backup create` needs the server stopped, except `--cluster` on a running cluster, and `hangar backup restore` needs an empty data directory. There is no incremental backup.
 - The image has no shell and no package manager. Debug from the host, or run the CLI with `docker exec hangar hangar <command>`.
 
 ## Next

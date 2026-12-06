@@ -14,7 +14,7 @@ import (
 
 // Command returns `hangar backup`; it works on the data directory, with the server stopped.
 func Command(rt *cmdutil.Runtime) *cobra.Command {
-	return cmdutil.Group(&cobra.Command{Use: "backup", Short: "Create and restore offline backups of the data directory"},
+	return cmdutil.Group(&cobra.Command{Use: "backup", Short: "Create and restore backups of the data directory"},
 		createCommand(rt),
 		restoreCommand(rt),
 	)
@@ -22,12 +22,20 @@ func Command(rt *cmdutil.Runtime) *cobra.Command {
 
 func createCommand(rt *cmdutil.Runtime) *cobra.Command {
 	var configPath string
+	var wholeCluster bool
 
 	cmd := &cobra.Command{
 		Use:   "create <dir>",
-		Short: "Write a consistent backup of the database and chunks to a new directory (server stopped)",
-		Args:  cmdutil.ExactArgs(1),
+		Short: "Write a consistent backup of the database and chunks to a new directory (server stopped, or --cluster)",
+		Long: "Without --cluster, back up the data directory of a stopped server.\n\n" +
+			"With --cluster, ask the running node given by --server to back up every node of its cluster at the same instant: " +
+			"each node writes its part to <dir>/<node id> on its own filesystem, so <dir> must be an absolute path every node can write to.",
+		Args: cmdutil.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if wholeCluster {
+				return createClusterBackup(rt, args[0])
+			}
+
 			layout, err := loadLayout(configPath)
 			if err != nil {
 				return err
@@ -45,7 +53,28 @@ func createCommand(rt *cmdutil.Runtime) *cobra.Command {
 		},
 	}
 	cmdutil.ConfigFlag(cmd, &configPath)
+	cmd.Flags().BoolVar(&wholeCluster, "cluster", false, "back up every node of the running cluster through the admin API")
 	return cmd
+}
+
+func createClusterBackup(rt *cmdutil.Runtime, dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("a cluster backup needs an absolute directory, valid on every node: %s", dir)
+	}
+	c, err := rt.Client()
+	if err != nil {
+		return err
+	}
+
+	out, err := c.CreateClusterBackup(dir)
+	if err != nil {
+		return fmt.Errorf("cluster backup failed: %w", err)
+	}
+
+	if !rt.JSON() {
+		rt.Notice("Cluster backup written to %s/<node id> on every node.", dir)
+	}
+	return rt.PrintObject(out)
 }
 
 func restoreCommand(rt *cmdutil.Runtime) *cobra.Command {
@@ -93,7 +122,7 @@ func loadLayout(path string) (backupsvc.Layout, error) {
 		return backupsvc.Layout{}, fmt.Errorf("data_directory is empty in %s", path)
 	}
 
-	layout := backupsvc.Layout{DataDir: loaded.DataDirectory()}
+	layout := backupsvc.Layout{NodeID: loaded.ClusterNodeID(), DataDir: loaded.DataDirectory()}
 	switch drives := loaded.Drives(); len(drives) {
 	case 0:
 	case 1:

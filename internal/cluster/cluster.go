@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
@@ -46,6 +47,10 @@ type NodeState struct {
 	Generation uint64
 	LastSeen   time.Time
 	Status     Status
+
+	MetadataSynced uint64
+	Geometry       ECGeometry
+	Protocol       uint32
 }
 
 type View struct {
@@ -192,8 +197,12 @@ type Config struct {
 	ECData   int
 	ECParity int
 
-	TLSServer *tls.Config
-	TLSClient *tls.Config
+	LogRetention time.Duration
+	ResyncWait   time.Duration
+
+	TLSServer        *tls.Config
+	TLSClient        *tls.Config
+	BindNodeIdentity bool
 
 	NowFn func() time.Time
 }
@@ -211,6 +220,9 @@ type Cluster struct {
 	adoptMu        sync.Mutex
 
 	replay *replayGuard
+
+	metadataSynced atomic.Uint64
+	walSeen        walSeen
 }
 
 func (c *Cluster) ReconcileView(want map[NodeID]string, self LayoutNode) {
@@ -272,6 +284,7 @@ func New(cfg Config) *Cluster {
 		Generation: cfg.Generation,
 		Status:     StatusActive,
 		LastSeen:   now,
+		Protocol:   ProtoVersion,
 	})
 
 	return c
@@ -285,18 +298,7 @@ func (c *Cluster) PreviousSecret() []byte { return c.cfg.PreviousSecret }
 
 func (c *Cluster) HasPreviousSecret() bool { return len(c.cfg.PreviousSecret) > 0 }
 
-func (c *Cluster) ECEnabled() bool { return c.cfg.ECData > 0 && c.cfg.ECParity > 0 }
-
-func (c *Cluster) ECTotal() int {
-	if !c.ECEnabled() {
-		return 0
-	}
-	return c.cfg.ECData + c.cfg.ECParity
-}
-
-func (c *Cluster) ECData() int { return c.cfg.ECData }
-
-func (c *Cluster) ECParity() int { return c.cfg.ECParity }
+func (c *Cluster) ECEnabled() bool { return c.Geometry().Enabled() }
 
 func (c *Cluster) HeartbeatInterval() time.Duration {
 	return time.Duration(c.cfg.HeartbeatMS) * time.Millisecond
@@ -335,6 +337,29 @@ func (c *Cluster) IsGCLeader() bool {
 	return lowest == c.cfg.NodeID
 }
 
+// ClusterProtocol returns the protocol every member of the layout speaks: the lowest version among
+// them, and the oldest this node speaks while a member has not reported one. A change older
+// releases cannot handle waits until this reaches the version that brought it.
+func (c *Cluster) ClusterProtocol() uint32 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	version := ProtoVersion
+	if c.layout == nil {
+		return version
+	}
+	for _, n := range c.layout.Nodes {
+		if n.ID == c.cfg.NodeID {
+			continue
+		}
+		state, ok := c.view.Nodes[n.ID]
+		if !ok || state.Protocol == 0 {
+			return MinProtoVersion
+		}
+		version = min(version, state.Protocol)
+	}
+	return version
+}
+
 func (c *Cluster) NodeStatus(id NodeID) Status {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -366,11 +391,16 @@ func (c *Cluster) BuildHeartbeat() *rpc.Heartbeat {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return &rpc.Heartbeat{
-		NodeId:        string(c.cfg.NodeID),
-		Generation:    c.cfg.Generation,
-		ViewVersion:   c.view.Version,
-		LayoutVersion: c.layoutV,
-		Ts:            c.cfg.NowFn().UnixMilli(),
+		NodeId:         string(c.cfg.NodeID),
+		Generation:     c.cfg.Generation,
+		ViewVersion:    c.view.Version,
+		LayoutVersion:  c.layoutV,
+		Ts:             c.cfg.NowFn().UnixMilli(),
+		MetadataSynced: c.metadataSynced.Load(),
+		MetadataLogSeq: walHead.Load(),
+		EcData:         uint32(c.cfg.ECData),
+		EcParity:       uint32(c.cfg.ECParity),
+		ProtoVersion:   ProtoVersion,
 	}
 }
 
@@ -394,11 +424,16 @@ func (c *Cluster) OnHeartbeat(h *rpc.Heartbeat) {
 	if h.Generation > state.Generation {
 		state.Generation = h.Generation
 	}
+	state.MetadataSynced = h.MetadataSynced
+	state.Geometry = ECGeometry{Data: int(h.EcData), Parity: int(h.EcParity)}
+	state.Protocol = h.ProtoVersion
 	c.view.Upsert(state)
 
 	behind := h.LayoutVersion > c.layoutV
 	onBehind := c.layoutBehindCB
 	c.mu.Unlock()
+
+	c.observeMetadataLogSeq(id, h.MetadataLogSeq)
 
 	if behind && onBehind != nil {
 		onBehind(id, h.LayoutVersion)

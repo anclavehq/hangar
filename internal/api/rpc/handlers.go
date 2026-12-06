@@ -12,49 +12,75 @@ import (
 
 const chunkStreamFrameSize = 64 * 1024
 
-const maxRPCChunkBytes = 128 << 20
+const (
+	maxRPCChunkBytes = 128 << 20
+	maxGCLiveBytes   = 1 << 30
+)
 
-func (s *Server) PutMetadata(ctx context.Context, op *MetadataOp) (*MetadataAck, error) {
+const maxStateQueryKeys = 1024
+
+func (s *Server) PutMetadata(ctx context.Context, record *MetadataRecord) (*MetadataAck, error) {
 	if s.Metadata == nil {
-		return s.DRPCClusterUnimplementedServer.PutMetadata(ctx, op)
+		return s.DRPCClusterUnimplementedServer.PutMetadata(ctx, record)
 	}
-	if op == nil {
-		return &MetadataAck{Ok: false, Error: "nil op"}, nil
+	if record == nil {
+		return &MetadataAck{Ok: false, Error: "nil record"}, nil
 	}
-	if err := s.Metadata.PutMetadata(op.Bucket, op.Key, op.Metadata); err != nil {
+	newer, err := s.Metadata.PutMetadata(record)
+	if err != nil {
 		return &MetadataAck{Ok: false, Error: err.Error()}, nil
 	}
-	return &MetadataAck{Ok: true}, nil
+	return &MetadataAck{Ok: newer == 0, NewerClock: newer}, nil
 }
 
-func (s *Server) GetMetadata(ctx context.Context, k *MetadataKey) (*Metadata, error) {
+func (s *Server) LockKey(ctx context.Context, req *KeyLease) (*KeyLeaseGrant, error) {
+	if s.Metadata == nil {
+		return s.DRPCClusterUnimplementedServer.LockKey(ctx, req)
+	}
+	return s.Metadata.LockKey(req)
+}
+
+func (s *Server) UnlockKey(ctx context.Context, req *KeyLease) (*Ack, error) {
+	if s.Metadata == nil {
+		return s.DRPCClusterUnimplementedServer.UnlockKey(ctx, req)
+	}
+	s.Metadata.UnlockKey(req)
+	return &Ack{Ok: true}, nil
+}
+
+func (s *Server) GetMetadata(ctx context.Context, k *MetadataKey) (*MetadataRecord, error) {
 	if s.Metadata == nil {
 		return s.DRPCClusterUnimplementedServer.GetMetadata(ctx, k)
 	}
 	if k == nil {
-		return &Metadata{Found: false}, nil
+		return &MetadataRecord{}, nil
 	}
-	raw, found, err := s.Metadata.GetMetadata(k.Bucket, k.Key)
-	if err != nil {
-		return nil, err
-	}
-	return &Metadata{Found: found, Metadata: raw}, nil
+	return s.Metadata.GetMetadata(k.Bucket, k.Key)
 }
 
-func (s *Server) DeleteMetadata(ctx context.Context, k *MetadataKey) (*Metadata, error) {
+func (s *Server) MetadataVersions(ctx context.Context, req *MetadataKeys) (*MetadataRecords, error) {
 	if s.Metadata == nil {
-		return s.DRPCClusterUnimplementedServer.DeleteMetadata(ctx, k)
+		return s.DRPCClusterUnimplementedServer.MetadataVersions(ctx, req)
 	}
-	if k == nil {
-		return &Metadata{Found: false}, nil
+	if len(req.GetKeys()) > maxStateQueryKeys {
+		return nil, fmt.Errorf("metadata versions: %d keys requested, at most %d", len(req.GetKeys()), maxStateQueryKeys)
 	}
-	prev, found, err := s.Metadata.DeleteMetadata(k.Bucket, k.Key)
-	if err != nil {
-		return nil, err
+
+	out := &MetadataRecords{Records: make([]*MetadataRecord, 0, len(req.GetKeys()))}
+	for _, k := range req.GetKeys() {
+		record, err := s.Metadata.MetadataVersion(k.Bucket, k.Key, req.GetRestoreCut())
+		if err != nil {
+			return nil, err
+		}
+		record.Metadata = nil
+		out.Records = append(out.Records, record)
 	}
-	return &Metadata{Found: found, Metadata: prev}, nil
+	return out, nil
 }
 
+// ListMetadata streams the copies this node holds under prefix, from start on, in key order. Each
+// entry carries its ballot, and deleted records come as tombstones, so the caller can merge the
+// listings of several nodes. The key is the bucket and object key joined by a slash.
 func (s *Server) ListMetadata(req *ListRequest, stream DRPCCluster_ListMetadataStream) error {
 	if s.Metadata == nil {
 		return s.DRPCClusterUnimplementedServer.ListMetadata(req, stream)
@@ -63,28 +89,9 @@ func (s *Server) ListMetadata(req *ListRequest, stream DRPCCluster_ListMetadataS
 		return nil
 	}
 
-	prefix := "metadata:"
-	if req.Bucket != "" {
-		prefix += req.Bucket + "/"
-	}
-	if req.Prefix != "" {
-		prefix += req.Prefix
-	}
-
 	var sendErr error
-	err := s.Metadata.ListMetadata(prefix, func(k, v []byte) bool {
-		key := string(k)
-		bucket := req.Bucket
-		objKey := key
-		if bytes.HasPrefix(k, []byte("metadata:")) {
-			rest := key[len("metadata:"):]
-			if bucket != "" && bytes.HasPrefix([]byte(rest), []byte(bucket+"/")) {
-				objKey = rest[len(bucket)+1:]
-			} else {
-				objKey = rest
-			}
-		}
-		if err := stream.Send(&MetadataEntry{Bucket: bucket, Key: objKey, Metadata: v}); err != nil {
+	err := s.Metadata.ScanMetadata(req.Prefix, req.Start, func(entry *MetadataEntry) bool {
+		if err := stream.Send(entry); err != nil {
 			sendErr = err
 			return false
 		}
@@ -94,6 +101,13 @@ func (s *Server) ListMetadata(req *ListRequest, stream DRPCCluster_ListMetadataS
 		return sendErr
 	}
 	return err
+}
+
+func (s *Server) BucketUsage(ctx context.Context, req *BucketUsageRequest) (*BucketUsageReply, error) {
+	if s.Metadata == nil {
+		return s.DRPCClusterUnimplementedServer.BucketUsage(ctx, req)
+	}
+	return s.Metadata.BucketUsage(req.GetBucket())
 }
 
 func (s *Server) HasChunk(ctx context.Context, ref *ChunkRef) (*ChunkPresence, error) {
@@ -250,17 +264,56 @@ func (s *Server) DecRefs(ctx context.Context, d *RefDelta) (*Ack, error) {
 	return &Ack{Ok: true}, nil
 }
 
-func (s *Server) ReplicateKV(ctx context.Context, op *KVOp) (*KVAck, error) {
-	if s.KV == nil {
-		return s.DRPCClusterUnimplementedServer.ReplicateKV(ctx, op)
+func (s *Server) PullReplicationLog(ctx context.Context, req *ReplicationLogRequest) (*ReplicationLogBatch, error) {
+	if s.Replication == nil {
+		return s.DRPCClusterUnimplementedServer.PullReplicationLog(ctx, req)
 	}
-	if op == nil {
-		return &KVAck{Ok: false, Error: "nil op"}, nil
+	if req == nil {
+		return nil, errors.New("nil replication log request")
 	}
-	if err := s.KV.ReplicateKV(op); err != nil {
-		return &KVAck{Ok: false, Error: err.Error()}, nil
+	if err := s.Auth.checkPeer(ctx, req.NodeId); err != nil {
+		return nil, err
 	}
-	return &KVAck{Ok: true}, nil
+	return s.Replication.PullLog(req)
+}
+
+func (s *Server) NotifyReplication(ctx context.Context, notice *ReplicationNotice) (*Ack, error) {
+	if s.Replication == nil {
+		return s.DRPCClusterUnimplementedServer.NotifyReplication(ctx, notice)
+	}
+	s.Replication.Notify(notice)
+	return &Ack{Ok: true}, nil
+}
+
+func (s *Server) ReplicationSnapshot(req *ReplicationSnapshotRequest, stream DRPCCluster_ReplicationSnapshotStream) error {
+	if s.Replication == nil {
+		return s.DRPCClusterUnimplementedServer.ReplicationSnapshot(req, stream)
+	}
+	return s.Replication.Snapshot(req.GetRestoreCut(), stream.Send)
+}
+
+func (s *Server) ReplicationStates(ctx context.Context, req *ReplicatedKeys) (*HeldRecords, error) {
+	if s.Replication == nil {
+		return s.DRPCClusterUnimplementedServer.ReplicationStates(ctx, req)
+	}
+	if len(req.GetKeys()) > maxStateQueryKeys {
+		return nil, fmt.Errorf("replication states: %d keys requested, at most %d", len(req.GetKeys()), maxStateQueryKeys)
+	}
+	records, err := s.Replication.States(req.GetKeys())
+	if err != nil {
+		return nil, err
+	}
+	return &HeldRecords{Records: records}, nil
+}
+
+func (s *Server) SeenMarks(ctx context.Context, req *SeenMarksRequest) (*ObservedMarks, error) {
+	if s.Replication == nil {
+		return s.DRPCClusterUnimplementedServer.SeenMarks(ctx, req)
+	}
+	if err := s.Auth.checkPeer(ctx, req.GetNodeId()); err != nil {
+		return nil, err
+	}
+	return s.Replication.ObservedMarks(req.GetNodeId())
 }
 
 func (s *Server) Join(ctx context.Context, req *JoinRequest) (*JoinResponse, error) {
@@ -269,6 +322,9 @@ func (s *Server) Join(ctx context.Context, req *JoinRequest) (*JoinResponse, err
 	}
 	if req == nil {
 		return &JoinResponse{Accepted: false, Error: "nil request"}, nil
+	}
+	if err := s.Auth.checkPeer(ctx, req.Id); err != nil {
+		return nil, err
 	}
 	return s.Joiner.Join(req)
 }
@@ -294,27 +350,6 @@ func (s *Server) ReplicaCatchup(cursor *CatchupCursor, stream DRPCCluster_Replic
 	return err
 }
 
-func (s *Server) BulkSyncKV(req *KVBulkRequest, stream DRPCCluster_BulkSyncKVStream) error {
-	if s.KV == nil {
-		return s.DRPCClusterUnimplementedServer.BulkSyncKV(req, stream)
-	}
-	if req == nil {
-		return nil
-	}
-	var sendErr error
-	err := s.KV.BulkSync(req.Prefixes, func(k, v []byte) bool {
-		if err := stream.Send(&KVEntry{Key: append([]byte(nil), k...), Value: append([]byte(nil), v...)}); err != nil {
-			sendErr = err
-			return false
-		}
-		return true
-	})
-	if sendErr != nil {
-		return sendErr
-	}
-	return err
-}
-
 func (s *Server) GetLayout(ctx context.Context, req *LayoutRequest) (*LayoutResponse, error) {
 	if s.Layout == nil {
 		return s.DRPCClusterUnimplementedServer.GetLayout(ctx, req)
@@ -327,4 +362,67 @@ func (s *Server) GetLayout(ctx context.Context, req *LayoutRequest) (*LayoutResp
 		return nil, err
 	}
 	return &LayoutResponse{SignedLayout: raw}, nil
+}
+
+func (s *Server) GCBegin(ctx context.Context, session *GCSession) (*GCHeld, error) {
+	if s.GC == nil {
+		return s.DRPCClusterUnimplementedServer.GCBegin(ctx, session)
+	}
+	return s.GC.Begin(session)
+}
+
+func (s *Server) GCHeldChunks(session *GCSession, stream DRPCCluster_GCHeldChunksStream) error {
+	if s.GC == nil {
+		return s.DRPCClusterUnimplementedServer.GCHeldChunks(session, stream)
+	}
+	return s.GC.Held(session, stream.Send)
+}
+
+func (s *Server) GCSweep(stream DRPCCluster_GCSweepStream) error {
+	if s.GC == nil {
+		return s.DRPCClusterUnimplementedServer.GCSweep(stream)
+	}
+
+	var id string
+	var live []byte
+	var held []string
+	dryRun := false
+	for {
+		part, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			id, dryRun = part.Id, part.DryRun
+		}
+		if len(live)+len(part.Live) > maxGCLiveBytes {
+			return fmt.Errorf("gc sweep %s: live set exceeds %d bytes", id, maxGCLiveBytes)
+		}
+		live = append(live, part.Live...)
+		held = append(held, part.Held...)
+	}
+
+	reply, err := s.GC.Sweep(id, live, held, dryRun)
+	if err != nil {
+		return err
+	}
+	return stream.SendAndClose(reply)
+}
+
+func (s *Server) GCEnd(ctx context.Context, session *GCSession) (*Ack, error) {
+	if s.GC == nil {
+		return s.DRPCClusterUnimplementedServer.GCEnd(ctx, session)
+	}
+	s.GC.End(session)
+	return &Ack{Ok: true}, nil
+}
+
+func (s *Server) ClusterBackup(ctx context.Context, step *BackupStep) (*BackupReport, error) {
+	if s.Backup == nil {
+		return s.DRPCClusterUnimplementedServer.ClusterBackup(ctx, step)
+	}
+	return s.Backup.Step(step)
 }

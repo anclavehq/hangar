@@ -149,7 +149,7 @@ A user allowed `s3:PutBucketAcl` can still set the `public-read` canned ACL on a
 - `ListBuckets` returns every bucket to a user allowed `s3:ListAllMyBuckets`, as AWS does. Deny that action to hide bucket names.
 - `PutObject` is authorized as `s3:PutObject` only. Headers that set tags, an ACL, retention or encryption on upload are not checked against `s3:PutObjectTagging`, `s3:PutObjectAcl` or `s3:PutObjectRetention`.
 - A request that names two subresources (`?tagging&retention`), or carries an empty `uploadId`, `versionId` or `partNumber`, is refused with `400`, so that the action a policy is checked against is always the action that runs.
-- In a [cluster](/docs/cluster/setup/), changes to users, groups, policies and keys are copied to the other nodes on a best-effort basis, as access keys are. A disabled user stays able to act on a node that was unreachable when you disabled it, until it receives the change. Cluster mode is in beta.
+- In a [cluster](/docs/cluster/setup/), changes to users, groups, policies and keys are copied to every node in order, deletions included. A disabled user stays able to act on a node that was unreachable when you disabled it, until that node receives the change: a restarted node pulls it before it serves again. Cluster mode is in beta.
 
 ## Audit
 

@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,14 +24,17 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 type clusterHarness struct {
-	binary   string
-	root     string
-	secret   string
-	nodes    map[string]*harnessNode
-	portBase int
+	binary       string
+	root         string
+	secret       string
+	nodes        map[string]*harnessNode
+	portBase     int
+	clusterExtra string
+	gcInterval   string
 }
 
 var globalPortBase int64
@@ -68,7 +73,7 @@ func newHarness(label string) *clusterHarness {
 		fatalf("%v", err)
 	}
 	base := int(atomic.AddInt64(&globalPortBase, 100))
-	return &clusterHarness{binary: binary, root: root, secret: secret, nodes: map[string]*harnessNode{}, portBase: base}
+	return &clusterHarness{binary: binary, root: root, secret: secret, nodes: map[string]*harnessNode{}, portBase: base, gcInterval: "24h"}
 }
 
 func (h *clusterHarness) port(off int) int {
@@ -128,7 +133,7 @@ bind_addr = "127.0.0.1:%d"
 [storage]
 chunk_size = 4194304
 [gc]
-interval = "24h"
+interval = "%s"
 [s3]
 enabled = true
 bind_addr = ":%d"
@@ -139,7 +144,7 @@ node_id = "%s"
 bind_addr = "127.0.0.1:%d"
 shared_secret_b64 = "%s"
 %s%s%sheartbeat = "200ms"
-`, dir, api, s3p, id, rpc, secret, seedsLine, ecLine, zoneLine)
+%s`, dir, api, h.gcInterval, s3p, id, rpc, secret, seedsLine, ecLine, zoneLine, h.clusterExtra)
 
 	cfgPath := filepath.Join(h.root, id+".toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
@@ -472,8 +477,6 @@ func runScenarioWrongSecret() {
 			fatalf("b joined a despite wrong secret: %s", body)
 		}
 	}
-	if h.nodes["b"].proc == nil || h.nodes["b"].proc.cmd == nil || h.nodes["b"].proc.cmd.ProcessState != nil {
-	}
 	fmt.Println("WRONG-SECRET OK (b refused, a's view excludes b)")
 }
 
@@ -614,7 +617,9 @@ func runScenarioLongRun() {
 				_, _ = rand.Read(body)
 				key := fmt.Sprintf("long/w%d/%d", w, time.Now().UnixNano())
 				if _, err := cli.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-					atomic.AddInt64(&errs, 1)
+					if atomic.AddInt64(&errs, 1) == 1 {
+						log.Printf("LONG-RUN put %s on worker %d: %v", key, w, err)
+					}
 					continue
 				}
 				atomic.AddInt64(&puts, 1)
@@ -802,35 +807,30 @@ func runScenarioMajorityKill() {
 	h.stop("c")
 	time.Sleep(2 * time.Second)
 
-	missing := 0
-	mismatched := 0
+	for key := range payloads {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, err := a.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
+		cancel()
+		var apiErr smithy.APIError
+		if err == nil || !errors.As(err, &apiErr) || apiErr.ErrorCode() != "ServiceUnavailable" {
+			h.cleanup()
+			fatalf("MAJORITY-KILL read of %s with one node of three: err=%v, want ServiceUnavailable", key, err)
+		}
+	}
+
+	fmt.Println("restart b")
+	h.start("b")
+	h.waitReady("b", 8*time.Second)
+	h.waitConverge("a", 2, 10*time.Second)
+	time.Sleep(2 * time.Second)
+
 	for key, want := range payloads {
-		got, err := a.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
-		if err != nil {
-			missing++
-			continue
-		}
-		body, rerr := io.ReadAll(got.Body)
-		got.Body.Close()
-		if rerr != nil {
-			missing++
-			continue
-		}
-		if !bytes.Equal(body, want) {
-			mismatched++
-			continue
+		if err := readBack(a, key, want); err != nil {
+			h.cleanup()
+			fatalf("MAJORITY-KILL read of %s after b returned: %v", key, err)
 		}
 	}
-	total := len(payloads)
-	served := total - missing - mismatched
-	fmt.Printf("MAJORITY-KILL served=%d missing=%d mismatched=%d total=%d\n", served, missing, mismatched, total)
-	if mismatched > 0 {
-		fatalf("data integrity issue: %d objects returned wrong bytes", mismatched)
-	}
-	if served < 1 {
-		fatalf("survivor served nothing (expected at least some via local-owner chunks)")
-	}
-	fmt.Printf("MAJORITY-KILL OK (survivor served %d/%d objects after killing 2 of 3; %d unreachable because owned by killed peers)\n", served, total, missing)
+	fmt.Printf("MAJORITY-KILL OK (a alone refused every read with 503, then served all %d objects once b returned)\n", len(payloads))
 }
 
 func runScenarioSustainedTwoMin() {
@@ -1770,8 +1770,30 @@ func dispatchScenario(name string) {
 		runScenarioAntiEntropyReplicas()
 	case "mpu-cleanup":
 		runScenarioMultipartCleanup()
+	case "revoke-while-down":
+		runScenarioRevokeWhileDown()
+	case "stale-restore":
+		runScenarioStaleRestore()
+	case "catchup-large":
+		runScenarioCatchupLarge()
+	case "catchup-floor":
+		runScenarioCatchupFloor()
+	case "bucket-delete-while-down":
+		runScenarioBucketDeleteWhileDown()
+	case "restore-old-backup":
+		runScenarioRestoreOldBackup()
+	case "grow":
+		runScenarioGrow()
+	case "same-key":
+		runScenarioSameKey()
+	case "gc":
+		runScenarioGC()
+	case "ec-change":
+		runScenarioECChange()
+	case "cluster-backup":
+		runScenarioClusterBackup()
 	case "all":
-		for _, s := range []string{"basic", "concurrent", "drain", "add-remove", "seed-failover", "wrong-secret", "anti-entropy", "ae-replicas", "mpu-cleanup", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "long-run"} {
+		for _, s := range []string{"basic", "concurrent", "drain", "add-remove", "grow", "same-key", "gc", "ec-change", "cluster-backup", "seed-failover", "wrong-secret", "anti-entropy", "ae-replicas", "mpu-cleanup", "revoke-while-down", "stale-restore", "restore-old-backup", "bucket-delete-while-down", "catchup-large", "catchup-floor", "wal-catchup", "large-multipart", "rolling-restart", "majority-kill", "long-run"} {
 			fmt.Printf("\n==== SCENARIO: %s ====\n", s)
 			dispatchScenario(s)
 			time.Sleep(2 * time.Second)

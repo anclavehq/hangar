@@ -1,9 +1,9 @@
 ---
 title: Backup and restore
-description: Take a consistent offline backup of a Hangar data directory and restore it.
+description: Take a consistent backup of a Hangar data directory or of a running cluster, and restore it.
 ---
 
-This page shows you how to take a consistent backup of a stopped server, restore it into an empty data directory, and what the backup leaves out.
+This page shows you how to take a consistent backup of a stopped server or of a running cluster, restore it into an empty data directory, and what the backup leaves out.
 
 ## Create a backup
 
@@ -77,9 +77,57 @@ docker compose start hangar
 
 Use the same image tag as your server. Restore works the same way with `backup restore /backups/2026-11-29 -c /data/config.toml --yes`: the one-off container has no terminal, so the command needs `--yes`.
 
+## Back up a whole cluster
+
+A cluster backs up while it runs. Ask any node, through its admin API, to back up every node at the same instant:
+
+```sh
+hangar backup create /backups/2026-12-06 --cluster --server http://node-a:3000
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--cluster` | off | Back up every node of the running cluster instead of a stopped data directory. |
+| `--server` | from the CLI configuration | Admin API of any node of the cluster. |
+| `<dir>` | required | Absolute path. Each node writes its part to `<dir>/<node id>` on its own filesystem, so the path must exist or be creatable on every node, by the user the server runs as. `<dir>/<node id>` must not exist yet. |
+
+The command is `POST /admin/cluster/backup` with `{"dir": "/backups/2026-12-06"}`. It runs in four steps:
+
+1. Every node pauses its chunk deletions: anti-entropy and the garbage collection sweep wait.
+2. Every node takes a checkpoint of its metadata store and hard-links its chunks into a staging directory under its `data_directory`. This takes seconds and almost no space: a chunk deleted afterwards keeps its content in the staging directory.
+3. Every node resumes its deletions.
+4. Every node copies its staging directory to `<dir>/<node id>`, writes the manifest, then removes the staging directory.
+
+Writes acknowledged before the command starts are in the backup. A write still running during step 2 can be in it or not. S3 traffic never stops. Each manifest names the backup and the node, here for node `a`:
+
+```json
+{
+  "version": 2,
+  "created_at": "2026-12-06T21:36:57Z",
+  "store_bytes": 1253421,
+  "chunk_bytes": 984271033,
+  "chunk_files": 1248,
+  "cluster": { "id": "5f0c9b2e7d1a4c3b8e6f2a9d0b7c4e1f", "node": "a" }
+}
+```
+
+Every member of the layout must be up, or the command fails with `ClusterNodesDown`. One cluster backup runs at a time: a second one fails with `ClusterBackupRunning`. If a node fails before step 4, every node drops its staged copy and resumes deletions, and the command fails. If the copy of step 4 fails on a node, that node removes its part, the other parts stay complete, and the command names the node that failed: remove `<dir>` on every node before you try again into it. If the node that started the backup stops answering, the other nodes drop their staged copy and resume deletions after an hour. A node that stops during a backup removes its staging directory at its next start.
+
+### Restore a whole cluster
+
+Stop every node, then restore each node from its own part with its own configuration, into an empty data directory:
+
+```sh
+hangar backup restore /backups/2026-12-06/a -c /etc/hangar/a.toml
+```
+
+The restore refuses a part whose node differs from the `node_id` of the configuration. Start every node once all of them are restored. Nodes restored from the same cluster backup accept each other's copies: they resynchronise the [cluster-wide settings](/docs/cluster/overview/#cluster-wide-settings) and check their object metadata against each other, then serve, with no live peer and no `resync_wait`. The cluster then holds what the backup holds, and nothing written after it.
+
+To restore a single node of a running cluster from a cluster backup, restore its part the same way. It is checked against its live peers like any [restored node](#restore-a-backup-of-a-cluster-node).
+
 ## Backups without downtime
 
-Hangar has no online backup. If the server cannot stop, snapshot the volume that holds `data_directory` with your filesystem or volume manager (ZFS, btrfs, LVM). The snapshot must cover the whole data directory at one instant, and on a drive set every drive too, since the metadata copies live there. Hangar recovers from such a snapshot the way it recovers from a power cut. With `[storage] sync_writes = false`, the last writes before the snapshot may be missing.
+A [cluster](#back-up-a-whole-cluster) backs up while it runs. A single server has no online backup: if it cannot stop, snapshot the volume that holds `data_directory` with your filesystem or volume manager (ZFS, btrfs, LVM). The snapshot must cover the whole data directory at one instant, and on a drive set every drive too, since the metadata copies live there. Hangar recovers from such a snapshot the way it recovers from a power cut. With `[storage] sync_writes = false`, the last writes before the snapshot may be missing.
 
 ## Routine
 
@@ -88,13 +136,17 @@ Hangar has no online backup. If the server cannot stop, snapshot the volume that
 3. Start the server.
 4. Now and then, restore the backup with a scratch configuration whose `data_directory` points to an empty directory, then run `hangar scrub run` with that configuration. See [Integrity scrub](/docs/operate/scrub/). A backup you never restored is not tested.
 
+## Restore a backup of a cluster node
+
+A backup taken with `backup create` on a stopped cluster node covers that node only. A restored node starts a new replication log and, at its first start, keeps its S3 and admin ports closed until a full resync of the [cluster-wide settings](/docs/cluster/overview/#cluster-wide-settings) from a peer succeeds; until then its peers cannot copy settings from it, so it cannot bring back an S3 key or IAM record deleted since the backup. Its object metadata is checked against the other nodes that own it before it answers reads with it, and an object none of them holds, deleted since the backup, is dropped. When you restore every node from separate node backups, no peer can answer that resync: set [`resync_wait`](/docs/cluster/setup/) on the restored nodes so they start after that delay, or take a [cluster backup](#back-up-a-whole-cluster), whose nodes vouch for each other.
+
 ## Limits
 
-- The server must be stopped for the whole backup. There is no online, incremental or point-in-time backup.
+- A single server must be stopped for the whole backup. There is no incremental or point-in-time backup.
 - A backup needs as much free space as the data it copies.
 - Restore needs a data directory without existing Hangar data. It never merges into existing data.
 - Take a backup before every upgrade. A newer release can write records an older release cannot read, so going back to an older release means restoring a backup taken before the upgrade.
-- In cluster mode a backup covers the node it runs on only. There is no coordinated snapshot of a whole cluster.
+- A cluster node rolled back to a disk or VM snapshot finds out from its peers at its next start, and is checked like a restored backup. See [cluster mode](/docs/cluster/overview/).
 
 ## Next
 

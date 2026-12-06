@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -82,15 +83,13 @@ func TestRouterChunkOwners(t *testing.T) {
 	}
 }
 
-func TestRouterSkipsDownNodes(t *testing.T) {
+func TestMetadataOwnersKeepADownNode(t *testing.T) {
 	c := makeClusterFor(t,
 		[]NodeID{"self", "a", "b"},
 		map[NodeID]bool{"self": true, "a": false, "b": true},
 	)
-	for _, n := range c.ObjectShardReplicas("buck", "k", 3) {
-		if n == "a" {
-			t.Fatalf("included down node a: %v", c.ObjectShardReplicas("buck", "k", 3))
-		}
+	if got := c.ObjectShardReplicas("buck", "k", 3); !slices.Contains(got, "a") {
+		t.Fatalf("metadata owners %v moved away from down node a", got)
 	}
 }
 

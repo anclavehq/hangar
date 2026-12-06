@@ -12,8 +12,15 @@ import (
 
 const layoutFetchTimeout = 5 * time.Second
 
+// catchUpLayout also handles a version equal to the current one: two nodes that applied a layout
+// at the same version converge on the record the replication log kept, the one with the higher
+// ballot, so every node ends up running the same layout.
 func (r *Runtime) catchUpLayout(ctx context.Context, version uint64, peers []NodeID) error {
-	if version <= r.Cluster.LayoutVersion() {
+	current := r.Cluster.LayoutVersion()
+	if version == current && version > 0 {
+		return r.refreshCurrentLayout(version)
+	}
+	if version < current {
 		return nil
 	}
 
@@ -38,6 +45,17 @@ func (r *Runtime) catchUpLayout(ctx context.Context, version uint64, peers []Nod
 func wrapAdoptError(version uint64, err error) error {
 	if err != nil {
 		return fmt.Errorf("adopt layout v%d: %w", version, err)
+	}
+	return nil
+}
+
+func (r *Runtime) refreshCurrentLayout(version uint64) error {
+	stored, err := GetLayout(version)
+	if err != nil {
+		return fmt.Errorf("read layout v%d: %w", version, err)
+	}
+	if err := r.Cluster.ReplaceLayout(stored); err != nil {
+		return fmt.Errorf("replace layout v%d: %w", version, err)
 	}
 	return nil
 }

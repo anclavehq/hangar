@@ -133,7 +133,7 @@ func scanBucketHeads(bucketName, prefix string) (map[string]*storage.Metadatas, 
 	keyPrefix := "metadata:" + bucketName + "/"
 	heads := map[string]*storage.Metadatas{}
 
-	err := storage.ActiveMetadataStore().ListRaw(keyPrefix+prefix, func(k, v []byte) bool {
+	err := storage.ActiveMetadataStore().ListRaw(keyPrefix+prefix, "", func(k, v []byte) bool {
 		m, err := storage.DecodeMetadata(v)
 		if err != nil {
 			log.Warn().Str("key", string(k)).Err(err).Msg("skipping undecodable object metadata in version listing")

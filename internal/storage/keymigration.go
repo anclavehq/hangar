@@ -87,6 +87,48 @@ func MigrateEscapedObjectKeys() (KeyDecodeStats, error) {
 	return stats, nil
 }
 
+// MigrateEscapedSettingsKeys decodes the escaped keys of the object version and multipart upload
+// records. A cluster replicates these as settings, so the batches it writes reach every node.
+func MigrateEscapedSettingsKeys() (KeyDecodeStats, error) {
+	var stats KeyDecodeStats
+
+	db := database.LocalStore()
+	if db == nil {
+		return stats, ErrDatabaseClosed
+	}
+
+	collided := map[string]bool{}
+	for _, family := range objectKeyFamilies {
+		if family.prefix == metadataPrefix {
+			continue
+		}
+		if err := migrateKeyFamily(db, family, &stats, collided); err != nil {
+			return stats, fmt.Errorf("decode %s keys: %w", family.prefix, err)
+		}
+	}
+	if err := clearKeyDecodeTargets(db); err != nil {
+		return stats, fmt.Errorf("clear key decode progress: %w", err)
+	}
+	return stats, nil
+}
+
+// DecodedObjectKey returns the name of an object key that releases up to v0.15.0 stored
+// percent-escaped.
+func DecodedObjectKey(key string) (string, bool) {
+	if !strings.Contains(key, "%") {
+		return "", false
+	}
+	decoded, err := url.PathUnescape(key)
+	if err != nil || decoded == key {
+		return "", false
+	}
+	return decoded, true
+}
+
+func RewriteMetadataKey(raw []byte, key string) ([]byte, error) {
+	return rewriteMetadataKey(raw, key)
+}
+
 func migrateKeyFamily(db *database.PebbleDB, family keyFamily, stats *KeyDecodeStats, collided map[string]bool) error {
 	it, err := db.NewIteratorWithPrefix([]byte(family.prefix))
 	if err != nil {
@@ -148,12 +190,8 @@ func parseEscapedRecord(family keyFamily, pebbleKey []byte) (escapedRecord, bool
 		rawKey, suffix = afterBucket[:sep], afterBucket[sep:]
 	}
 
-	if !strings.Contains(rawKey, "%") {
-		return escapedRecord{}, false
-	}
-
-	decoded, err := url.PathUnescape(rawKey)
-	if err != nil || decoded == rawKey {
+	decoded, ok := DecodedObjectKey(rawKey)
+	if !ok {
 		return escapedRecord{}, false
 	}
 

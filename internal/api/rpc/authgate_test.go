@@ -54,7 +54,7 @@ func TestAuthGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := NewConnAuth()
 			if tc.mark {
-				auth.Mark(tr)
+				auth.Mark(tr, "peer")
 			}
 
 			inner := &recordingHandler{}
@@ -84,7 +84,7 @@ func TestConnAuthForget(t *testing.T) {
 	auth := NewConnAuth()
 	tr := fakeTransport{}
 
-	auth.Mark(tr)
+	auth.Mark(tr, "peer")
 	if !auth.authorized(tr) {
 		t.Fatal("want authorized after Mark")
 	}
@@ -109,5 +109,22 @@ func TestAuthGateMissingTransport(t *testing.T) {
 	}
 	if inner.called {
 		t.Fatal("inner must not be called without transport")
+	}
+}
+
+func TestCheckPeerRefusesAnotherNodeID(t *testing.T) {
+	auth := NewConnAuth()
+	tr := fakeTransport{}
+	auth.Mark(tr, "a")
+	ctx := drpcctx.WithTransport(context.Background(), tr)
+
+	if err := auth.checkPeer(ctx, "a"); err != nil {
+		t.Fatalf("own id refused: %v", err)
+	}
+	if err := auth.checkPeer(ctx, "b"); !errors.Is(err, errPeerMismatch) {
+		t.Fatalf("other id: err=%v, want errPeerMismatch", err)
+	}
+	if err := auth.checkPeer(context.Background(), "a"); !errors.Is(err, errUnauthenticated) {
+		t.Fatalf("no transport: err=%v, want errUnauthenticated", err)
 	}
 }

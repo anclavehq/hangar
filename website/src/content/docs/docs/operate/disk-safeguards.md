@@ -60,7 +60,7 @@ Alert on them so you act before the safeguard starts refusing uploads. The safeg
 ## Limits
 
 - In cluster mode, each node checks its own filesystem when it accepts an upload. Peers that receive chunks or shards from it do not run these checks, so watch the disk metrics of every node.
-- In cluster mode, garbage collection does not reclaim space, so refused or deleted data stays on disk. See [Cluster limits](/docs/cluster/overview/#limits).
+- In cluster mode, garbage collection reclaims space only while every node is up. See [Cluster limits](/docs/cluster/overview/#limits).
 
 ## Next
 
