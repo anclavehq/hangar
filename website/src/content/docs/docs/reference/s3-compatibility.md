@@ -134,6 +134,7 @@ Hangar does not compute a checksum when the client sends none.
 | `x-amz-tagging` | Supported | URL-encoded `k=v&k2=v2` on PutObject, CopyObject (`REPLACE`), CreateMultipartUpload |
 | `x-amz-tagging-count` | Supported | Returned on GET and HEAD when the object has tags |
 | `x-amz-storage-class` | Partial | Ignored. Every object is `STANDARD` |
+| `x-amz-acl`, `x-amz-grant-*` | Partial | Ignored on PutObject, CopyObject, CreateMultipartUpload and CreateBucket: an object is exactly as readable as its bucket. Applications that upload with `public-read`, as Mastodon does by default, need a [public bucket](/docs/s3/bucket-policies/) or a bucket policy that grants `s3:GetObject` to everyone. Use `PutBucketAcl` with `public-read` to change the bucket itself |
 | `x-amz-website-redirect-location` | Supported | Stored on PutObject, CopyObject and CreateMultipartUpload, returned on GET and HEAD. Website requests get a `301` to it |
 
 ### Reads and preconditions
