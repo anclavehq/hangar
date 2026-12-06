@@ -141,9 +141,16 @@ Then `aws --profile hangar s3 ls s3://reports` exchanges the token and lists the
 | Provider | `issuer` | `audiences` | Claims to match |
 |---|---|---|---|
 | Keycloak | `https://<host>/realms/<realm>` | The audience you map, such as the client ID | `groups` with a Group Membership mapper, or `realm_access`-style roles mapped to a flat claim |
-| Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | The application (client) ID | `groups` (object IDs of the groups, after you add the groups claim to the app), `roles` (app roles), `tid`, `oid` |
-| Okta | `https://<org>.okta.com/oauth2/default` (or your authorization server) | `api://default`, or the audience of your authorization server | `groups` (add a groups claim to the authorization server), `email` |
-| Google | `https://accounts.google.com` | The OAuth client ID | `email`, `hd` (the Workspace domain), `sub` |
+| Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` for v2.0 tokens | The application (client) ID | `groups` (object IDs of the groups, after you add the groups claim to the app), `roles` (app roles), `tid`, `oid` |
+| Okta | `https://<org>.okta.com/oauth2/<authorization-server-id>`, `https://<org>.okta.com/oauth2/default` for the default server | The audience set on that authorization server | `groups` (add a groups claim to the authorization server), `email` |
+| Google | `https://accounts.google.com`, with `jwks_url = "https://www.googleapis.com/oauth2/v3/certs"` | The OAuth client ID | `email`, `hd` (the Workspace domain), `sub` |
+
+### Provider notes
+
+- **Entra ID.** Only v2.0 tokens have an `iss` ending in `/v2.0`; v1.0 tokens carry another issuer. Decode a real token and copy its `iss` and `aud` into the configuration. In v2.0 tokens `aud` is always the client ID of the API.
+- **Entra ID groups.** `groups` holds object IDs, not group names, so the trust lists IDs. A user in more than 200 groups gets no `groups` claim at all: Entra replaces it with an overage claim (`_claim_names`) pointing to Microsoft Graph, which Hangar does not follow. Such a user matches no `groups` entry. Match app `roles` instead.
+- **Okta.** Use a custom authorization server, such as `default`. Tokens from the org authorization server (issuer `https://<org>.okta.com`) are meant for Okta itself, not for third parties, so do not configure that issuer.
+- **Google.** The signing keys live on `www.googleapis.com`, not on the issuer host, so `jwks_url` must be set: Hangar refuses keys that discovery points to on another host.
 
 The `iss` claim of the tokens must equal `issuer` character for character, a trailing slash included. Match on claims the provider controls and the user cannot change (a group, a tenant, a verified domain). Match `email` only when the provider verifies it.
 
