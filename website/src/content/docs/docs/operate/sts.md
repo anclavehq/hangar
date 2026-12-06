@@ -5,10 +5,12 @@ description: Let people sign in through Keycloak, Entra ID, Okta or Google and g
 
 This page shows you how to turn on STS, let the users of your identity provider exchange their login token for short-lived S3 credentials, and how Hangar decides what those credentials can do.
 
-STS issues **temporary credentials**: an access key ID, a secret key and a session token that stop working after 15 minutes to 12 hours. Nothing long-lived is handed to a person or a CI job. Two calls are supported, on the S3 listener, in the AWS wire format:
+STS issues **temporary credentials**: an access key ID, a secret key and a session token that stop working after 15 minutes to 12 hours. Nothing long-lived is handed to a person or a CI job. Two calls issue them, on the S3 listener, in the AWS wire format:
 
 - `AssumeRoleWithWebIdentity`: the caller presents the token its OpenID Connect provider issued (Keycloak, Entra ID, Okta, Google) and gets the credentials of a role the token qualifies for. No Hangar access key is involved: the token is the credential.
 - `AssumeRole`: an [IAM user](/docs/operate/iam/) signs the call with its own access key and gets the credentials of a role that trusts that user.
+
+`GetCallerIdentity` tells any signed caller which identity its credentials stand for, see [Check who you are](#check-who-you-are).
 
 STS is off by default. Nothing runs, no provider is contacted and `POST /` answers `404` until you set `[sts] enabled = true`.
 
@@ -169,6 +171,32 @@ aws sts assume-role \
 
 Run it with the access key of the user `alice`; the AWS tools sign STS calls for the service name `sts`, which Hangar accepts on this endpoint and nowhere else. Legacy access keys and session credentials cannot call `AssumeRole`.
 
+## Check who you are
+
+`GetCallerIdentity` answers which identity signed the call. Any access key can call it: a legacy key, the key of an IAM user or session credentials. No permission is needed, and it says nothing about other identities.
+
+```bash
+aws sts get-caller-identity --endpoint-url https://s3.example.com
+```
+
+```json
+{
+    "UserId": "HSTSABCDEFGHIJKLMNOP:alice-deploy",
+    "Account": "",
+    "Arn": "arn:hangar:sts:::assumed-role/deployers/alice-deploy"
+}
+```
+
+| Caller | `UserId` | `Arn` |
+|---|---|---|
+| Legacy access key | The access key ID | `arn:hangar:iam:::key/<access-key-id>` |
+| IAM user key | The user name | `arn:hangar:iam:::user/<name>` |
+| Session | `<access-key-id>:<session-name>`, the `AssumedRoleId` that `AssumeRole*` returned | `arn:hangar:sts:::assumed-role/<role>/<session-name>` |
+
+`Account` is always empty: a Hangar server is a single account, and every Hangar ARN leaves the account field empty.
+
+The call is signed for the service `sts`, like `AssumeRole`. Unsigned and presigned requests are refused with `400 IncompleteSignature`. Session credentials need their token, with the same errors as S3 requests: `400 InvalidToken` for a missing or wrong token, `400 ExpiredToken` for an expired session. A disabled IAM user, and the sessions it obtained, get `403 AccessDenied`. The call is not written to the audit log.
+
 ## Narrow a session
 
 `AssumeRole` and `AssumeRoleWithWebIdentity` take an optional `Policy`: an identity policy document of up to 2048 bytes. The session can do only what the role policies **and** the session policy allow, and an explicit `Deny` in either refuses the request. A session policy never adds a permission the role lacks.
@@ -230,7 +258,7 @@ Every issuance and every refusal is an `sts.assume_role` or `sts.assume_role_wit
 
 ## Limits
 
-- `AssumeRole`, `AssumeRoleWithWebIdentity` and nothing else: `GetSessionToken`, `AssumeRoleWithSAML` and `GetCallerIdentity` answer `400 InvalidAction`. SigV2 stays unsupported.
+- `AssumeRole`, `AssumeRoleWithWebIdentity`, `GetCallerIdentity` and nothing else: `GetSessionToken` and `AssumeRoleWithSAML` answer `400 InvalidAction`. SigV2 stays unsupported.
 - The STS endpoint is `POST /` on the S3 listener, not a regional endpoint. Behind a reverse proxy that rewrites paths, the signature of `AssumeRole` is checked against the path the server receives, as for S3 requests.
 - A session is limited to 12 hours and a session policy to 2048 bytes. A role has at most 1000 live sessions: past that, `AssumeRole*` answers `400 LimitExceeded` until some expire or are revoked.
 - Sessions already issued outlive a change of trust or of `max_session_seconds`, and there is no bulk revoke by subject: list the sessions and revoke them one by one. A session created at the instant its role is deleted is refused, never stored without a role.

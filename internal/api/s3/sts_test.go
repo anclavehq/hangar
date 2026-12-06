@@ -523,7 +523,7 @@ func TestSTSRejectsBadRequests(t *testing.T) {
 		status int
 		code   string
 	}{
-		{name: "unknown action", form: mutate(func(v url.Values) { v.Set("Action", "GetCallerIdentity") }), status: 400, code: "InvalidAction"},
+		{name: "unknown action", form: mutate(func(v url.Values) { v.Set("Action", "GetSessionToken") }), status: 400, code: "InvalidAction"},
 		{name: "missing action", form: mutate(func(v url.Values) { v.Del("Action") }), status: 400, code: "InvalidAction"},
 		{name: "wrong version", form: mutate(func(v url.Values) { v.Set("Version", "2010-01-01") }), status: 400, code: "ValidationError"},
 		{name: "missing version", form: mutate(func(v url.Values) { v.Del("Version") }), status: 400, code: "ValidationError"},

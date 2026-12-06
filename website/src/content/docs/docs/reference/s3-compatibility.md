@@ -22,7 +22,8 @@ This page answers "does Hangar support this S3 feature?". Each row has one statu
 | STS `AssumeRole` | Supported | Needs `[sts] enabled = true`. Called with the access key of an IAM user that the role trusts, signed for the `sts` service. Legacy keys and session credentials cannot call it. See [Temporary credentials and OIDC sign-in](/docs/operate/sts/) |
 | STS `AssumeRoleWithWebIdentity` | Supported | Needs `[sts] enabled = true`. The token of a configured OpenID Connect provider (RS256, ES256 or EdDSA) is the credential. The role must trust the provider and the claims of the token |
 | Temporary credentials (`X-Amz-Security-Token`) | Supported | The session policy of `AssumeRole*` can only narrow the role. A session key needs its token on every request, presigned URLs and POST uploads included. 15 minutes to 12 hours, bounded by the role |
-| Other STS actions (`GetSessionToken`, `AssumeRoleWithSAML`, `GetCallerIdentity`, `DecodeAuthorizationMessage`) | Not supported | `400 InvalidAction` |
+| STS `GetCallerIdentity` | Supported | Needs `[sts] enabled = true`. Any signed caller (access key, IAM user key or session) gets its own `UserId` and `Arn`; `Account` is empty. See [Check who you are](/docs/operate/sts/#check-who-you-are) |
+| Other STS actions (`GetSessionToken`, `AssumeRoleWithSAML`, `DecodeAuthorizationMessage`) | Not supported | `400 InvalidAction` |
 
 ## Object keys
 
