@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	mathrand "math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -138,7 +137,7 @@ func runScenarioQuorumKill() {
 
 	if len(load.acked) == 0 {
 		h.cleanup()
-		log.Fatal("QUORUM-KILL acknowledged no write")
+		fatalf("QUORUM-KILL acknowledged no write")
 	}
 
 	metadataLost, dataLost := 0, 0
@@ -158,7 +157,7 @@ func runScenarioQuorumKill() {
 	}
 	if metadataLost+dataLost > 0 {
 		h.cleanup()
-		log.Fatalf("QUORUM-KILL reads of acknowledged objects failed on the survivors: %d without metadata, %d without data", metadataLost, dataLost)
+		fatalf("QUORUM-KILL reads of acknowledged objects failed on the survivors: %d without metadata, %d without data", metadataLost, dataLost)
 	}
 	fmt.Printf("QUORUM-KILL OK (%d acknowledged objects read back from a and b after killing b then c)\n", len(load.acked))
 }

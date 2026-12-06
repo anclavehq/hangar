@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -52,21 +51,21 @@ func newHarness(label string) *clusterHarness {
 		binary = "/tmp/hangar"
 	}
 	if _, err := os.Stat(binary); err != nil {
-		log.Fatalf("hangar binary not found at %s (set HANGAR_BIN env)", binary)
+		fatalf("hangar binary not found at %s (set HANGAR_BIN env)", binary)
 	}
 
 	secret := os.Getenv("CLUSTER_SECRET")
 	if secret == "" {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
-			log.Fatal(err)
+			fatalf("%v", err)
 		}
 		secret = base64.StdEncoding.EncodeToString(raw)
 	}
 
 	root := filepath.Join(os.TempDir(), fmt.Sprintf("hangar-harness-%s-%d", label, time.Now().UnixNano()))
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	base := int(atomic.AddInt64(&globalPortBase, 100))
 	return &clusterHarness{binary: binary, root: root, secret: secret, nodes: map[string]*harnessNode{}, portBase: base}
@@ -100,7 +99,7 @@ func (h *clusterHarness) addNode(id string, api, s3p, rpc int, seedAddrs []strin
 func (h *clusterHarness) addNodeFull(id string, api, s3p, rpc int, seedAddrs []string, overrideSecret string, ec *ecOpts, zone string) *harnessNode {
 	dir := filepath.Join(h.root, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	secret := h.secret
 	if overrideSecret != "" {
@@ -144,7 +143,7 @@ shared_secret_b64 = "%s"
 
 	cfgPath := filepath.Join(h.root, id+".toml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	n := &harnessNode{
 		id: id, api: api, s3: s3p, rpc: rpc,
@@ -159,7 +158,7 @@ func (h *clusterHarness) start(id string) {
 	n := h.nodes[id]
 	proc, err := startNode(h.binary, n.cfgPath, n.logPath)
 	if err != nil {
-		log.Fatalf("start %s: %v", id, err)
+		fatalf("start %s: %v", id, err)
 	}
 	n.proc = proc
 }
@@ -188,27 +187,27 @@ func (h *clusterHarness) s3URL(id string) string {
 
 func (h *clusterHarness) waitReady(id string, timeout time.Duration) {
 	if err := waitHTTP(h.adminURL(id)+"/status", timeout); err != nil {
-		log.Fatalf("node %s not ready: %v", id, err)
+		fatalf("node %s not ready: %v", id, err)
 	}
 }
 
 func (h *clusterHarness) waitConverge(id string, wantAlive int, timeout time.Duration) {
 	if err := waitCluster(h.adminURL(id), wantAlive, timeout); err != nil {
-		log.Fatalf("converge %s: %v", id, err)
+		fatalf("converge %s: %v", id, err)
 	}
 }
 
 func (h *clusterHarness) createBucket(id, bucket string) {
 	out, err := runBinary(h.binary, "bucket", "create", "--server", h.adminURL(id), bucket)
 	if err != nil {
-		log.Fatalf("create bucket: %v: %s", err, out)
+		fatalf("create bucket: %v: %s", err, out)
 	}
 }
 
 func (h *clusterHarness) createS3Key(id string) (string, string) {
 	out, err := runBinary(h.binary, "access-key", "create", "--server", h.adminURL(id), "--perm", "admin", "-o", "json")
 	if err != nil {
-		log.Fatalf("create access key: %v: %s", err, out)
+		fatalf("create access key: %v: %s", err, out)
 	}
 	return parseKeyOutput(out)
 }
@@ -263,15 +262,15 @@ func runScenarioBasic() {
 
 	payload := []byte("hello-basic-" + time.Now().Format(time.RFC3339Nano))
 	if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("o1"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("PUT: %v", err)
+		fatalf("PUT: %v", err)
 	}
 	got, err := b.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("o1")})
 	if err != nil {
-		log.Fatalf("GET B: %v", err)
+		fatalf("GET B: %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	if !bytes.Equal(body, payload) {
-		log.Fatal("body mismatch")
+		fatalf("body mismatch")
 	}
 	fmt.Println("BASIC OK")
 }
@@ -296,7 +295,7 @@ func runScenarioDrain() {
 
 	out, err := runBinary(h.binary, "cluster", "node", "drain", "--server", h.adminURL("a"), "c")
 	if err != nil {
-		log.Fatalf("drain: %v: %s", err, out)
+		fatalf("drain: %v: %s", err, out)
 	}
 	fmt.Println("drained c:", strings.TrimSpace(out))
 	time.Sleep(800 * time.Millisecond)
@@ -308,7 +307,7 @@ func runScenarioDrain() {
 		body := make([]byte, 8192)
 		_, _ = rand.Read(body)
 		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("put %s: %v", key, err)
+			fatalf("put %s: %v", key, err)
 		}
 		keys = append(keys, key)
 	}
@@ -316,14 +315,14 @@ func runScenarioDrain() {
 
 	cChunks := countChunksOnNode(h.nodes["c"].dataDir)
 	if cChunks > 0 {
-		log.Fatalf("draining node c received %d chunks; expected 0", cChunks)
+		fatalf("draining node c received %d chunks; expected 0", cChunks)
 	}
 	fmt.Printf("c chunks=%d (expected 0)\n", cChunks)
 
 	for _, k := range keys {
 		_, err := a.HeadObject(context.Background(), &s3.HeadObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(k)})
 		if err != nil {
-			log.Fatalf("head %s: %v", k, err)
+			fatalf("head %s: %v", k, err)
 		}
 	}
 	fmt.Println("DRAIN OK")
@@ -392,7 +391,7 @@ func runScenarioConcurrent() {
 	}
 	wg.Wait()
 	if errCount > 0 {
-		log.Fatalf("concurrent puts: %d errors", errCount)
+		fatalf("concurrent puts: %d errors", errCount)
 	}
 	fmt.Printf("PUT N=%d done\n", N)
 
@@ -403,11 +402,11 @@ func runScenarioConcurrent() {
 		}
 		got, err := cli.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
 		if err != nil {
-			log.Fatalf("get %s: %v", key, err)
+			fatalf("get %s: %v", key, err)
 		}
 		body, _ := io.ReadAll(got.Body)
 		if !bytes.Equal(body, want) {
-			log.Fatalf("%s body mismatch", key)
+			fatalf("%s body mismatch", key)
 		}
 	}
 	fmt.Println("CONCURRENT OK")
@@ -435,15 +434,15 @@ func runScenarioSeedFailover() {
 
 	resp, err := http.Get(h.adminURL("c") + "/admin/cluster/status")
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), "\"id\":\"c\"") {
-		log.Fatalf("c not in own status: %s", body)
+		fatalf("c not in own status: %s", body)
 	}
 	if !strings.Contains(string(body), "\"id\":\"b\"") {
-		log.Fatalf("c didn't join b: %s", body)
+		fatalf("c didn't join b: %s", body)
 	}
 	fmt.Println("SEED-FAILOVER OK")
 }
@@ -470,7 +469,7 @@ func runScenarioWrongSecret() {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if strings.Contains(string(body), "\"id\":\"b\"") {
-			log.Fatalf("b joined a despite wrong secret: %s", body)
+			fatalf("b joined a despite wrong secret: %s", body)
 		}
 	}
 	if h.nodes["b"].proc == nil || h.nodes["b"].proc.cmd == nil || h.nodes["b"].proc.cmd.ProcessState != nil {
@@ -503,12 +502,12 @@ func runScenarioAntiEntropy() {
 		_, _ = rand.Read(body)
 		key := fmt.Sprintf("ae/o%d.bin", i)
 		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("put %s: %v", key, err)
+			fatalf("put %s: %v", key, err)
 		}
 	}
 	chunksOnA := countChunksOnNode(h.nodes["a"].dataDir)
 	if chunksOnA == 0 {
-		log.Fatal("no chunks on A after put")
+		fatalf("no chunks on A after put")
 	}
 
 	h.start("c")
@@ -518,7 +517,7 @@ func runScenarioAntiEntropy() {
 
 	resp, err := http.Post(h.adminURL("c")+"/admin/cluster/anti-entropy/run", "application/json", nil)
 	if err != nil {
-		log.Fatalf("trigger AE on c: %v", err)
+		fatalf("trigger AE on c: %v", err)
 	}
 	respBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -527,7 +526,7 @@ func runScenarioAntiEntropy() {
 
 	chunksOnC := countChunksOnNode(h.nodes["c"].dataDir)
 	if chunksOnC == 0 {
-		log.Fatal("anti-entropy did not pull chunks to C")
+		fatalf("anti-entropy did not pull chunks to C")
 	}
 	fmt.Printf("ANTI-ENTROPY OK (A=%d, C=%d chunks after pull)\n", chunksOnA, chunksOnC)
 }
@@ -550,7 +549,7 @@ func runScenarioAddRemove() {
 	a := h.s3Client("a", ak, sk)
 	payload := []byte("survive-remove-cycle")
 	if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("survive/x"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("put pre-remove: %v", err)
+		fatalf("put pre-remove: %v", err)
 	}
 
 	h.addNode("c", h.port(2), h.port(12), h.port(22), []string{fmt.Sprintf("127.0.0.1:%d", h.port(20))})
@@ -561,17 +560,17 @@ func runScenarioAddRemove() {
 
 	out, err := runBinary(h.binary, "cluster", "node", "remove", "--server", h.adminURL("a"), "c", "--yes")
 	if err != nil {
-		log.Fatalf("remove c: %v: %s", err, out)
+		fatalf("remove c: %v: %s", err, out)
 	}
 	time.Sleep(2 * time.Second)
 
 	got, err := a.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("survive/x")})
 	if err != nil {
-		log.Fatalf("get post-remove: %v", err)
+		fatalf("get post-remove: %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	if !bytes.Equal(body, payload) {
-		log.Fatal("data lost after remove")
+		fatalf("data lost after remove")
 	}
 	fmt.Println("ADD-REMOVE OK")
 }
@@ -625,7 +624,7 @@ func runScenarioLongRun() {
 	wg.Wait()
 	fmt.Printf("LONG-RUN puts=%d errs=%d in %s\n", puts, errs, dur)
 	if errs > 0 {
-		log.Fatalf("LONG-RUN had %d errors", errs)
+		fatalf("LONG-RUN had %d errors", errs)
 	}
 	fmt.Println("LONG-RUN OK")
 }
@@ -653,13 +652,13 @@ func runScenarioLargeMultipart() {
 
 	ini, err := a.CreateMultipartUpload(context.Background(), &s3.CreateMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
 	if err != nil {
-		log.Fatalf("init mpu: %v", err)
+		fatalf("init mpu: %v", err)
 	}
 
 	parts := []s3types.CompletedPart{}
 	fullBody := make([]byte, totalSize)
 	if _, err := rand.Read(fullBody); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	partNum := int32(1)
 	for off := 0; off < totalSize; off += partSize {
@@ -677,7 +676,7 @@ func runScenarioLargeMultipart() {
 			Body: bytes.NewReader(fullBody[off:end]),
 		})
 		if err != nil {
-			log.Fatalf("upload part %d: %v", partNum, err)
+			fatalf("upload part %d: %v", partNum, err)
 		}
 		parts = append(parts, s3types.CompletedPart{PartNumber: aws.Int32(partNum), ETag: up.ETag})
 		partNum++
@@ -687,18 +686,18 @@ func runScenarioLargeMultipart() {
 		Bucket: aws.String("testbucket"), Key: aws.String(key), UploadId: ini.UploadId,
 		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts},
 	}); err != nil {
-		log.Fatalf("complete: %v", err)
+		fatalf("complete: %v", err)
 	}
 
 	time.Sleep(500 * time.Millisecond)
 	got, err := b.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
 	if err != nil {
-		log.Fatalf("get from B: %v", err)
+		fatalf("get from B: %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	got.Body.Close()
 	if !bytes.Equal(body, fullBody) {
-		log.Fatalf("body mismatch: got %d bytes want %d", len(body), totalSize)
+		fatalf("body mismatch: got %d bytes want %d", len(body), totalSize)
 	}
 	fmt.Printf("LARGE-MULTIPART OK (%d MB round-trip cross-node)\n", totalSize/1024/1024)
 }
@@ -725,7 +724,7 @@ func runScenarioRollingRestart() {
 		body := make([]byte, 32*1024)
 		_, _ = rand.Read(body)
 		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("seed put %s: %v", key, err)
+			fatalf("seed put %s: %v", key, err)
 		}
 		payloads[key] = body
 	}
@@ -753,12 +752,12 @@ func runScenarioRollingRestart() {
 		for key, want := range payloads {
 			got, err := cli.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
 			if err != nil {
-				log.Fatalf("get %s from node %d: %v", key, i, err)
+				fatalf("get %s from node %d: %v", key, i, err)
 			}
 			body, _ := io.ReadAll(got.Body)
 			got.Body.Close()
 			if !bytes.Equal(body, want) {
-				log.Fatalf("%s body mismatch on node %d", key, i)
+				fatalf("%s body mismatch on node %d", key, i)
 			}
 		}
 	}
@@ -787,7 +786,7 @@ func runScenarioMajorityKill() {
 		body := make([]byte, 8192)
 		_, _ = rand.Read(body)
 		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("seed put: %v", err)
+			fatalf("seed put: %v", err)
 		}
 		payloads[key] = body
 	}
@@ -826,10 +825,10 @@ func runScenarioMajorityKill() {
 	served := total - missing - mismatched
 	fmt.Printf("MAJORITY-KILL served=%d missing=%d mismatched=%d total=%d\n", served, missing, mismatched, total)
 	if mismatched > 0 {
-		log.Fatalf("data integrity issue: %d objects returned wrong bytes", mismatched)
+		fatalf("data integrity issue: %d objects returned wrong bytes", mismatched)
 	}
 	if served < 1 {
-		log.Fatalf("survivor served nothing (expected at least some via local-owner chunks)")
+		fatalf("survivor served nothing (expected at least some via local-owner chunks)")
 	}
 	fmt.Printf("MAJORITY-KILL OK (survivor served %d/%d objects after killing 2 of 3; %d unreachable because owned by killed peers)\n", served, total, missing)
 }
@@ -932,7 +931,7 @@ func runScenarioSustainedTwoMin() {
 	total := puts + gets + errs
 	errRate := float64(errs) / float64(total)
 	if errRate > 0.01 {
-		log.Fatalf("SUSTAINED error rate %.3f%% exceeds 1%% threshold", errRate*100)
+		fatalf("SUSTAINED error rate %.3f%% exceeds 1%% threshold", errRate*100)
 	}
 	fmt.Printf("SUSTAINED OK (error rate %.3f%%)\n", errRate*100)
 }
@@ -1192,7 +1191,7 @@ func runScenarioSoak() {
 		threshold = 5.0
 	}
 	if errRate > threshold {
-		log.Fatalf("SOAK FAIL: error rate %.3f%% exceeds %.1f%%", errRate, threshold)
+		fatalf("SOAK FAIL: error rate %.3f%% exceeds %.1f%%", errRate, threshold)
 	}
 	fmt.Println("SOAK OK")
 }
@@ -1221,22 +1220,22 @@ func runScenarioEC() {
 
 	payload := make([]byte, 256*1024)
 	if _, err := rand.Read(payload); err != nil {
-		log.Fatalf("rand: %v", err)
+		fatalf("rand: %v", err)
 	}
 	if _, err := clients["a"].PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec/obj1"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("PUT: %v", err)
+		fatalf("PUT: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
 
 	for _, id := range []string{"a", "b", "c", "d"} {
 		got, err := clients[id].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec/obj1")})
 		if err != nil {
-			log.Fatalf("GET via %s: %v", id, err)
+			fatalf("GET via %s: %v", id, err)
 		}
 		body, _ := io.ReadAll(got.Body)
 		got.Body.Close()
 		if !bytes.Equal(body, payload) {
-			log.Fatalf("body mismatch on %s: got %d want %d", id, len(body), len(payload))
+			fatalf("body mismatch on %s: got %d want %d", id, len(body), len(payload))
 		}
 	}
 
@@ -1245,12 +1244,12 @@ func runScenarioEC() {
 	time.Sleep(2 * time.Second)
 	got, err := clients["c"].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec/obj1")})
 	if err != nil {
-		log.Fatalf("GET after killing a+b: %v", err)
+		fatalf("GET after killing a+b: %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	got.Body.Close()
 	if !bytes.Equal(body, payload) {
-		log.Fatalf("body mismatch after losing 2 of 4 owners: got %d want %d", len(body), len(payload))
+		fatalf("body mismatch after losing 2 of 4 owners: got %d want %d", len(body), len(payload))
 	}
 	fmt.Println("EC OK (2+2, survived 2 owner loss, full reconstruct)")
 }
@@ -1275,10 +1274,10 @@ func runScenarioECAE() {
 	a := h.s3Client("a", ak, sk)
 	payload := make([]byte, 256*1024)
 	if _, err := rand.Read(payload); err != nil {
-		log.Fatalf("rand: %v", err)
+		fatalf("rand: %v", err)
 	}
 	if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ecae/obj1"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("PUT: %v", err)
+		fatalf("PUT: %v", err)
 	}
 	time.Sleep(300 * time.Millisecond)
 
@@ -1296,13 +1295,13 @@ func runScenarioECAE() {
 		}
 	}
 	if victim == "" {
-		log.Fatal("no shard files anywhere?")
+		fatalf("no shard files anywhere?")
 	}
 	fmt.Printf("wiping node %s chunks dir\n", victim)
 	h.stop(victim)
 	time.Sleep(500 * time.Millisecond)
 	if err := os.RemoveAll(filepath.Join(h.nodes[victim].dataDir, "chunks")); err != nil {
-		log.Fatalf("rm chunks on %s: %v", victim, err)
+		fatalf("rm chunks on %s: %v", victim, err)
 	}
 	h.start(victim)
 	h.waitReady(victim, 10*time.Second)
@@ -1310,7 +1309,7 @@ func runScenarioECAE() {
 
 	resp, err := http.Post(h.adminURL(victim)+"/admin/cluster/anti-entropy/run", "application/json", nil)
 	if err != nil {
-		log.Fatalf("trigger AE on %s: %v", victim, err)
+		fatalf("trigger AE on %s: %v", victim, err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -1319,7 +1318,7 @@ func runScenarioECAE() {
 
 	after := countChunksOnNode(h.nodes[victim].dataDir)
 	if after == 0 {
-		log.Fatalf("AE failed to restore any shards on %s", victim)
+		fatalf("AE failed to restore any shards on %s", victim)
 	}
 	if after < before[victim] {
 		fmt.Printf("WARN partial restore on %s: %d/%d shards\n", victim, after, before[victim])
@@ -1332,12 +1331,12 @@ func runScenarioECAE() {
 	for _, id := range []string{"a", "b", "c", "d"} {
 		got, err := clients[id].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ecae/obj1")})
 		if err != nil {
-			log.Fatalf("GET via %s after AE: %v", id, err)
+			fatalf("GET via %s after AE: %v", id, err)
 		}
 		gotBody, _ := io.ReadAll(got.Body)
 		got.Body.Close()
 		if !bytes.Equal(gotBody, payload) {
-			log.Fatalf("body mismatch on %s post-AE", id)
+			fatalf("body mismatch on %s post-AE", id)
 		}
 	}
 	fmt.Printf("EC-AE OK (wiped %s, restored %d shards via reconstruction)\n", victim, after)
@@ -1373,22 +1372,22 @@ func runScenarioEC4Plus3() {
 
 	payload := make([]byte, 512*1024)
 	if _, err := rand.Read(payload); err != nil {
-		log.Fatalf("rand: %v", err)
+		fatalf("rand: %v", err)
 	}
 	if _, err := clients["a1"].PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec4p3/obj1"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("PUT: %v", err)
+		fatalf("PUT: %v", err)
 	}
 	time.Sleep(500 * time.Millisecond)
 
 	for _, id := range ids {
 		got, err := clients[id].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec4p3/obj1")})
 		if err != nil {
-			log.Fatalf("GET via %s: %v", id, err)
+			fatalf("GET via %s: %v", id, err)
 		}
 		body, _ := io.ReadAll(got.Body)
 		got.Body.Close()
 		if !bytes.Equal(body, payload) {
-			log.Fatalf("body mismatch on %s", id)
+			fatalf("body mismatch on %s", id)
 		}
 	}
 
@@ -1400,12 +1399,12 @@ func runScenarioEC4Plus3() {
 
 	got, err := clients["b1"].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec4p3/obj1")})
 	if err != nil {
-		log.Fatalf("GET after killing zone A (3 nodes): %v", err)
+		fatalf("GET after killing zone A (3 nodes): %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	got.Body.Close()
 	if !bytes.Equal(body, payload) {
-		log.Fatalf("body mismatch after zone A loss")
+		fatalf("body mismatch after zone A loss")
 	}
 	fmt.Println("EC-4PLUS-3 OK (4+3, killed whole zone A=3 nodes, full reconstruct)")
 }
@@ -1440,22 +1439,22 @@ func runScenarioEC6Plus3() {
 
 	payload := make([]byte, 1024*1024)
 	if _, err := rand.Read(payload); err != nil {
-		log.Fatalf("rand: %v", err)
+		fatalf("rand: %v", err)
 	}
 	if _, err := clients["a1"].PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec6p3/obj1"), Body: bytes.NewReader(payload)}); err != nil {
-		log.Fatalf("PUT: %v", err)
+		fatalf("PUT: %v", err)
 	}
 	time.Sleep(500 * time.Millisecond)
 
 	for _, id := range ids {
 		got, err := clients[id].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec6p3/obj1")})
 		if err != nil {
-			log.Fatalf("GET via %s: %v", id, err)
+			fatalf("GET via %s: %v", id, err)
 		}
 		body, _ := io.ReadAll(got.Body)
 		got.Body.Close()
 		if !bytes.Equal(body, payload) {
-			log.Fatalf("body mismatch on %s", id)
+			fatalf("body mismatch on %s", id)
 		}
 	}
 
@@ -1467,12 +1466,12 @@ func runScenarioEC6Plus3() {
 
 	got, err := clients["a1"].GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ec6p3/obj1")})
 	if err != nil {
-		log.Fatalf("GET after killing zone C: %v", err)
+		fatalf("GET after killing zone C: %v", err)
 	}
 	body, _ := io.ReadAll(got.Body)
 	got.Body.Close()
 	if !bytes.Equal(body, payload) {
-		log.Fatalf("body mismatch after zone C loss")
+		fatalf("body mismatch after zone C loss")
 	}
 	fmt.Println("EC-6PLUS-3 OK (6+3, killed zone C=3 nodes, full reconstruct)")
 }
@@ -1510,7 +1509,7 @@ func runScenarioZoneSpread() {
 		_, _ = rand.Read(body)
 		key := fmt.Sprintf("zs/o%d", i)
 		if _, err := clients["a1"].PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("put %s: %v", key, err)
+			fatalf("put %s: %v", key, err)
 		}
 	}
 	time.Sleep(800 * time.Millisecond)
@@ -1523,7 +1522,7 @@ func runScenarioZoneSpread() {
 	fmt.Printf("shards per zone: A=%d B=%d C=%d\n", zoneShards["A"], zoneShards["B"], zoneShards["C"])
 	for z, c := range zoneShards {
 		if c == 0 {
-			log.Fatalf("zone %s got 0 shards — zone-aware HRW not spreading", z)
+			fatalf("zone %s got 0 shards — zone-aware HRW not spreading", z)
 		}
 	}
 
@@ -1544,7 +1543,7 @@ func runScenarioZoneSpread() {
 		got.Body.Close()
 	}
 	if failed > 0 {
-		log.Fatalf("%d/%d objects unreadable after zone B kill (EC=2+2 should tolerate 2 shard loss)", failed, N)
+		fatalf("%d/%d objects unreadable after zone B kill (EC=2+2 should tolerate 2 shard loss)", failed, N)
 	}
 	fmt.Printf("ZONE-SPREAD OK (zone B killed, all %d objects reconstructed from zones A+C)\n", N)
 }
@@ -1575,13 +1574,13 @@ func runScenarioAntiEntropyReplicas() {
 		body := make([]byte, 256*1024)
 		_, _ = rand.Read(body)
 		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
-			log.Fatalf("put %s while b is down: %v", key, err)
+			fatalf("put %s while b is down: %v", key, err)
 		}
 		payloads[key] = body
 	}
 	written := chunkReplicaCounts(h, "a", "b", "c")
 	if len(written) == 0 {
-		log.Fatal("no chunk files written while b was down")
+		fatalf("no chunk files written while b was down")
 	}
 	assertMinReplicas(written, 2, "after writes with b down")
 
@@ -1604,12 +1603,12 @@ func runScenarioAntiEntropyReplicas() {
 		for key, want := range payloads {
 			got, err := cli.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key)})
 			if err != nil {
-				log.Fatalf("get %s from %s: %v", key, id, err)
+				fatalf("get %s from %s: %v", key, id, err)
 			}
 			body, _ := io.ReadAll(got.Body)
 			got.Body.Close()
 			if !bytes.Equal(body, want) {
-				log.Fatalf("%s body mismatch on %s", key, id)
+				fatalf("%s body mismatch on %s", key, id)
 			}
 		}
 	}
@@ -1619,12 +1618,12 @@ func runScenarioAntiEntropyReplicas() {
 func runAntiEntropy(h *clusterHarness, id string) string {
 	resp, err := http.Post(h.adminURL(id)+"/admin/cluster/anti-entropy/run", "application/json", nil)
 	if err != nil {
-		log.Fatalf("trigger AE on %s: %v", id, err)
+		fatalf("trigger AE on %s: %v", id, err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("AE on %s: status %d: %s", id, resp.StatusCode, body)
+		fatalf("AE on %s: status %d: %s", id, resp.StatusCode, body)
 	}
 	return strings.TrimSpace(string(body))
 }
@@ -1652,7 +1651,7 @@ func assertMinReplicas(counts map[string]int, want int, stage string) {
 		}
 	}
 	if short > 0 {
-		log.Fatalf("%d/%d chunks below %d copies %s", short, len(counts), want, stage)
+		fatalf("%d/%d chunks below %d copies %s", short, len(counts), want, stage)
 	}
 }
 
@@ -1676,42 +1675,42 @@ func runScenarioMultipartCleanup() {
 
 	completed, err := a.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin")})
 	if err != nil {
-		log.Fatalf("init completed upload: %v", err)
+		fatalf("init completed upload: %v", err)
 	}
 	part := make([]byte, 64*1024)
 	_, _ = rand.Read(part)
 	up, err := a.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin"), UploadId: completed.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(part)})
 	if err != nil {
-		log.Fatalf("upload part: %v", err)
+		fatalf("upload part: %v", err)
 	}
 
 	aborted, err := a.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin")})
 	if err != nil {
-		log.Fatalf("init aborted upload: %v", err)
+		fatalf("init aborted upload: %v", err)
 	}
 	if _, err := a.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin"), UploadId: aborted.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(part)}); err != nil {
-		log.Fatalf("upload aborted part: %v", err)
+		fatalf("upload aborted part: %v", err)
 	}
 
 	time.Sleep(500 * time.Millisecond)
 	if n := countUploads(b); n != 2 {
-		log.Fatalf("b lists %d uploads before cleanup, want 2", n)
+		fatalf("b lists %d uploads before cleanup, want 2", n)
 	}
 
 	if _, err := a.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket: aws.String("testbucket"), Key: aws.String("mpu/completed.bin"), UploadId: completed.UploadId,
 		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: []s3types.CompletedPart{{PartNumber: aws.Int32(1), ETag: up.ETag}}},
 	}); err != nil {
-		log.Fatalf("complete: %v", err)
+		fatalf("complete: %v", err)
 	}
 	if _, err := a.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("testbucket"), Key: aws.String("mpu/aborted.bin"), UploadId: aborted.UploadId}); err != nil {
-		log.Fatalf("abort: %v", err)
+		fatalf("abort: %v", err)
 	}
 
 	time.Sleep(1 * time.Second)
 	for id, cli := range map[string]*s3.Client{"a": a, "b": b} {
 		if n := countUploads(cli); n != 0 {
-			log.Fatalf("%s still lists %d uploads after complete and abort on a", id, n)
+			fatalf("%s still lists %d uploads after complete and abort on a", id, n)
 		}
 	}
 	fmt.Println("MPU-CLEANUP OK (completed and aborted uploads gone from both nodes)")
@@ -1720,7 +1719,7 @@ func runScenarioMultipartCleanup() {
 func countUploads(cli *s3.Client) int {
 	out, err := cli.ListMultipartUploads(context.Background(), &s3.ListMultipartUploadsInput{Bucket: aws.String("testbucket")})
 	if err != nil {
-		log.Fatalf("list uploads: %v", err)
+		fatalf("list uploads: %v", err)
 	}
 	return len(out.Uploads)
 }
@@ -1779,6 +1778,6 @@ func dispatchScenario(name string) {
 		}
 		fmt.Println("\nALL SCENARIOS OK")
 	default:
-		log.Fatalf("unknown scenario: %s", name)
+		fatalf("unknown scenario: %s", name)
 	}
 }

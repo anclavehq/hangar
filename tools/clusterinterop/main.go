@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"time"
 
@@ -23,7 +22,7 @@ func mk(endpoint, ak, sk string) *s3.Client {
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(ak, sk, "")),
 	)
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	return s3.NewFromConfig(cfg, func(o *s3.Options) {
 		o.BaseEndpoint = aws.String(endpoint)
@@ -52,7 +51,7 @@ func main() {
 	epB := os.Getenv("S3_B")
 
 	if ak == "" || sk == "" || bucket == "" || epA == "" || epB == "" {
-		log.Fatal("set S3_AK S3_SK S3_BUCKET S3_A S3_B")
+		fatalf("set S3_AK S3_SK S3_BUCKET S3_A S3_B")
 	}
 
 	a := mk(epA, ak, sk)
