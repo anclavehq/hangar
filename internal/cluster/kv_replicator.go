@@ -3,6 +3,7 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -98,6 +99,9 @@ func (localKVHandler) ReplicateKV(op *rpc.KVOp) error {
 	if db == nil {
 		return nil
 	}
+	if bytes.Equal(op.Key, []byte(layoutCurrentKey)) {
+		return adoptReplicatedLayoutPointer(op)
+	}
 	switch op.Op {
 	case "put":
 		if err := db.PutSilent(op.Key, op.Value); err != nil {
@@ -108,14 +112,23 @@ func (localKVHandler) ReplicateKV(op *rpc.KVOp) error {
 			return err
 		}
 	}
-	if bytes.Equal(op.Key, []byte(layoutCurrentKey)) {
-		if cl := Global(); cl != nil {
-			if err := cl.LoadLayout(); err != nil {
-				return err
-			}
-		}
-	}
 	return nil
+}
+
+func adoptReplicatedLayoutPointer(op *rpc.KVOp) error {
+	rt := GlobalRuntime()
+	if rt == nil || op.Op != "put" {
+		return nil
+	}
+
+	version, ok := decodeLayoutPointer(op.Value)
+	if !ok {
+		return fmt.Errorf("%w: current layout pointer of %d bytes", ErrLayoutInvalid, len(op.Value))
+	}
+
+	ctx, cancel := context.WithTimeout(rt.ctx, layoutFetchTimeout)
+	defer cancel()
+	return rt.catchUpLayout(ctx, version, rt.Cluster.View().AliveIDs())
 }
 
 func (localKVHandler) BulkSync(prefixes [][]byte, fn func(key, value []byte) bool) error {
@@ -139,8 +152,8 @@ func (localKVHandler) BulkSync(prefixes [][]byte, fn func(key, value []byte) boo
 	return nil
 }
 
-func PullBulkSyncFrom(ctx context.Context, pool *ConnPool, peer NodeID) (int, error) {
-	cli, err := pool.Client(ctx, peer)
+func (r *Runtime) PullBulkSyncFrom(ctx context.Context, peer NodeID) (int, error) {
+	cli, err := r.Pool.Client(ctx, peer)
 	if err != nil {
 		return 0, err
 	}
@@ -156,11 +169,12 @@ func PullBulkSyncFrom(ctx context.Context, pool *ConnPool, peer NodeID) (int, er
 	}
 
 	count := 0
+	var peerLayoutVersion uint64
 	db := database.LocalStore()
 	for {
 		entry, err := stream.Recv()
 		if err == io.EOF {
-			return count, nil
+			break
 		}
 		if err != nil {
 			return count, err
@@ -168,9 +182,18 @@ func PullBulkSyncFrom(ctx context.Context, pool *ConnPool, peer NodeID) (int, er
 		if db == nil {
 			continue
 		}
+		if bytes.Equal(entry.Key, []byte(layoutCurrentKey)) {
+			peerLayoutVersion, _ = decodeLayoutPointer(entry.Value)
+			continue
+		}
 		if err := db.PutSilent(entry.Key, entry.Value); err != nil {
 			return count, err
 		}
 		count++
 	}
+
+	if err := r.catchUpLayout(ctx, peerLayoutVersion, []NodeID{peer}); err != nil {
+		return count, err
+	}
+	return count, nil
 }

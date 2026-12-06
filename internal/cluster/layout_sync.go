@@ -1,0 +1,91 @@
+package cluster
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/anclavehq/hangar/internal/api/rpc"
+)
+
+const layoutFetchTimeout = 5 * time.Second
+
+func (r *Runtime) catchUpLayout(ctx context.Context, version uint64, peers []NodeID) error {
+	if version <= r.Cluster.LayoutVersion() {
+		return nil
+	}
+
+	l, err := GetLayout(version)
+	if errors.Is(err, ErrLayoutNotFound) {
+		l, err = r.fetchLayout(ctx, version, peers)
+	}
+	if err != nil {
+		return fmt.Errorf("catch up to layout v%d: %w", version, err)
+	}
+
+	if err := r.Cluster.AdoptLayout(l); err != nil {
+		return fmt.Errorf("adopt layout v%d: %w", version, err)
+	}
+	return nil
+}
+
+func (r *Runtime) fetchLayout(ctx context.Context, version uint64, peers []NodeID) (*Layout, error) {
+	lastErr := ErrLayoutNotFound
+	for _, peer := range peers {
+		if peer == r.Cluster.Self() {
+			continue
+		}
+
+		cli, err := r.Pool.Client(ctx, peer)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		resp, err := cli.GetLayout(ctx, &rpc.LayoutRequest{Version: version})
+		if err != nil {
+			lastErr = fmt.Errorf("get layout from %s: %w", peer, err)
+			continue
+		}
+
+		l, err := UnmarshalLayout(resp.SignedLayout)
+		if err != nil {
+			lastErr = fmt.Errorf("decode layout from %s: %w", peer, err)
+			continue
+		}
+		if l.Version != version {
+			lastErr = fmt.Errorf("%w: %s answered v%d for v%d", ErrLayoutInvalid, peer, l.Version, version)
+			continue
+		}
+		return l, nil
+	}
+	return nil, lastErr
+}
+
+func (r *Runtime) onPeerLayoutAhead(peer NodeID, version uint64) {
+	if r.ctx == nil || r.ctx.Err() != nil {
+		return
+	}
+	if !r.layoutPullRunning.CompareAndSwap(false, true) {
+		return
+	}
+
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer r.layoutPullRunning.Store(false)
+
+		ctx, cancel := context.WithTimeout(r.ctx, layoutFetchTimeout)
+		defer cancel()
+		_ = r.catchUpLayout(ctx, version, []NodeID{peer})
+	}()
+}
+
+func decodeLayoutPointer(value []byte) (uint64, bool) {
+	if len(value) != 8 {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(value), true
+}
