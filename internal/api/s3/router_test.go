@@ -45,6 +45,8 @@ func newS3TestServer(t *testing.T) *s3TestServer {
 	go func() { serveErr <- app.Listener(ln) }()
 	t.Cleanup(func() {
 		_ = app.ShutdownWithTimeout(5 * time.Second)
+		// Shutdown is a no-op when it runs before Listener starts serving.
+		_ = ln.Close()
 		<-serveErr
 	})
 
