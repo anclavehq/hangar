@@ -81,11 +81,15 @@ func resolveIdentity(k *auth.S3Key) (*iam.Identity, error) {
 }
 
 func identityError(c *fiber.Ctx, err error) error {
-	if errors.Is(err, iam.ErrUserNotFound) || errors.Is(err, iam.ErrUserDisabled) ||
-		errors.Is(err, iam.ErrRoleNotFound) || errors.Is(err, iam.ErrSessionNotFound) || errors.Is(err, iam.ErrSessionInvalid) {
+	if identityRevoked(err) {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access Denied", c.Path())
 	}
 	return writeError(c, fiber.StatusInternalServerError, "InternalError", err.Error(), c.Path())
+}
+
+func identityRevoked(err error) bool {
+	return errors.Is(err, iam.ErrUserNotFound) || errors.Is(err, iam.ErrUserDisabled) ||
+		errors.Is(err, iam.ErrRoleNotFound) || errors.Is(err, iam.ErrSessionNotFound) || errors.Is(err, iam.ErrSessionInvalid)
 }
 
 func currentIdentity(c *fiber.Ctx) *iam.Identity {

@@ -32,6 +32,7 @@ const (
 	stsExpirationLayout  = "2006-01-02T15:04:05Z"
 	stsActionAssumeRole  = "AssumeRole"
 	stsActionWebIdentity = "AssumeRoleWithWebIdentity"
+	stsActionCallerID    = "GetCallerIdentity"
 	stsFormContentType   = "application/x-www-form-urlencoded"
 	assumedRoleARNPrefix = "arn:hangar:sts:::assumed-role/"
 
@@ -98,6 +99,8 @@ func (h *stsHandler) handle(c *fiber.Ctx) error {
 		return h.assumeRoleWithWebIdentity(c, params)
 	case stsActionAssumeRole:
 		return h.assumeRole(c, params, body)
+	case stsActionCallerID:
+		return h.getCallerIdentity(c, body)
 	}
 	return stsFailure(c, stsFault{status: fiber.StatusBadRequest, code: "InvalidAction", message: "Action is not supported"})
 }
@@ -153,10 +156,6 @@ func (h *stsHandler) authenticateUser(c *fiber.Ctx, body []byte) (string, error)
 		return "", stsFault{status: fiber.StatusForbidden, code: "AccessDenied", message: "session credentials cannot call AssumeRole"}
 	}
 
-	// A signed payload hash must be the hash of the body that is acted on, so it is always computed.
-	sum := sha256.Sum256(body)
-	c.Request().Header.Set(headerContentSHA256, hex.EncodeToString(sum[:]))
-
 	var key *auth.S3Key
 	lookup := func(accessKeyID string) (string, error) {
 		found, err := auth.GetS3Key(accessKeyID)
@@ -167,13 +166,24 @@ func (h *stsHandler) authenticateUser(c *fiber.Ctx, body []byte) (string, error)
 		return found.SecretKey, nil
 	}
 
-	if _, err := VerifySTS(adaptRequest(c), lookup, h.now()); err != nil {
-		return "", stsSignatureFault(err)
+	if err := h.verifySignature(c, body, lookup); err != nil {
+		return "", err
 	}
 	if key == nil || key.User == "" {
 		return "", stsFault{status: fiber.StatusForbidden, code: "AccessDenied", message: "only the access keys of an IAM user can call AssumeRole"}
 	}
 	return key.User, nil
+}
+
+func (h *stsHandler) verifySignature(c *fiber.Ctx, body []byte, lookup SecretLookup) error {
+	// A signed payload hash must be the hash of the body that is acted on, so it is always computed.
+	sum := sha256.Sum256(body)
+	c.Request().Header.Set(headerContentSHA256, hex.EncodeToString(sum[:]))
+
+	if _, err := VerifySTS(adaptRequest(c), lookup, h.now()); err != nil {
+		return stsSignatureFault(err)
+	}
+	return nil
 }
 
 func stsSignatureFault(err error) stsFault {
@@ -373,10 +383,18 @@ func newAssumeRoleResult(result *sts.Result) assumeRoleResult {
 			Expiration:      issued.ExpiresAt.UTC().Format(stsExpirationLayout),
 		},
 		AssumedRoleUser: assumedRoleUser{
-			AssumedRoleID: issued.AccessKeyID + ":" + result.SessionName,
-			Arn:           assumedRoleARNPrefix + result.Role + "/" + result.SessionName,
+			AssumedRoleID: assumedRoleID(issued.AccessKeyID, result.SessionName),
+			Arn:           assumedRoleARN(result.Role, result.SessionName),
 		},
 	}
+}
+
+func assumedRoleID(accessKeyID, sessionName string) string {
+	return accessKeyID + ":" + sessionName
+}
+
+func assumedRoleARN(role, sessionName string) string {
+	return assumedRoleARNPrefix + role + "/" + sessionName
 }
 
 func writeSTSXML(c *fiber.Ctx, response any) error {
