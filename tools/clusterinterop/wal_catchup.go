@@ -132,7 +132,8 @@ func runWALCatchup() {
 	root := filepath.Join(os.TempDir(), fmt.Sprintf("hangar-walcatchup-%d", time.Now().UnixNano()))
 	dirA := filepath.Join(root, "a")
 	dirB := filepath.Join(root, "b")
-	for _, d := range []string{dirA, dirB} {
+	dirC := filepath.Join(root, "c")
+	for _, d := range []string{dirA, dirB, dirC} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			log.Fatal(err)
 		}
@@ -141,21 +142,29 @@ func runWALCatchup() {
 	base := int(atomic.AddInt64(&globalPortBase, 100))
 	apiA := 30000 + base + 0
 	apiB := 30000 + base + 1
+	apiC := 30000 + base + 2
 	s3A := 30000 + base + 10
 	s3B := 30000 + base + 11
+	s3C := 30000 + base + 12
 	rpcA := 30000 + base + 20
 	rpcB := 30000 + base + 21
+	rpcC := 30000 + base + 22
 
 	cfgA := filepath.Join(root, "a.toml")
 	cfgB := filepath.Join(root, "b.toml")
+	cfgC := filepath.Join(root, "c.toml")
 	if err := writeConfig(cfgA, cfgFor(dirA, "a", apiA, s3A, rpcA, "", secret)); err != nil {
 		log.Fatal(err)
 	}
 	if err := writeConfig(cfgB, cfgFor(dirB, "b", apiB, s3B, rpcB, fmt.Sprintf("127.0.0.1:%d", rpcA), secret)); err != nil {
 		log.Fatal(err)
 	}
+	if err := writeConfig(cfgC, cfgFor(dirC, "c", apiC, s3C, rpcC, fmt.Sprintf("127.0.0.1:%d", rpcA), secret)); err != nil {
+		log.Fatal(err)
+	}
 	adminA := fmt.Sprintf("http://127.0.0.1:%d", apiA)
 	adminB := fmt.Sprintf("http://127.0.0.1:%d", apiB)
+	adminC := fmt.Sprintf("http://127.0.0.1:%d", apiC)
 	s3UrlA := fmt.Sprintf("http://127.0.0.1:%d", s3A)
 	s3UrlB := fmt.Sprintf("http://127.0.0.1:%d", s3B)
 
@@ -173,6 +182,11 @@ func runWALCatchup() {
 			procB.stop()
 		}
 	}()
+	procC, err := startNode(binary, cfgC, filepath.Join(root, "c.log"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer procC.stop()
 
 	fmt.Println("== wait for cluster converge ==")
 	if err := waitHTTP(adminA+"/status", 5*time.Second); err != nil {
@@ -181,7 +195,10 @@ func runWALCatchup() {
 	if err := waitHTTP(adminB+"/status", 5*time.Second); err != nil {
 		log.Fatal(err)
 	}
-	if err := waitCluster(adminA, 2, 5*time.Second); err != nil {
+	if err := waitHTTP(adminC+"/status", 5*time.Second); err != nil {
+		log.Fatal(err)
+	}
+	if err := waitCluster(adminA, 3, 5*time.Second); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("converged")
@@ -210,7 +227,7 @@ func runWALCatchup() {
 	procB = nil
 	time.Sleep(1500 * time.Millisecond)
 
-	if err := waitCluster(adminA, 1, 5*time.Second); err != nil {
+	if err := waitCluster(adminA, 2, 5*time.Second); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("A sees B down")
@@ -235,7 +252,7 @@ func runWALCatchup() {
 	if err := waitHTTP(adminB+"/status", 5*time.Second); err != nil {
 		log.Fatal(err)
 	}
-	if err := waitCluster(adminB, 2, 10*time.Second); err != nil {
+	if err := waitCluster(adminB, 3, 10*time.Second); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println("B back up; waiting for WAL catchup loop")
