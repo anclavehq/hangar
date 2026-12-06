@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,10 +39,13 @@ func startNode(binary, cfg, logPath string) (*nodeProc, error) {
 		logFile.Close()
 		return nil, fmt.Errorf("start: %w", err)
 	}
-	return &nodeProc{cmd: cmd, cfg: cfg, logPath: logPath}, nil
+	proc := &nodeProc{cmd: cmd, cfg: cfg, logPath: logPath}
+	running.add(proc)
+	return proc, nil
 }
 
 func (n *nodeProc) stop() {
+	running.remove(n)
 	if n.cmd == nil || n.cmd.Process == nil {
 		return
 	}
@@ -117,14 +119,14 @@ func runWALCatchup() {
 		binary = "/tmp/hangar"
 	}
 	if _, err := os.Stat(binary); err != nil {
-		log.Fatalf("hangar binary not found at %s (set HANGAR_BIN env)", binary)
+		fatalf("hangar binary not found at %s (set HANGAR_BIN env)", binary)
 	}
 
 	secret := os.Getenv("CLUSTER_SECRET")
 	if secret == "" {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
-			log.Fatal(err)
+			fatalf("%v", err)
 		}
 		secret = base64.StdEncoding.EncodeToString(raw)
 	}
@@ -135,7 +137,7 @@ func runWALCatchup() {
 	dirC := filepath.Join(root, "c")
 	for _, d := range []string{dirA, dirB, dirC} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			log.Fatal(err)
+			fatalf("%v", err)
 		}
 	}
 
@@ -154,13 +156,13 @@ func runWALCatchup() {
 	cfgB := filepath.Join(root, "b.toml")
 	cfgC := filepath.Join(root, "c.toml")
 	if err := writeConfig(cfgA, cfgFor(dirA, "a", apiA, s3A, rpcA, "", secret)); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := writeConfig(cfgB, cfgFor(dirB, "b", apiB, s3B, rpcB, fmt.Sprintf("127.0.0.1:%d", rpcA), secret)); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := writeConfig(cfgC, cfgFor(dirC, "c", apiC, s3C, rpcC, fmt.Sprintf("127.0.0.1:%d", rpcA), secret)); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	adminA := fmt.Sprintf("http://127.0.0.1:%d", apiA)
 	adminB := fmt.Sprintf("http://127.0.0.1:%d", apiB)
@@ -170,12 +172,12 @@ func runWALCatchup() {
 
 	procA, err := startNode(binary, cfgA, filepath.Join(root, "a.log"))
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	defer procA.stop()
 	procB, err := startNode(binary, cfgB, filepath.Join(root, "b.log"))
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	defer func() {
 		if procB != nil {
@@ -184,33 +186,33 @@ func runWALCatchup() {
 	}()
 	procC, err := startNode(binary, cfgC, filepath.Join(root, "c.log"))
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	defer procC.stop()
 
 	fmt.Println("== wait for cluster converge ==")
 	if err := waitHTTP(adminA+"/status", 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := waitHTTP(adminB+"/status", 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := waitHTTP(adminC+"/status", 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := waitCluster(adminA, 3, 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	fmt.Println("converged")
 
 	cmd := exec.Command(binary, "bucket", "create", "--server", adminA, "walbucket")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		log.Fatalf("create bucket: %v: %s", err, out)
+		fatalf("create bucket: %v: %s", err, out)
 	}
 
 	out, err := exec.Command(binary, "access-key", "create", "--server", adminA, "--perm", "admin", "-o", "json").Output()
 	if err != nil {
-		log.Fatalf("access-key create: %v: %s", err, out)
+		fatalf("access-key create: %v: %s", err, out)
 	}
 	ak, sk := parseKeyOutput(string(out))
 	fmt.Printf("created s3 key %s\n", ak)
@@ -228,7 +230,7 @@ func runWALCatchup() {
 	time.Sleep(1500 * time.Millisecond)
 
 	if err := waitCluster(adminA, 2, 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	fmt.Println("A sees B down")
 
@@ -239,7 +241,7 @@ func runWALCatchup() {
 		p := fmt.Sprintf("wal-catchup-payload-%d-%d", i, time.Now().UnixNano())
 		payloads[key] = p
 		if _, err := cliA.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("walbucket"), Key: aws.String(key), Body: bytes.NewReader([]byte(p))}); err != nil {
-			log.Fatalf("put %s: %v", key, err)
+			fatalf("put %s: %v", key, err)
 		}
 		fmt.Println("PUT ok", key)
 	}
@@ -247,13 +249,13 @@ func runWALCatchup() {
 	fmt.Println("== restart B ==")
 	procB, err = startNode(binary, cfgB, filepath.Join(root, "b.log"))
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := waitHTTP(adminB+"/status", 5*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	if err := waitCluster(adminB, 3, 10*time.Second); err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	fmt.Println("B back up; waiting for WAL catchup loop")
 	time.Sleep(20 * time.Second)
@@ -278,7 +280,7 @@ func runWALCatchup() {
 	}
 
 	if failed > 0 {
-		log.Fatalf("%d/%d WAL catchup verifications failed", failed, len(payloads))
+		fatalf("%d/%d WAL catchup verifications failed", failed, len(payloads))
 	}
 	fmt.Println("\nWAL CATCHUP OK")
 }
@@ -287,17 +289,17 @@ func parseKeyOutput(s string) (ak, sk string) {
 	start := strings.Index(s, "{")
 	end := strings.LastIndex(s, "}")
 	if start < 0 || end < 0 {
-		log.Fatalf("cannot parse access-key output: %s", s)
+		fatalf("cannot parse access-key output: %s", s)
 	}
 	body := s[start : end+1]
 	akIdx := strings.Index(body, `"access_key_id":`)
 	if akIdx < 0 {
-		log.Fatalf("no access_key_id in: %s", body)
+		fatalf("no access_key_id in: %s", body)
 	}
 	rest := body[akIdx+len(`"access_key_id":`):]
 	q := strings.Index(rest, `"`)
 	if q < 0 {
-		log.Fatal("malformed")
+		fatalf("malformed")
 	}
 	rest = rest[q+1:]
 	end2 := strings.Index(rest, `"`)
