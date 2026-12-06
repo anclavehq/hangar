@@ -31,7 +31,7 @@ docker run -d --name hangar -p 127.0.0.1:8080:8080 -p 9000:9000 -v hangar-data:/
 docker exec hangar hangar access-key create -p read,write
 ```
 
-Point any S3 client at `http://127.0.0.1:9000` with the printed keys. See the [quickstart](https://hangar.mth.lc/docs/start/quickstart/) for the next steps, and [Upgrading to 0.16](https://hangar.mth.lc/docs/deploy/upgrade/) if you run an older version.
+Point any S3 client at `http://127.0.0.1:9000` with the printed keys. See the [quickstart](https://hangar.mth.lc/docs/start/quickstart/) for the next steps, and [Upgrading to 0.17](https://hangar.mth.lc/docs/deploy/upgrade-0-17/) if you run an older version.
 
 ## License
 
