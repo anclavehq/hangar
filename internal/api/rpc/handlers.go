@@ -106,11 +106,18 @@ func (s *Server) HasChunk(ctx context.Context, ref *ChunkRef) (*ChunkPresence, e
 	if err := storage.ValidateChunkKey(ref.Hash); err != nil {
 		return nil, fmt.Errorf("has chunk: %w", err)
 	}
-	ok, err := s.Chunks.HasChunk(ref.Hash)
+	ok, err := s.chunkPresent(ref)
 	if err != nil {
 		return nil, err
 	}
 	return &ChunkPresence{Hash: ref.Hash, ShardIdx: ref.ShardIdx, Present: ok}, nil
+}
+
+func (s *Server) chunkPresent(ref *ChunkRef) (bool, error) {
+	if ref.Touch {
+		return s.Chunks.TouchChunk(ref.Hash)
+	}
+	return s.Chunks.HasChunk(ref.Hash)
 }
 
 func (s *Server) HasChunks(ctx context.Context, batch *ChunkRefBatch) (*ChunkPresenceBatch, error) {
@@ -125,7 +132,7 @@ func (s *Server) HasChunks(ctx context.Context, batch *ChunkRefBatch) (*ChunkPre
 		if err := storage.ValidateChunkKey(r.Hash); err != nil {
 			return nil, fmt.Errorf("has chunks: %w", err)
 		}
-		ok, err := s.Chunks.HasChunk(r.Hash)
+		ok, err := s.chunkPresent(r)
 		if err != nil {
 			return nil, err
 		}

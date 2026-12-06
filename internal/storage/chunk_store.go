@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/anclavehq/hangar/internal/service/diskspace"
 )
@@ -60,6 +61,23 @@ func (LocalChunkStore) Exists(hash string) (bool, error) {
 		return false, nil
 	}
 	return false, err
+}
+
+func (LocalChunkStore) Touch(hash string) (bool, error) {
+	path, err := localChunkPath(hash)
+	if err != nil {
+		return false, err
+	}
+
+	now := time.Now()
+	err = os.Chtimes(path, now, now)
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, fmt.Errorf("touch chunk %s: %w", hash, err)
 }
 
 func (LocalChunkStore) Delete(hash string) error {

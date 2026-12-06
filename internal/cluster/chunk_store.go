@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
@@ -61,38 +62,43 @@ func (s *ClusteredChunkStore) ownersOrSelf(owners []NodeID) []NodeID {
 	return owners
 }
 
+// replicatedWriteQuorum is how many copies must be durable before a chunk write is acknowledged.
+// Only a cluster with a single placement node may acknowledge one copy: anywhere else a lone
+// copy would be lost with the next node failure.
+func (s *ClusteredChunkStore) replicatedWriteQuorum() int {
+	return max(1, min(chunkRF, s.cl.placementNodeCount()))
+}
+
+// erasureCodedWriteQuorum keeps one shard beyond the minimum needed to decode, the same rule as
+// the single-node drive set, so a single later failure cannot lose an acknowledged write.
+func (s *ClusteredChunkStore) erasureCodedWriteQuorum() int {
+	return min(s.ec.Data()+1, s.ec.Total())
+}
+
+type chunkPlacement struct {
+	owner   NodeID
+	key     string
+	payload []byte
+}
+
 func (s *ClusteredChunkStore) PutRaw(hash string, payload []byte) error {
 	if s.ec != nil {
 		return s.putErasureCoded(hash, payload)
 	}
 
 	owners := s.owners(hash)
-
-	stored := 0
-	var lastErr error
-	for _, id := range owners {
-		if id == s.cl.Self() {
-			if err := s.local.PutRaw(hash, payload); err != nil {
-				lastErr = err
-				continue
-			}
-			stored++
-			continue
-		}
-		if err := s.putRemote(id, hash, payload); err != nil {
-			lastErr = err
-			continue
-		}
-		stored++
+	required := s.replicatedWriteQuorum()
+	if len(owners) < required {
+		return quorumError(hash, len(owners), required, nil)
 	}
 
-	if stored == 0 {
-		if lastErr == nil {
-			lastErr = errors.New("no owners stored chunk")
-		}
-		return lastErr
+	placements := make([]chunkPlacement, len(owners))
+	for i, id := range owners {
+		placements[i] = chunkPlacement{owner: id, key: hash, payload: payload}
 	}
-	return nil
+
+	stored, err := s.putAll(placements)
+	return quorumError(hash, stored, required, err)
 }
 
 func (s *ClusteredChunkStore) putErasureCoded(hash string, payload []byte) error {
@@ -105,33 +111,159 @@ func (s *ClusteredChunkStore) putErasureCoded(hash string, payload []byte) error
 		return err
 	}
 
-	stored := 0
-	var lastErr error
-	for i, sh := range shards {
-		key := ec.ShardKey(hash, i)
-		owner := owners[i]
-		if owner == s.cl.Self() {
-			if err := s.local.PutRaw(key, sh); err != nil {
-				lastErr = err
-				continue
-			}
-			stored++
-			continue
-		}
-		if err := s.putRemote(owner, key, sh); err != nil {
-			lastErr = err
-			continue
-		}
-		stored++
+	placements := make([]chunkPlacement, len(shards))
+	for i, shard := range shards {
+		placements[i] = chunkPlacement{owner: owners[i], key: ec.ShardKey(hash, i), payload: shard}
 	}
 
-	if stored < s.ec.Data() {
-		if lastErr == nil {
-			lastErr = fmt.Errorf("cluster: ec stored only %d/%d shards", stored, s.ec.Total())
-		}
-		return lastErr
+	stored, err := s.putAll(placements)
+	return quorumError(hash, stored, s.erasureCodedWriteQuorum(), err)
+}
+
+func (s *ClusteredChunkStore) putAll(placements []chunkPlacement) (int, error) {
+	errs := make([]error, len(placements))
+	var wg sync.WaitGroup
+	for i, placement := range placements {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = s.putAt(placement.owner, placement.key, placement.payload)
+		}()
 	}
-	return nil
+	wg.Wait()
+
+	stored := 0
+	for _, err := range errs {
+		if err == nil {
+			stored++
+		}
+	}
+	return stored, errors.Join(errs...)
+}
+
+func (s *ClusteredChunkStore) putAt(id NodeID, key string, payload []byte) error {
+	if id == s.cl.Self() {
+		return s.local.PutRaw(key, payload)
+	}
+	return s.putRemote(id, key, payload)
+}
+
+func quorumError(hash string, stored, required int, cause error) error {
+	if stored >= required {
+		return nil
+	}
+	return errors.Join(fmt.Errorf("chunk %s: %w: %d copies stored, %d required", hash, storage.ErrDrivesUnavailable, stored, required), cause)
+}
+
+// Reuse brings a chunk that a writer deduplicated against back to its write quorum, rewriting
+// the copies or shards its owners lack, and refreshes the mtime of every copy it finds so the
+// chunk counts as recently written for garbage collection.
+func (s *ClusteredChunkStore) Reuse(hash string) error {
+	if s.ec != nil {
+		return s.reuseErasureCoded(hash)
+	}
+	return s.reuseReplicated(hash)
+}
+
+func (s *ClusteredChunkStore) reuseReplicated(hash string) error {
+	owners := s.replicatedOwners(hash)
+	required := s.replicatedWriteQuorum()
+	if len(owners) < required {
+		return quorumError(hash, len(owners), required, nil)
+	}
+
+	placements := make([]chunkPlacement, len(owners))
+	for i, id := range owners {
+		placements[i] = chunkPlacement{owner: id, key: hash}
+	}
+
+	return s.restoreQuorum(hash, placements, required, func(payload []byte) ([][]byte, error) {
+		bodies := make([][]byte, len(placements))
+		for i := range bodies {
+			bodies[i] = payload
+		}
+		return bodies, nil
+	})
+}
+
+func (s *ClusteredChunkStore) reuseErasureCoded(hash string) error {
+	owners := s.owners(hash)
+	if len(owners) < s.ec.Total() {
+		return fmt.Errorf("cluster: ec needs %d owners, have %d", s.ec.Total(), len(owners))
+	}
+
+	placements := make([]chunkPlacement, s.ec.Total())
+	for i := range placements {
+		placements[i] = chunkPlacement{owner: owners[i], key: ec.ShardKey(hash, i)}
+	}
+
+	return s.restoreQuorum(hash, placements, s.erasureCodedWriteQuorum(), s.ec.Encode)
+}
+
+// restoreQuorum rebuilds the missing pieces from the stored chunk, not from the writer's
+// payload: the same plaintext may have been stored sealed or compressed differently, and pieces
+// of two encodings never read back together.
+func (s *ClusteredChunkStore) restoreQuorum(hash string, placements []chunkPlacement, required int, pieces func(stored []byte) ([][]byte, error)) error {
+	present := s.touchAll(placements)
+
+	held := 0
+	for _, ok := range present {
+		if ok {
+			held++
+		}
+	}
+	if held >= required {
+		return nil
+	}
+
+	stored, err := s.readStored(hash)
+	if err != nil {
+		return err
+	}
+	bodies, err := pieces(stored)
+	if err != nil {
+		return fmt.Errorf("rebuild chunk %s: %w", hash, err)
+	}
+
+	var missing []chunkPlacement
+	for i, placement := range placements {
+		if !present[i] {
+			placement.payload = bodies[i]
+			missing = append(missing, placement)
+		}
+	}
+
+	written, err := s.putAll(missing)
+	return quorumError(hash, held+written, required, err)
+}
+
+func (s *ClusteredChunkStore) readStored(hash string) ([]byte, error) {
+	rc, err := s.OpenRaw(hash)
+	if err != nil {
+		return nil, fmt.Errorf("open stored chunk %s: %w", hash, err)
+	}
+	defer rc.Close()
+
+	stored, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read stored chunk %s: %w", hash, err)
+	}
+	return stored, nil
+}
+
+func (s *ClusteredChunkStore) touchAll(placements []chunkPlacement) []bool {
+	present := make([]bool, len(placements))
+	var wg sync.WaitGroup
+	for i, placement := range placements {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := s.touchAt(placement.owner, placement.key)
+			present[i] = err == nil && ok
+		}()
+	}
+	wg.Wait()
+	return present
 }
 
 func (s *ClusteredChunkStore) putRemote(id NodeID, hash string, payload []byte) error {
@@ -319,13 +451,24 @@ func (s *ClusteredChunkStore) existsAt(id NodeID, hash string) (bool, error) {
 	if id == s.cl.Self() {
 		return s.local.Exists(hash)
 	}
+	return s.presentAt(id, &rpc.ChunkRef{Hash: hash})
+}
+
+func (s *ClusteredChunkStore) touchAt(id NodeID, hash string) (bool, error) {
+	if id == s.cl.Self() {
+		return s.local.Touch(hash)
+	}
+	return s.presentAt(id, &rpc.ChunkRef{Hash: hash, Touch: true})
+}
+
+func (s *ClusteredChunkStore) presentAt(id NodeID, ref *rpc.ChunkRef) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), chunkRPCTimeout)
 	defer cancel()
 	cli, err := s.pool.Client(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	pres, err := cli.HasChunk(ctx, &rpc.ChunkRef{Hash: hash})
+	pres, err := cli.HasChunk(ctx, ref)
 	if err != nil {
 		return false, err
 	}

@@ -29,6 +29,7 @@ type ChunkHandler interface {
 	PutChunk(hash string, payload []byte) error
 	OpenChunk(hash string) (io.ReadCloser, error)
 	HasChunk(hash string) (bool, error)
+	TouchChunk(hash string) (bool, error)
 	DeleteChunkReplica(hash string) error
 }
 

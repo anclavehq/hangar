@@ -219,6 +219,9 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		if errors.Is(putErr, object.ErrQuotaExceeded) {
 			return writeError(c, fiber.StatusRequestEntityTooLarge, "EntityTooLarge", "Quota exceeded", "/"+bucketName+"/"+objectKey)
 		}
+		if drivesUnavailable(putErr) {
+			return writeError(c, fiber.StatusServiceUnavailable, "ServiceUnavailable", "Not enough drives are online to store the object.", "/"+bucketName+"/"+objectKey)
+		}
 		if ok, r := sseErrorResponse(c, putErr, "/"+bucketName+"/"+objectKey); ok {
 			return r
 		}

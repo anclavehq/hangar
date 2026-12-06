@@ -33,6 +33,7 @@ message Heartbeat {
 message ChunkRef {
   string hash      = 1;
   int32  shard_idx = 2;
+  bool   touch     = 3;
 }
 
 message ChunkPresence {

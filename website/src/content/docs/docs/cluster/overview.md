@@ -26,7 +26,9 @@ You choose one of two modes for object data when you create the cluster.
 
 Each chunk of object data is written to two nodes. When the layout has two or more zones, the two copies always land in different zones. A node's `capacity` acts as a relative weight: a node with twice the capacity receives about twice the data.
 
-A write succeeds as soon as one copy is stored. If the second node is down or unreachable, the [anti-entropy](#background-work) pass restores the missing copy later.
+A write succeeds once both copies are stored, written in parallel. When a node is marked down, its share of new chunks goes to the next node in line, so a cluster of three or more nodes keeps accepting uploads with one node down. A cluster of two nodes refuses uploads while one of them is down: the S3 API answers `503 ServiceUnavailable`, which S3 clients retry. A cluster of a single node keeps one copy.
+
+An upload whose chunk is already stored reuses it, and first writes the copies that chunk is missing. If two copies cannot be stored, the upload fails with `503` instead of relying on a single copy.
 
 ### Erasure coding
 
@@ -40,7 +42,7 @@ With `ec_data_shards = k` and `ec_parity_shards = m`, each chunk is split into `
 | 6 + 3 | 1.50× | 3 | 9 |
 | 8 + 4 | 1.50× | 4 | 12 |
 
-The layout must list at least `k + m` nodes before any upload succeeds. A write succeeds once at least `k` shards are stored, and a read needs `k` shards.
+The layout must list at least `k + m` nodes before any upload succeeds. A write succeeds once `k + 1` shards are stored (all `k + m` when `m` is 1), so one more failure cannot lose it, and a read needs `k` shards. Uploads therefore fail with `503 ServiceUnavailable` once more than `m - 1` of a chunk's nodes are down, while reads keep working with up to `m` nodes down. An upload that reuses a stored chunk first rewrites the shards it is missing.
 
 With zones, shards spread over distinct zones first. Losing a whole zone is safe when no zone holds more than `m` shards of a chunk. That holds when you have at least `k + m` zones, or when the layout has exactly `k + m` nodes and no zone has more than `m` of them.
 
@@ -72,7 +74,7 @@ Without TLS, cluster traffic is authenticated but not encrypted. Keep the cluste
 ## Limits
 
 - **Listing is per node.** `ListObjects` and `ListObjectsV2` return only the objects whose metadata the answering node holds. On a cluster of more than two nodes, a listing from one node misses objects stored elsewhere. `ListObjectVersions` asks every active node.
-- **Writes are acknowledged before full replication.** A replicated write returns after one copy is stored, and metadata returns after the primary stores it. Losing that node before the background copy completes loses the write.
+- **Metadata is acknowledged before replication.** Object data is acknowledged only once two copies, or `k + 1` shards, are stored, but the object's metadata returns after the primary stores it and reaches the secondary in the background. Losing the primary before that copy completes loses the object.
 - **No garbage collection.** Data of deleted or overwritten objects stays on disk. Plan disk space accordingly.
 - **Metadata catch-up is bounded.** A node that reconnects replays at most 1000 missed metadata writes per peer, and only those from the last 24 hours.
 - **Cluster-wide settings are copied on a best-effort basis.** A node that misses an update while it runs gets it at its next restart. A deletion it misses is not replayed: a node that is down when you delete an S3 key, an IAM user, group, policy or role, or revoke a session, keeps accepting it after it comes back. Its restart can also bring back an older copy of a record changed while it was down, such as an access key before an `access-key update` that narrowed it. After such a change, once the node is back, repeat the deletion or the update through that node's admin API.

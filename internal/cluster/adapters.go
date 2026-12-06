@@ -61,6 +61,10 @@ func (localChunkAdapter) HasChunk(hash string) (bool, error) {
 	return storage.LocalChunkStore{}.Exists(hash)
 }
 
+func (localChunkAdapter) TouchChunk(hash string) (bool, error) {
+	return storage.LocalChunkStore{}.Touch(hash)
+}
+
 func (localChunkAdapter) DeleteChunkReplica(hash string) error {
 	return storage.LocalChunkStore{}.Delete(hash)
 }

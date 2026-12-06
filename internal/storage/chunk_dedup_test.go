@@ -483,3 +483,40 @@ func TestRemoteSinkDedupsAndSeparatesCollisions(t *testing.T) {
 		t.Fatal("remote chunks do not read back their own content")
 	}
 }
+
+type quorumMemChunkStore struct {
+	*memChunkStore
+	reused   []string
+	reuseErr error
+}
+
+func (s *quorumMemChunkStore) Reuse(hash string) error {
+	s.reused = append(s.reused, hash)
+	return s.reuseErr
+}
+
+func TestRemoteSinkRestoresQuorumOnDedupHit(t *testing.T) {
+	testutil.SetupDB(t)
+	setupChunker(t, true)
+
+	store := &quorumMemChunkStore{memChunkStore: &memChunkStore{chunks: map[string][]byte{}}}
+	SetChunkStore(store)
+	t.Cleanup(func() { SetChunkStore(nil) })
+
+	plain := chunkTestPayload(t, payloadCompressible, 1024)
+	first := ingestChunks(t, plain, nil)
+	if len(store.reused) != 0 {
+		t.Fatalf("a fresh chunk was reused: %v", store.reused)
+	}
+
+	ingestChunks(t, plain, nil)
+	if len(store.reused) != 1 || store.reused[0] != first[0] {
+		t.Fatalf("reused=%v want [%s]", store.reused, first[0])
+	}
+
+	store.reuseErr = ErrDrivesUnavailable
+	_, _, _, err := ChunkAndHashOpts(bytes.NewReader(plain), config.ChunksPath(), nil)
+	if !errors.Is(err, ErrDrivesUnavailable) {
+		t.Fatalf("dedup onto a chunk below quorum: err=%v, want ErrDrivesUnavailable", err)
+	}
+}
