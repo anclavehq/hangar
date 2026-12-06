@@ -483,49 +483,53 @@ func runScenarioAntiEntropy() {
 	defer h.cleanup()
 	h.addNode("a", h.port(0), h.port(10), h.port(20), nil)
 	h.addNode("b", h.port(1), h.port(11), h.port(21), []string{fmt.Sprintf("127.0.0.1:%d", h.port(20))})
-	h.start("a")
-	h.waitReady("a", 5*time.Second)
-	h.start("b")
-	h.waitReady("b", 5*time.Second)
-	h.waitConverge("a", 2, 5*time.Second)
+	h.addNode("c", h.port(2), h.port(12), h.port(22), []string{fmt.Sprintf("127.0.0.1:%d", h.port(20))})
+	for _, id := range []string{"a", "b", "c"} {
+		h.start(id)
+		h.waitReady(id, 5*time.Second)
+	}
+	h.waitConverge("a", 3, 10*time.Second)
 
 	h.createBucket("a", "testbucket")
 	ak, sk := h.createS3Key("a")
 	time.Sleep(500 * time.Millisecond)
 
-	h.stop("b")
+	h.stop("c")
 	time.Sleep(1500 * time.Millisecond)
 
 	a := h.s3Client("a", ak, sk)
-	body := make([]byte, 100*1024)
-	_, _ = rand.Read(body)
-	if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String("ae/o1.bin"), Body: bytes.NewReader(body)}); err != nil {
-		log.Fatalf("put: %v", err)
+	for i := 0; i < 8; i++ {
+		body := make([]byte, 200*1024)
+		_, _ = rand.Read(body)
+		key := fmt.Sprintf("ae/o%d.bin", i)
+		if _, err := a.PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("testbucket"), Key: aws.String(key), Body: bytes.NewReader(body)}); err != nil {
+			log.Fatalf("put %s: %v", key, err)
+		}
 	}
 	chunksOnA := countChunksOnNode(h.nodes["a"].dataDir)
 	if chunksOnA == 0 {
 		log.Fatal("no chunks on A after put")
 	}
 
-	h.start("b")
-	h.waitReady("b", 5*time.Second)
-	h.waitConverge("a", 2, 10*time.Second)
+	h.start("c")
+	h.waitReady("c", 5*time.Second)
+	h.waitConverge("a", 3, 10*time.Second)
 	time.Sleep(20 * time.Second)
 
-	resp, err := http.Post(h.adminURL("b")+"/admin/cluster/anti-entropy/run", "application/json", nil)
+	resp, err := http.Post(h.adminURL("c")+"/admin/cluster/anti-entropy/run", "application/json", nil)
 	if err != nil {
-		log.Fatalf("trigger AE on b: %v", err)
+		log.Fatalf("trigger AE on c: %v", err)
 	}
 	respBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	fmt.Printf("AE result on b: %s\n", strings.TrimSpace(string(respBody)))
+	fmt.Printf("AE result on c: %s\n", strings.TrimSpace(string(respBody)))
 	time.Sleep(2 * time.Second)
 
-	chunksOnB := countChunksOnNode(h.nodes["b"].dataDir)
-	if chunksOnB == 0 {
-		log.Fatal("anti-entropy did not pull chunks to B")
+	chunksOnC := countChunksOnNode(h.nodes["c"].dataDir)
+	if chunksOnC == 0 {
+		log.Fatal("anti-entropy did not pull chunks to C")
 	}
-	fmt.Printf("ANTI-ENTROPY OK (A=%d, B=%d chunks after pull)\n", chunksOnA, chunksOnB)
+	fmt.Printf("ANTI-ENTROPY OK (A=%d, C=%d chunks after pull)\n", chunksOnA, chunksOnC)
 }
 
 func runScenarioAddRemove() {
@@ -1747,6 +1751,8 @@ func dispatchScenario(name string) {
 		runScenarioRollingRestart()
 	case "majority-kill":
 		runScenarioMajorityKill()
+	case "quorum-kill":
+		runScenarioQuorumKill()
 	case "sustained":
 		runScenarioSustainedTwoMin()
 	case "soak":
