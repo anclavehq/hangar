@@ -81,7 +81,11 @@ func (k signingKey) jwk() map[string]string {
 	case *rsa.PublicKey:
 		return map[string]string{"kty": "RSA", "kid": k.kid, "use": "sig", "n": b64(pub.N.Bytes()), "e": b64(big.NewInt(int64(pub.E)).Bytes())}
 	case *ecdsa.PublicKey:
-		return map[string]string{"kty": "EC", "kid": k.kid, "use": "sig", "crv": "P-256", "x": b64(pub.X.FillBytes(make([]byte, 32))), "y": b64(pub.Y.FillBytes(make([]byte, 32)))}
+		point, err := pub.Bytes()
+		if err != nil {
+			panic(err)
+		}
+		return map[string]string{"kty": "EC", "kid": k.kid, "use": "sig", "crv": "P-256", "x": b64(point[1:33]), "y": b64(point[33:])}
 	default:
 		return map[string]string{"kty": "OKP", "kid": k.kid, "use": "sig", "crv": "Ed25519", "x": b64(pub.(ed25519.PublicKey))}
 	}
