@@ -22,10 +22,13 @@ type fakePeer struct {
 	id   NodeID
 	addr string
 
-	mu      sync.Mutex
-	chunks  map[string][]byte
-	layouts map[uint64]*Layout
-	current uint64
+	mu        sync.Mutex
+	chunks    map[string][]byte
+	chunkPuts []string
+	layouts   map[uint64]*Layout
+	current   uint64
+	kvOps     []*rpc.KVOp
+	kvGate    chan struct{}
 }
 
 func startFakePeer(t *testing.T, id NodeID, secret []byte) *fakePeer {
@@ -66,6 +69,7 @@ func (p *fakePeer) PutChunk(hash string, payload []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.chunks[hash] = append([]byte(nil), payload...)
+	p.chunkPuts = append(p.chunkPuts, hash)
 	return nil
 }
 
@@ -93,6 +97,12 @@ func (p *fakePeer) DeleteChunkReplica(hash string) error {
 	return nil
 }
 
+func (p *fakePeer) receivedChunkPuts() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.chunkPuts...)
+}
+
 func (p *fakePeer) chunk(hash string) ([]byte, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,7 +120,26 @@ func (p *fakePeer) GetLayout(version uint64) ([]byte, error) {
 	return json.Marshal(l)
 }
 
-func (p *fakePeer) ReplicateKV(*rpc.KVOp) error { return nil }
+func (p *fakePeer) ReplicateKV(op *rpc.KVOp) error {
+	p.mu.Lock()
+	gate := p.kvGate
+	p.mu.Unlock()
+
+	if gate != nil {
+		<-gate
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.kvOps = append(p.kvOps, op)
+	return nil
+}
+
+func (p *fakePeer) receivedKVOps() []*rpc.KVOp {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]*rpc.KVOp(nil), p.kvOps...)
+}
 
 func (p *fakePeer) BulkSync(_ [][]byte, fn func(key, value []byte) bool) error {
 	p.mu.Lock()

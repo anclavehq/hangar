@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/phuslu/log"
+
 	"github.com/anclavehq/hangar/internal/api/rpc"
 	"github.com/anclavehq/hangar/internal/database"
 )
@@ -44,13 +46,34 @@ func isReplicated(key []byte) bool {
 	return false
 }
 
+const (
+	kvReplicationQueueSize   = 65536
+	kvReplicationTimeout     = 5 * time.Second
+	kvReplicationIdleTimeout = 30 * time.Second
+)
+
+// Each peer gets one FIFO queue drained by a single worker, so ops reach a
+// peer in commit order and a slow peer never blocks the database write path.
+// A full queue drops the op with a warning: the full copy a node pulls when it
+// starts is the repair path for records it missed.
 type kvReplicator struct {
 	cl   *Cluster
 	pool *ConnPool
+
+	mu      sync.Mutex
+	senders map[NodeID]*kvPeerSender
+}
+
+type kvPeerSender struct {
+	peer     NodeID
+	queue    chan *rpc.KVOp
+	running  bool
+	dropping bool
+	dropped  uint64
 }
 
 func newKVReplicator(cl *Cluster, pool *ConnPool) *kvReplicator {
-	return &kvReplicator{cl: cl, pool: pool}
+	return &kvReplicator{cl: cl, pool: pool, senders: map[NodeID]*kvPeerSender{}}
 }
 
 func (r *kvReplicator) OnPut(key, value []byte) {
@@ -59,7 +82,7 @@ func (r *kvReplicator) OnPut(key, value []byte) {
 	}
 	keyCopy := append([]byte(nil), key...)
 	valCopy := append([]byte(nil), value...)
-	go r.fanout(&rpc.KVOp{Op: "put", Key: keyCopy, Value: valCopy})
+	r.enqueue(&rpc.KVOp{Op: "put", Key: keyCopy, Value: valCopy})
 }
 
 func (r *kvReplicator) OnDelete(key []byte) {
@@ -67,29 +90,76 @@ func (r *kvReplicator) OnDelete(key []byte) {
 		return
 	}
 	keyCopy := append([]byte(nil), key...)
-	go r.fanout(&rpc.KVOp{Op: "del", Key: keyCopy})
+	r.enqueue(&rpc.KVOp{Op: "del", Key: keyCopy})
 }
 
-func (r *kvReplicator) fanout(op *rpc.KVOp) {
+func (r *kvReplicator) enqueue(op *rpc.KVOp) {
 	view := r.cl.View()
-	var wg sync.WaitGroup
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	for id, ns := range view.Nodes {
 		if id == r.cl.Self() || ns.Status != StatusActive {
 			continue
 		}
-		wg.Add(1)
-		go func(id NodeID) {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			cli, err := r.pool.Client(ctx, id)
-			if err != nil {
+
+		sender, ok := r.senders[id]
+		if !ok {
+			sender = &kvPeerSender{peer: id, queue: make(chan *rpc.KVOp, kvReplicationQueueSize)}
+			r.senders[id] = sender
+		}
+
+		select {
+		case sender.queue <- op:
+			sender.dropping = false
+		default:
+			sender.dropped++
+			if !sender.dropping {
+				sender.dropping = true
+				log.Warn().Str("peer", string(id)).Uint64("dropped", sender.dropped).Msg("Metadata replication queue is full; dropping records until the peer catches up")
+			}
+			continue
+		}
+
+		if !sender.running {
+			sender.running = true
+			go r.drain(sender)
+		}
+	}
+}
+
+func (r *kvReplicator) drain(sender *kvPeerSender) {
+	idle := time.NewTimer(kvReplicationIdleTimeout)
+	defer idle.Stop()
+
+	for {
+		select {
+		case op := <-sender.queue:
+			r.send(sender.peer, op)
+			idle.Reset(kvReplicationIdleTimeout)
+		case <-idle.C:
+			r.mu.Lock()
+			if len(sender.queue) == 0 {
+				sender.running = false
+				r.mu.Unlock()
 				return
 			}
-			_, _ = cli.ReplicateKV(ctx, op)
-		}(id)
+			r.mu.Unlock()
+			idle.Reset(kvReplicationIdleTimeout)
+		}
 	}
-	wg.Wait()
+}
+
+func (r *kvReplicator) send(peer NodeID, op *rpc.KVOp) {
+	ctx, cancel := context.WithTimeout(context.Background(), kvReplicationTimeout)
+	defer cancel()
+
+	cli, err := r.pool.Client(ctx, peer)
+	if err != nil {
+		return
+	}
+	_, _ = cli.ReplicateKV(ctx, op)
 }
 
 type localKVHandler struct{}
