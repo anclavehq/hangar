@@ -170,3 +170,60 @@ func chunkOwnedByPeersOnly(t *testing.T, rt *Runtime) (string, []byte) {
 	t.Fatal("no chunk found outside the local node's ownership")
 	return "", nil
 }
+
+func TestRunAntiEntropyDrainingNodeKeepsAChunkWhileTooFewOwnersAreAlive(t *testing.T) {
+	tests := []struct {
+		name          string
+		downOwner     bool
+		wantLocalKept bool
+	}{
+		{name: "second owner down keeps the draining copy", downOwner: true, wantLocalKept: true},
+		{name: "single remaining owner takes the draining copy", downOwner: false, wantLocalKept: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := testSecret(0x18)
+			rt := startTestRuntime(t, "self", secret)
+			holder := startFakePeer(t, "peer-a", secret)
+
+			nodes := []LayoutNode{
+				{ID: "self", Addr: rt.Addr(), Status: StatusDraining},
+				{ID: holder.id, Addr: holder.addr},
+			}
+			if tt.downOwner {
+				nodes = append(nodes, LayoutNode{ID: "peer-b", Addr: freeAddrRuntime(t)})
+			}
+			if err := rt.Cluster.AdoptLayout(signedLayout(secret, 2, nodes...)); err != nil {
+				t.Fatalf("adopt layout: %v", err)
+			}
+			markPeersActive(rt, holder)
+
+			hash, payload := v3ChunkPayload([]byte("chunk held by a draining node and one owner"))
+			if err := holder.PutChunk(hash, payload); err != nil {
+				t.Fatalf("seed holder: %v", err)
+			}
+			if err := (storage.LocalChunkStore{}).PutRaw(hash, payload); err != nil {
+				t.Fatalf("seed local copy: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			stats, err := rt.RunAntiEntropy(ctx)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+
+			kept, err := (storage.LocalChunkStore{}).Exists(hash)
+			if err != nil {
+				t.Fatalf("exists: %v", err)
+			}
+			if kept != tt.wantLocalKept {
+				t.Fatalf("local copy kept=%v want %v (stats %+v)", kept, tt.wantLocalKept, stats)
+			}
+			if tt.wantLocalKept && stats.Errors == 0 {
+				t.Fatal("kept copy not counted as an error")
+			}
+		})
+	}
+}

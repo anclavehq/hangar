@@ -130,6 +130,10 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 				stats.Errors++
 			}
 		case !selfOwner && existsLocal:
+			if len(owners) < min(chunkRF, r.Cluster.placementNodeCount()) {
+				stats.Errors++
+				continue
+			}
 			if !r.handOffChunkToOwners(ctx, hash, owners) {
 				stats.Errors++
 				continue
@@ -264,8 +268,10 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 
 func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, stats *AntiEntropyStats) {
 	var local storage.LocalChunkStore
+	view := r.Cluster.View()
 
-	if r.countPlacedShards(ctx, hash, owners, enc) == enc.Total() {
+	missing := r.missingShards(ctx, hash, owners, view, enc)
+	if len(missing) == 0 {
 		r.dropWholeChunk(hash, stats)
 		return
 	}
@@ -277,7 +283,7 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 	}
 
 	placed := true
-	for i := 0; i < enc.Total(); i++ {
+	for _, i := range missing {
 		key := ec.ShardKey(hash, i)
 
 		if owners[i] == r.Cluster.Self() {
@@ -290,7 +296,7 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 			continue
 		}
 
-		if !r.pushShardTo(ctx, owners[i], key, shards[i]) {
+		if view.Nodes[owners[i]].Status != StatusActive || !r.pushShardTo(ctx, owners[i], key, shards[i]) {
 			placed = false
 			stats.Errors++
 			continue
@@ -303,25 +309,25 @@ func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, ow
 	}
 }
 
-func (r *Runtime) countPlacedShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder) int {
+func (r *Runtime) missingShards(ctx context.Context, hash string, owners []NodeID, view View, enc *ec.Encoder) []int {
 	var local storage.LocalChunkStore
 
-	placed := 0
+	var missing []int
 	for i := 0; i < enc.Total(); i++ {
 		key := ec.ShardKey(hash, i)
 
 		if owners[i] == r.Cluster.Self() {
-			if ok, err := local.Exists(key); err == nil && ok {
-				placed++
+			if ok, err := local.Exists(key); err != nil || !ok {
+				missing = append(missing, i)
 			}
 			continue
 		}
 
-		if r.verifyChunkOnOwners(ctx, key, []NodeID{owners[i]}) {
-			placed++
+		if view.Nodes[owners[i]].Status != StatusActive || !r.verifyChunkOnOwners(ctx, key, []NodeID{owners[i]}) {
+			missing = append(missing, i)
 		}
 	}
-	return placed
+	return missing
 }
 
 func (r *Runtime) dropWholeChunk(hash string, stats *AntiEntropyStats) {

@@ -365,3 +365,57 @@ func TestRunAntiEntropyECModeKeepsWholeChunkUntilParityIsPlaced(t *testing.T) {
 		t.Fatal("whole chunk dropped while a shard owner had not received its shard")
 	}
 }
+
+func TestRunAntiEntropyECModePushesOnlyMissingShardsToAliveOwners(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+	alive := startFakePeer(t, "peer-a", rt.Cluster.Secret())
+	down := startFakePeer(t, "peer-b", rt.Cluster.Secret())
+
+	nodes := []LayoutNode{
+		{ID: "self", Addr: rt.Addr(), Capacity: 1000},
+		{ID: alive.id, Addr: alive.addr, Capacity: 1000},
+		{ID: down.id, Addr: down.addr, Capacity: 1000},
+	}
+	rt.Cluster.mu.Lock()
+	rt.Cluster.layout = &Layout{Version: 99, Nodes: nodes}
+	rt.Cluster.layoutV = 99
+	rt.Cluster.view.Nodes[alive.id] = NodeState{ID: alive.id, Addr: alive.addr, Status: StatusActive, LastSeen: time.Now()}
+	rt.Cluster.view.Nodes[down.id] = NodeState{ID: down.id, Addr: down.addr, Status: StatusDown}
+	rt.Cluster.mu.Unlock()
+
+	hash, payload := v3ChunkPayload([]byte("whole chunk whose shard owner is gone for good"))
+	owners := rt.Cluster.ChunkOwnersStable(hash, 3)
+	aliveShard := slices.Index(owners, alive.id)
+	selfShard := slices.Index(owners, rt.Cluster.Self())
+
+	var local storage.LocalChunkStore
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed whole chunk: %v", err)
+	}
+
+	for pass := 1; pass <= 2; pass++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stats, err := rt.RunAntiEntropy(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+
+		if pass == 2 && stats.Reconstructed != 0 {
+			t.Fatalf("pass 2 rewrote %d shards already placed", stats.Reconstructed)
+		}
+		if ok, _ := local.Exists(hash); !ok {
+			t.Fatalf("pass %d dropped the whole chunk while a shard owner is down", pass)
+		}
+	}
+
+	if ok, _ := local.Exists(ec.ShardKey(hash, selfShard)); !ok {
+		t.Fatalf("own shard %d not written", selfShard)
+	}
+	if got := alive.receivedChunkPuts(); !slices.Equal(got, []string{ec.ShardKey(hash, aliveShard)}) {
+		t.Fatalf("alive owner received pushes %v, want only shard %d once", got, aliveShard)
+	}
+	if got := down.receivedChunkPuts(); len(got) != 0 {
+		t.Fatalf("down owner received pushes %v", got)
+	}
+}
