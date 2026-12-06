@@ -13,7 +13,7 @@ require (
 	github.com/phuslu/log v1.0.138
 	github.com/prometheus/client_golang v1.25.0
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.9
+	github.com/spf13/pflag v1.1.0
 	github.com/valyala/fasthttp v1.81.0
 	github.com/zeebo/blake3 v0.2.4
 	github.com/zeebo/xxh3 v1.1.0
@@ -21,7 +21,7 @@ require (
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/protobuf v1.36.12
-	storj.io/drpc v1.1.0
+	storj.io/drpc v1.1.1
 )
 
 require (
