@@ -5,6 +5,12 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## v0.17.1 (unreleased)
+
+### Fixed
+
+- Cluster anti-entropy no longer leaves a chunk with a single copy: a node that holds a chunk it does not own first sends it to every owner that lacks it, and deletes its copy only once all owners have it. With erasure coding, a chunk written before erasure coding is kept whole until every shard, parity included, is placed.
+
 ## v0.17.0 (2026-12-06)
 
 This release removes the names 0.16 deprecated and refuses ambiguous S3 requests: follow [Upgrading to 0.17](/docs/deploy/upgrade-0-17/) before you upgrade.

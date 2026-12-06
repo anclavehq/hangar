@@ -130,10 +130,15 @@ func (r *Runtime) RunAntiEntropy(ctx context.Context) (stats AntiEntropyStats, e
 				stats.Errors++
 			}
 		case !selfOwner && existsLocal:
-			if r.verifyChunkOnOwners(ctx, hash, owners) {
-				_ = (storage.LocalChunkStore{}).Delete(hash)
-				stats.Deleted++
+			if !r.handOffChunkToOwners(ctx, hash, owners) {
+				stats.Errors++
+				continue
 			}
+			if err := (storage.LocalChunkStore{}).Delete(hash); err != nil {
+				stats.Errors++
+				continue
+			}
+			stats.Deleted++
 		}
 	}
 
@@ -260,7 +265,7 @@ func (r *Runtime) antiEntropyECChunk(ctx context.Context, hash string, enc *ec.E
 func (r *Runtime) convertWholeChunkToShards(ctx context.Context, hash string, owners []NodeID, enc *ec.Encoder, stats *AntiEntropyStats) {
 	var local storage.LocalChunkStore
 
-	if r.countPlacedShards(ctx, hash, owners, enc) >= enc.Data() {
+	if r.countPlacedShards(ctx, hash, owners, enc) == enc.Total() {
 		r.dropWholeChunk(hash, stats)
 		return
 	}
@@ -328,19 +333,9 @@ func (r *Runtime) dropWholeChunk(hash string, stats *AntiEntropyStats) {
 }
 
 func encodeLocalWholeChunk(hash string, enc *ec.Encoder) ([][]byte, error) {
-	rc, err := (storage.LocalChunkStore{}).OpenRaw(hash)
+	payload, err := readVerifiedLocalChunk(hash)
 	if err != nil {
 		return nil, err
-	}
-	defer rc.Close()
-
-	payload, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, fmt.Errorf("read whole chunk %s: %w", hash, err)
-	}
-
-	if !storage.VerifyStoredChunk(hash, payload) {
-		return nil, fmt.Errorf("whole chunk %s fails its integrity check", hash)
 	}
 
 	return enc.Encode(payload)
@@ -472,6 +467,48 @@ func (r *Runtime) pullChunkFromOwners(ctx context.Context, hash string, owners [
 		return true
 	}
 	return false
+}
+
+func (r *Runtime) handOffChunkToOwners(ctx context.Context, hash string, owners []NodeID) bool {
+	var payload []byte
+	for _, owner := range owners {
+		if owner == r.Cluster.Self() {
+			continue
+		}
+		if r.verifyChunkOnOwners(ctx, hash, []NodeID{owner}) {
+			continue
+		}
+
+		if payload == nil {
+			data, err := readVerifiedLocalChunk(hash)
+			if err != nil {
+				return false
+			}
+			payload = data
+		}
+		if !r.pushShardTo(ctx, owner, hash, payload) {
+			return false
+		}
+	}
+	return true
+}
+
+func readVerifiedLocalChunk(hash string) ([]byte, error) {
+	rc, err := (storage.LocalChunkStore{}).OpenRaw(hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+
+	payload, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read chunk %s: %w", hash, err)
+	}
+
+	if !storage.VerifyStoredChunk(hash, payload) {
+		return nil, fmt.Errorf("chunk %s fails its integrity check", hash)
+	}
+	return payload, nil
 }
 
 func (r *Runtime) verifyChunkOnOwners(ctx context.Context, hash string, owners []NodeID) bool {

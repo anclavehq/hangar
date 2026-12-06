@@ -56,7 +56,7 @@ Buckets, S3 keys, the SSE-S3 keyring, bucket configuration (encryption, Object L
 
 ## Background work
 
-- **Anti-entropy** runs on every node every hour. It copies back missing replicas, rebuilds missing erasure-coded shards from the surviving ones, and removes copies a node no longer owns once the owner holds them. A layout change starts a pass right away. You can also start one by hand.
+- **Anti-entropy** runs on every node every hour. It copies back missing replicas, rebuilds missing erasure-coded shards from the surviving ones, and removes copies a node no longer owns once every owner holds them. A layout change starts a pass right away. You can also start one by hand.
 - **Deep-scrub** checks erasure-coded data for silent corruption and repairs it. It runs only when you start it.
 - **Scheduled scrub and lifecycle** run on one node only: the active node with the lowest node id. When it goes down, the next one takes over at its next tick.
 - **Garbage collection** does not run in cluster mode. See [Limits](#limits).

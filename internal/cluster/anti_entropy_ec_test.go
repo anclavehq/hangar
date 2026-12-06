@@ -312,3 +312,56 @@ func TestRunAntiEntropyECModeNeverSpreadsACorruptWholeChunk(t *testing.T) {
 		t.Fatal("corrupt whole chunk was deleted instead of being left for scrub")
 	}
 }
+
+func TestRunAntiEntropyECModeKeepsWholeChunkUntilParityIsPlaced(t *testing.T) {
+	rt := setupSingleECRuntime(t, 2, 1)
+	holder := startFakePeer(t, "peer-a", rt.Cluster.Secret())
+
+	addrs := map[NodeID]string{"self": rt.Addr(), holder.id: holder.addr, "peer-b": freeAddrRuntime(t)}
+	nodes := make([]LayoutNode, 0, len(addrs))
+	now := time.Now()
+	rt.Cluster.mu.Lock()
+	for id, addr := range addrs {
+		nodes = append(nodes, LayoutNode{ID: id, Addr: addr, Capacity: 1000})
+		rt.Cluster.view.Nodes[id] = NodeState{ID: id, Addr: addr, Status: StatusActive, LastSeen: now}
+	}
+	rt.Cluster.layout = &Layout{Version: 99, Nodes: nodes}
+	rt.Cluster.layoutV = 99
+	rt.Cluster.mu.Unlock()
+
+	hash, payload := v3ChunkPayload([]byte("whole chunk whose parity owner is down"))
+	enc, err := ec.NewEncoder(2, 1)
+	if err != nil {
+		t.Fatalf("encoder: %v", err)
+	}
+	shards, err := enc.Encode(payload)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+
+	var local storage.LocalChunkStore
+	for i, owner := range rt.Cluster.ChunkOwnersStable(hash, 3) {
+		switch owner {
+		case rt.Cluster.Self():
+			err = local.PutRaw(ec.ShardKey(hash, i), shards[i])
+		case holder.id:
+			err = holder.PutChunk(ec.ShardKey(hash, i), shards[i])
+		}
+		if err != nil {
+			t.Fatalf("place shard %d: %v", i, err)
+		}
+	}
+	if err := local.PutRaw(hash, payload); err != nil {
+		t.Fatalf("seed whole chunk: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := rt.RunAntiEntropy(ctx); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if ok, _ := local.Exists(hash); !ok {
+		t.Fatal("whole chunk dropped while a shard owner had not received its shard")
+	}
+}
