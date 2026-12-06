@@ -196,9 +196,10 @@ func adoptReplicatedLayoutPointer(op *rpc.KVOp) error {
 		return fmt.Errorf("%w: current layout pointer of %d bytes", ErrLayoutInvalid, len(op.Value))
 	}
 
-	ctx, cancel := context.WithTimeout(rt.ctx, layoutFetchTimeout)
-	defer cancel()
-	return rt.catchUpLayout(ctx, version, rt.Cluster.View().AliveIDs())
+	if version > rt.Cluster.LayoutVersion() {
+		rt.catchUpLayoutInBackground(version, rt.Cluster.View().AliveIDs())
+	}
+	return nil
 }
 
 func (localKVHandler) BulkSync(prefixes [][]byte, fn func(key, value []byte) bool) error {

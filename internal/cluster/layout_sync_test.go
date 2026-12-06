@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
@@ -90,9 +91,67 @@ func TestReplicatedLayoutPointer(t *testing.T) {
 				t.Fatalf("replicate pointer: %v", err)
 			}
 
+			waitFor(t, 5*time.Second, "replicated layout pointer adopted", func() bool {
+				return rt.Cluster.LayoutVersion() == tt.want
+			})
 			assertLayoutVersion(t, rt, tt.want)
 		})
 	}
+}
+
+func TestReplicatedLayoutPointerAcknowledgesBeforeTheBodyArrives(t *testing.T) {
+	secret := testSecret(0x25)
+	rt := startTestRuntime(t, "self", secret)
+
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+
+	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr()}, {ID: "silent", Addr: silent.Addr().String()}}
+	if err := rt.Cluster.AdoptLayout(signedLayout(secret, 3, nodes...)); err != nil {
+		t.Fatalf("adopt v3: %v", err)
+	}
+	now := time.Now()
+	rt.Cluster.mu.Lock()
+	rt.Cluster.view.Upsert(NodeState{ID: "silent", Addr: silent.Addr().String(), Status: StatusActive, LastSeen: now})
+	rt.Cluster.mu.Unlock()
+
+	started := time.Now()
+	if err := (localKVHandler{}).ReplicateKV(&rpc.KVOp{Op: "put", Key: []byte(layoutCurrentKey), Value: layoutPointer(4)}); err != nil {
+		t.Fatalf("replicate pointer: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("pointer acknowledged after %v, while its body was still being fetched", elapsed)
+	}
+}
+
+func TestCatchUpLayoutReplacesAnInvalidLocalRecordFromAPeer(t *testing.T) {
+	secret := testSecret(0x26)
+	rt := startTestRuntime(t, "self", secret)
+	peer := startFakePeer(t, "peer", secret)
+	nodes := []LayoutNode{{ID: "self", Addr: rt.Addr()}, {ID: peer.id, Addr: peer.addr}}
+
+	if err := rt.Cluster.AdoptLayout(signedLayout(secret, 1, nodes...)); err != nil {
+		t.Fatalf("adopt v1: %v", err)
+	}
+	peer.holdLayout(signedLayout(secret, 2, nodes...), true)
+
+	forged, err := json.Marshal(signedLayout(testSecret(0x99), 2, nodes...))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := database.LocalStore().PutSilent(layoutKey(2), forged); err != nil {
+		t.Fatalf("store invalid record: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rt.catchUpLayout(ctx, 2, []NodeID{peer.id}); err != nil {
+		t.Fatalf("catch up: %v", err)
+	}
+	assertLayoutVersion(t, rt, 2)
 }
 
 func TestHeartbeatAheadPullsLayoutFromPeer(t *testing.T) {
