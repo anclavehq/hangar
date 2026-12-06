@@ -5,7 +5,7 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
-## v0.17.0 (unreleased)
+## v0.17.0 (2026-12-06)
 
 This release removes the names 0.16 deprecated and refuses ambiguous S3 requests: follow [Upgrading to 0.17](/docs/deploy/upgrade-0-17/) before you upgrade.
 

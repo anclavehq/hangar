@@ -3,7 +3,7 @@ title: Upgrading to 0.17
 description: Move a Hangar 0.16 server to 0.17 - removed configuration names and commands, ambiguous S3 requests now refused, and what a downgrade keeps.
 ---
 
-This page takes a server running 0.16 to 0.17. Version 0.17 removes the configuration names and commands that 0.16 still accepted with a warning, and refuses a kind of S3 request no client sends. Everything else is additive: users, groups, roles and STS are off until you create them or set `[sts] enabled = true`. The full list of changes is in the [changelog](/docs/project/changelog/#v0170-unreleased).
+This page takes a server running 0.16 to 0.17. Version 0.17 removes the configuration names and commands that 0.16 still accepted with a warning, and refuses a kind of S3 request no client sends. Everything else is additive: users, groups, roles and STS are off until you create them or set `[sts] enabled = true`. The full list of changes is in the [changelog](/docs/project/changelog/#v0170-2026-12-06).
 
 If your 0.16 server starts without a deprecation warning and your scripts print no deprecation notice, the only change left is the [S3 request check](#what-changes-for-s3-clients), which standard clients never hit: replace the binary or the image and restart.
 

@@ -116,7 +116,7 @@ See [Configuration](/docs/configure/configuration/) for every key.
 
 ### Upgrading from an older image
 
-Older images kept data in `/data/data`. The server now refuses to start on such a volume with an error that names the directory, rather than open an empty one. Either set `HANGAR_DATA_DIRECTORY=/data/data`, or stop the container and move the contents of `/data/data` up one level. A `config.toml` written by an older first start still loads; run `hangar config check` to see the deprecated keys it uses. For every other change between 0.15 and 0.16, follow [Upgrading to 0.16](/docs/deploy/upgrade/).
+Older images kept data in `/data/data`. The server now refuses to start on such a volume with an error that names the directory, rather than open an empty one. Either set `HANGAR_DATA_DIRECTORY=/data/data`, or stop the container and move the contents of `/data/data` up one level. A `config.toml` written by an older first start still loads; run `hangar config check` to see the removed keys it still sets. For the other changes, follow [Upgrading to 0.16](/docs/deploy/upgrade/), then [Upgrading to 0.17](/docs/deploy/upgrade-0-17/).
 
 ## 5. Create a bucket
 
