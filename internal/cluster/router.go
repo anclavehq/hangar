@@ -67,6 +67,23 @@ func (c *Cluster) aliveLayoutNodes() []Node {
 	return out
 }
 
+func (c *Cluster) placementNodeCount() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	if c.layout == nil || len(c.layout.Nodes) == 0 {
+		return len(c.view.Nodes)
+	}
+
+	count := 0
+	for _, n := range c.layout.Nodes {
+		if n.Status != StatusDraining {
+			count++
+		}
+	}
+	return count
+}
+
 func (c *Cluster) BucketPrimary(bucket string) NodeID {
 	nodes := c.aliveLayoutNodes()
 	if len(nodes) == 0 {
