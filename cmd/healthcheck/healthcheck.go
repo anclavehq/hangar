@@ -81,7 +81,7 @@ func probeClient() *http.Client {
 		Transport: &http.Transport{
 			Proxy:             nil,
 			DisableKeepAlives: true,
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // probes the local /healthz without credentials; the certificate names the public host, not the loopback address
 		},
 	}
 }

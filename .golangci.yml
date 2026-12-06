@@ -7,7 +7,16 @@ linters:
     - staticcheck
     - ineffassign
     - unused
+    - gosec
   settings:
+    gosec:
+      includes:
+        - G110
+        - G112
+        - G114
+        - G204
+        - G402
+        - G404
     staticcheck:
       checks:
         - all
@@ -16,6 +25,9 @@ linters:
         - "-S1001"
   exclusions:
     rules:
+      - path: (_test\.go$|^tools/)
+        linters:
+          - gosec
       - path: _test\.go
         linters:
           - staticcheck
