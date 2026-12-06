@@ -2,7 +2,6 @@ package oidc
 
 import (
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -118,10 +117,11 @@ func (e jwkEntry) ecKey() (*ecdsa.PublicKey, error) {
 	}
 
 	uncompressed := append(append([]byte{4}, x...), y...)
-	if _, err := ecdh.P256().NewPublicKey(uncompressed); err != nil {
+	key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), uncompressed)
+	if err != nil {
 		return nil, fmt.Errorf("point is not on the curve: %w", err)
 	}
-	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, nil
+	return key, nil
 }
 
 func (e jwkEntry) okpKey() (ed25519.PublicKey, error) {
