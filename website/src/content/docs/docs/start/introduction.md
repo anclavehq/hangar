@@ -36,7 +36,7 @@ Objects are only served by the S3 API. The admin API manages the server and stay
 
 - You need multi-node durability for production data today. [Cluster mode](/docs/cluster/overview/) is Beta.
 - You need SSE-KMS backed by AWS KMS, or ACLs. Hangar does not implement them; its SSE-KMS keys live in the built-in KMS, Vault Transit or MinIO KES.
-- You need users, groups or IAM-style policies. Access is controlled by S3 keys with a fixed set of permissions.
+- You manage users through the AWS IAM API or tools built on it. Hangar has [users, groups and identity policies](/docs/operate/iam/) and [STS](/docs/operate/sts/), managed through the `hangar` CLI and the admin API instead.
 - You need a web console. Hangar is managed through the `hangar` CLI and the admin API.
 
 Check [S3 compatibility](/docs/reference/s3-compatibility/) for the exact list of supported operations.
