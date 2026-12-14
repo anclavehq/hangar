@@ -5,7 +5,7 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
-## Unreleased
+## v0.18.1 (2026-12-14)
 
 ### Fixes
 
