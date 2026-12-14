@@ -5,6 +5,12 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## Unreleased
+
+### Fixes
+
+- Under a sustained mix of small uploads and reads, uploads no longer stop for several seconds at a time while the metadata store writes its in-memory buffer to disk. The buffer now takes 1/16 of the Go memory limit, from 4 MiB to 32 MiB, split between the metadata copies of a drive set, and 32 MiB with no limit. It used to be 4 MiB. See [Memory](/docs/configure/configuration/#memory).
+
 ## v0.18.0 (2026-12-06)
 
 ### Breaking

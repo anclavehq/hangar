@@ -162,6 +162,32 @@ func TestBlockCacheSize(t *testing.T) {
 	}
 }
 
+func TestMemTableSize(t *testing.T) {
+	tests := []struct {
+		name        string
+		memoryLimit int64
+		copies      int
+		want        uint64
+	}{
+		{name: "unlimited", memoryLimit: math.MaxInt64, copies: 1, want: maxMemTableBytes},
+		{name: "unset", memoryLimit: 0, copies: 1, want: maxMemTableBytes},
+		{name: "unlimited mirror keeps the cap per copy", memoryLimit: math.MaxInt64, copies: 3, want: maxMemTableBytes},
+		{name: "512 MiB limit reaches the cap", memoryLimit: 512 << 20, copies: 1, want: maxMemTableBytes},
+		{name: "512 MiB container soft limit", memoryLimit: 384 << 20, copies: 1, want: 24 << 20},
+		{name: "mirror splits the limit between copies", memoryLimit: 384 << 20, copies: 3, want: 8 << 20},
+		{name: "tiny limit floors", memoryLimit: 32 << 20, copies: 1, want: minMemTableBytes},
+		{name: "large limit caps", memoryLimit: 64 << 30, copies: 1, want: maxMemTableBytes},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := memTableSize(tc.memoryLimit, tc.copies); got != tc.want {
+				t.Fatalf("memTableSize(%d, %d) = %d, want %d", tc.memoryLimit, tc.copies, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckpointHoldsUnsyncedWrites(t *testing.T) {
 	tests := []struct {
 		name string

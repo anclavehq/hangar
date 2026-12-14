@@ -262,7 +262,7 @@ func (m *mirror) resyncOnce(ctx context.Context, c *mirrorCopy) error {
 	m.capture = capture
 	m.commitMu.Unlock()
 
-	cp, err := installCheckpoint(source, m.drives.DriveRoot(c.drive), m.cacheBytes)
+	cp, err := installCheckpoint(source, m.drives.DriveRoot(c.drive), m.memory)
 	if err != nil {
 		m.stopCapture(capture)
 		return err

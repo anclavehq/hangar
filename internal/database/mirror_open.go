@@ -105,7 +105,7 @@ func (m *mirror) openCopies() error {
 }
 
 func (m *mirror) openVerified(dir string) (*metaCopy, uint64, error) {
-	cp, err := openCopy(dir, m.cacheBytes)
+	cp, err := openCopy(dir, m.memory)
 	if err != nil {
 		return nil, 0, fmt.Errorf("open metadata copy %s: %w", dir, err)
 	}
@@ -130,7 +130,7 @@ func (m *mirror) openLegacy(path string) (*candidate, error) {
 		return nil, nil
 	}
 
-	cp, err := openCopy(path, m.cacheBytes)
+	cp, err := openCopy(path, m.memory)
 	if err != nil {
 		return nil, fmt.Errorf("open metadata store %s: %w", path, err)
 	}
@@ -244,7 +244,7 @@ func (m *mirror) createEmpty(root string) (*metaCopy, error) {
 		return nil, err
 	}
 
-	cp, err := openCopy(tmp, m.cacheBytes)
+	cp, err := openCopy(tmp, m.memory)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("create metadata store %s: %w", tmp, err), os.RemoveAll(tmp))
 	}
@@ -262,7 +262,7 @@ func (m *mirror) createEmpty(root string) (*metaCopy, error) {
 	if err := installDir(tmp, copyDir(root)); err != nil {
 		return nil, err
 	}
-	return openCopy(copyDir(root), m.cacheBytes)
+	return openCopy(copyDir(root), m.memory)
 }
 
 // levelCopies rebuilds from the source every reachable copy that is behind it or untrusted.
@@ -312,7 +312,7 @@ func (m *mirror) rebuildOffline(src *metaCopy, c *mirrorCopy) error {
 		c.cp = nil
 	}
 
-	cp, err := installCheckpoint(src, m.drives.DriveRoot(c.drive), m.cacheBytes)
+	cp, err := installCheckpoint(src, m.drives.DriveRoot(c.drive), m.memory)
 	if err != nil {
 		return err
 	}
@@ -379,7 +379,7 @@ func newCopyTemp(root string) (string, error) {
 
 // installCheckpoint writes a checkpoint of src next to the copy on root and swaps it in place of
 // the copy, so a crash leaves either the old copy or the complete new one.
-func installCheckpoint(src *metaCopy, root string, cacheBytes int64) (*metaCopy, error) {
+func installCheckpoint(src *metaCopy, root string, memory copyMemory) (*metaCopy, error) {
 	tmp, err := newCopyTemp(root)
 	if err != nil {
 		return nil, err
@@ -399,7 +399,7 @@ func installCheckpoint(src *metaCopy, root string, cacheBytes int64) (*metaCopy,
 		return nil, err
 	}
 
-	cp, err := openCopy(copyDir(root), cacheBytes)
+	cp, err := openCopy(copyDir(root), memory)
 	if err != nil {
 		return nil, fmt.Errorf("open rebuilt metadata copy %s: %w", copyDir(root), err)
 	}
@@ -474,7 +474,7 @@ func NewestCopy(dirs []string) (string, error) {
 			continue
 		}
 
-		cp, err := openCopy(dir, minBlockCacheBytes)
+		cp, err := openCopy(dir, copyMemory{cacheBytes: minBlockCacheBytes, memTableBytes: minMemTableBytes})
 		if err != nil {
 			return "", fmt.Errorf("open metadata copy %s: %w", dir, err)
 		}

@@ -407,6 +407,8 @@ On `SIGTERM` or `SIGINT` the server stops accepting connections, waits for in-fl
 
 In a container with a memory limit (cgroup v1 or v2) and no `GOMEMLIMIT` variable, Hangar sets the Go soft memory limit to 75% of the container limit and logs both values. It also sets the Go garbage collector target to `50` unless `GOGC` is set. Set `GOMEMLIMIT` or `GOGC` yourself to override either.
 
+The metadata store sizes its memory from that limit. Its write buffer takes 1/16 of the limit, from 4 MiB to 32 MiB, and its block cache 1%, from 8 MiB to 64 MiB; with no limit, both take their maximum. Each [metadata copy](/docs/operate/drives/#metadata-protection) has its own write buffer and block cache, and under a limit the 1/16 share is split between the copies. A copy holds up to two write buffers at once while the older one is written to disk.
+
 ## Connection timeouts
 
 The admin API and the S3 API apply fixed timeouts to every connection:

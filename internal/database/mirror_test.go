@@ -810,7 +810,7 @@ func TestMirrorMigrationConflicts(t *testing.T) {
 		if err := m.stampLegacy(&candidate{cp: db.primary.Load()}); err != nil {
 			t.Fatal(err)
 		}
-		cp, err := installCheckpoint(db.primary.Load(), drives.DriveRoot(0), 8<<20)
+		cp, err := installCheckpoint(db.primary.Load(), drives.DriveRoot(0), m.memory)
 		if err != nil {
 			t.Fatal(err)
 		}
