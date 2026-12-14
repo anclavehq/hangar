@@ -74,6 +74,10 @@ const (
 
 	l0StopWritesSublevels = 32
 
+	minMemTableBytes     = 4 << 20
+	maxMemTableBytes     = 32 << 20
+	memTableLimitDivisor = 16
+
 	storeFormat = pebble.FormatPrePebblev1MarkedCompacted
 )
 
@@ -82,6 +86,24 @@ func blockCacheSize(memoryLimit int64) int64 {
 		return maxBlockCacheBytes
 	}
 	return min(max(memoryLimit/100*blockCachePct, minBlockCacheBytes), maxBlockCacheBytes)
+}
+
+func memTableSize(memoryLimit int64, copies int) uint64 {
+	if !memlimit.IsLimited(memoryLimit) {
+		return maxMemTableBytes
+	}
+	perCopy := memoryLimit / memTableLimitDivisor / int64(max(copies, 1))
+	return uint64(min(max(perCopy, minMemTableBytes), maxMemTableBytes))
+}
+
+type copyMemory struct {
+	cacheBytes    int64
+	memTableBytes uint64
+}
+
+func copyMemoryFor(copies int) copyMemory {
+	limit := memlimit.Effective()
+	return copyMemory{cacheBytes: blockCacheSize(limit), memTableBytes: memTableSize(limit, copies)}
 }
 
 func pebbleLevelOptions() []pebble.LevelOptions {
@@ -99,8 +121,8 @@ func writeOptions(syncWrites bool) *pebble.WriteOptions {
 	return pebble.NoSync
 }
 
-func openCopy(path string, cacheBytes int64) (*metaCopy, error) {
-	cache := pebble.NewCache(cacheBytes)
+func openCopy(path string, memory copyMemory) (*metaCopy, error) {
+	cache := pebble.NewCache(memory.cacheBytes)
 	defer cache.Unref()
 
 	stalls := newWriteStallMonitor()
@@ -114,6 +136,7 @@ func openCopy(path string, cacheBytes int64) (*metaCopy, error) {
 		FormatMajorVersion:    storeFormat,
 		FS:                    vfs.Default,
 		L0StopWritesThreshold: l0StopWritesSublevels,
+		MemTableSize:          memory.memTableBytes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open pebble db: %w", err)
@@ -122,7 +145,7 @@ func openCopy(path string, cacheBytes int64) (*metaCopy, error) {
 }
 
 func NewPebbleDBWithSync(path string, syncWrites bool) (*PebbleDB, error) {
-	c, err := openCopy(path, blockCacheSize(memlimit.Effective()))
+	c, err := openCopy(path, copyMemoryFor(1))
 	if err != nil {
 		return nil, err
 	}

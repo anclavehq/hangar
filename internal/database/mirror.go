@@ -12,8 +12,6 @@ import (
 
 	"github.com/cockroachdb/pebble"
 	"github.com/phuslu/log"
-
-	"github.com/anclavehq/hangar/internal/memlimit"
 )
 
 var (
@@ -95,11 +93,11 @@ type commitRequest struct {
 }
 
 type mirror struct {
-	drives     MirrorDrives
-	writeOpts  *pebble.WriteOptions
-	cacheBytes int64
-	owner      *PebbleDB
-	now        func() time.Time
+	drives    MirrorDrives
+	writeOpts *pebble.WriteOptions
+	memory    copyMemory
+	owner     *PebbleDB
+	now       func() time.Time
 
 	closed  atomic.Bool
 	writers *closeGate
@@ -178,7 +176,7 @@ func newMirror(opts MirrorOptions) *mirror {
 	m := &mirror{
 		drives:      opts.Drives,
 		writeOpts:   writeOptions(opts.SyncWrites),
-		cacheBytes:  blockCacheSize(memlimit.Effective()),
+		memory:      copyMemoryFor(opts.Copies),
 		now:         time.Now,
 		writers:     newCloseGate(),
 		replayLimit: replayLimitBytes,
