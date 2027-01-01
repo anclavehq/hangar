@@ -19,7 +19,7 @@ import (
 var (
 	ErrChunkedMalformed    = errors.New("aws-chunked: malformed framing")
 	ErrChunkedBadSignature = errors.New("aws-chunked: chunk signature mismatch")
-	ErrIncompleteBody      = errors.New("aws-chunked: decoded body shorter than x-amz-decoded-content-length")
+	ErrIncompleteBody      = errors.New("request body shorter than its declared length")
 	ErrBodyExceedsDeclared = errors.New("aws-chunked: decoded body longer than x-amz-decoded-content-length")
 )
 
