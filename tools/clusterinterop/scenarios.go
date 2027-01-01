@@ -1748,6 +1748,8 @@ func dispatchScenario(name string) {
 		runScenarioLargeMultipart()
 	case "rolling-restart":
 		runScenarioRollingRestart()
+	case "upgrade":
+		runScenarioUpgrade()
 	case "majority-kill":
 		runScenarioMajorityKill()
 	case "quorum-kill":
