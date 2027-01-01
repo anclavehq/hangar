@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/phuslu/log"
 	"storj.io/drpc/drpcconn"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
@@ -32,6 +33,7 @@ func (c *Cluster) RunStalenessLoop(ctx context.Context) error {
 
 func (c *Cluster) PeerLoop(ctx context.Context, peerID NodeID, addr string) {
 	backoff := backoffInitial
+	lastFailure := ""
 
 	for {
 		if ctx.Err() != nil {
@@ -42,6 +44,10 @@ func (c *Cluster) PeerLoop(ctx context.Context, peerID NodeID, addr string) {
 		conn, _, err := c.dialer().Dial(dialCtx, peerID, addr)
 		cancel()
 		if err != nil {
+			if failure := err.Error(); failure != lastFailure && ctx.Err() == nil {
+				log.Warn().Err(err).Str("node", string(peerID)).Str("addr", addr).Msg("Cannot connect to a cluster node, retrying.")
+				lastFailure = failure
+			}
 			if !sleepCtx(ctx, backoff) {
 				return
 			}
@@ -52,6 +58,7 @@ func (c *Cluster) PeerLoop(ctx context.Context, peerID NodeID, addr string) {
 			continue
 		}
 		backoff = backoffInitial
+		lastFailure = ""
 
 		c.runStream(ctx, peerID, conn)
 		_ = conn.Close()
