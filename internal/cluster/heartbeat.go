@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"storj.io/drpc/drpcconn"
@@ -52,12 +53,12 @@ func (c *Cluster) PeerLoop(ctx context.Context, peerID NodeID, addr string) {
 		}
 		backoff = backoffInitial
 
-		c.runStream(ctx, conn)
+		c.runStream(ctx, peerID, conn)
 		_ = conn.Close()
 	}
 }
 
-func (c *Cluster) runStream(ctx context.Context, conn *drpcconn.Conn) {
+func (c *Cluster) runStream(ctx context.Context, peerID NodeID, conn *drpcconn.Conn) {
 	cli := rpc.NewDRPCClusterClient(conn)
 
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -76,6 +77,10 @@ func (c *Cluster) runStream(ctx context.Context, conn *drpcconn.Conn) {
 			hb, err := stream.Recv()
 			if err != nil {
 				errCh <- err
+				return
+			}
+			if NodeID(hb.NodeId) != peerID {
+				errCh <- fmt.Errorf("%w: heartbeat of %q", ErrUnexpectedPeer, hb.NodeId)
 				return
 			}
 			if hb.ProtoVersion >= rpc.MutualProtoVersion && c.legacyPeers.has(conn) {

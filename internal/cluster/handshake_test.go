@@ -525,6 +525,7 @@ func TestDialerIgnoresAHeartbeatTheConnectionCannotVouchFor(t *testing.T) {
 		want      Status
 	}{
 		{name: "older release", heartbeat: &rpc.Heartbeat{NodeId: "peer", ProtoVersion: 2}, want: StatusActive},
+		{name: "another node", heartbeat: &rpc.Heartbeat{NodeId: "other", ProtoVersion: 2}},
 		{name: "version that needs the challenge", heartbeat: &rpc.Heartbeat{NodeId: "peer", ProtoVersion: ProtoVersion}},
 	}
 	for _, tc := range cases {
@@ -542,7 +543,7 @@ func TestDialerIgnoresAHeartbeatTheConnectionCannotVouchFor(t *testing.T) {
 			defer cancel()
 			c.SetLayoutBehindCallback(func(NodeID, uint64) { cancel() })
 			tc.heartbeat.LayoutVersion = 2
-			c.runStream(ctx, conn)
+			c.runStream(ctx, "peer", conn)
 
 			if got := c.NodeStatus(NodeID(tc.heartbeat.NodeId)); got != tc.want {
 				t.Fatalf("status of %s = %v, want %v", tc.heartbeat.NodeId, got, tc.want)
