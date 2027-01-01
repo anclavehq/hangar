@@ -77,6 +77,7 @@ var presignSensitiveHeaderPrefixes = []string{
 	"x-amz-server-side-encryption",
 	"x-amz-tagging",
 	"x-amz-website-redirect-location",
+	"x-hangar-",
 }
 
 type AuthHeader struct {
@@ -704,11 +705,11 @@ var (
 )
 
 func DeriveSigningKey(secret, date, region, service string) []byte {
-	scope := signingKeyScope{secret: secret, date: date, region: region, service: service}
 	if len(region) > cachedRegionMaxBytes {
 		return deriveSigningKey(secret, date, region, service)
 	}
 
+	scope := signingKeyScope{secret: secret, date: date, region: region, service: service}
 
 	signingKeysMu.RLock()
 	key, ok := signingKeys[scope]

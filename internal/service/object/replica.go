@@ -30,6 +30,33 @@ func (r *ReplicaSource) stamp(m *storage.Metadatas) {
 	m.ReplicationStates = nil
 }
 
+func replicaTarget(bucketName string, replica, current *storage.Metadatas) (*storage.Metadatas, error) {
+	existing, err := lookupVersion(bucketName, replica.Key, replica.VersionID, current)
+	if errors.Is(err, storage.ErrVersionNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load version %s of %s/%s: %w", replica.VersionID, bucketName, replica.Key, err)
+	}
+	return existing, nil
+}
+
+func sameReplica(existing, replica *storage.Metadatas) bool {
+	return !existing.IsDeleteMarker && existing.Size == replica.Size && existing.ETag == replica.ETag
+}
+
+// discardResentReplica accepts a replica sent again after its first answer was lost. The locked
+// version stays as it is: refusing it would leave the source marked FAILED until the lock ends.
+func (w objectWrite) discardResentReplica() error {
+	if w.completedUpload == nil {
+		return nil
+	}
+	if _, err := storage.DeleteMultipart(w.bucket, w.completedUpload.Key, w.completedUpload.UploadID); err != nil {
+		return fmt.Errorf("drop upload %s of the replica already stored: %w", w.completedUpload.UploadID, err)
+	}
+	return nil
+}
+
 // placeReplica keeps the current pointer when the incoming replica is older than it:
 // versions can reach a target out of order, and an older one must not become current.
 func placeReplica(commit *storage.ObjectCommit, current, version *storage.Metadatas) {

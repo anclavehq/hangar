@@ -524,7 +524,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		return writeError(c, fiber.StatusBadRequest, "EntityTooSmall", fmt.Sprintf("Your proposed upload is smaller than the minimum allowed object size (part %d).", tooSmall), "/"+bucketName+"/"+key)
 	}
 
-	replica, replicaErr := replicaSource(c)
+	replica, replicaErr := replicaSource(c, bucketName)
 	if replicaErr != nil {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+bucketName+"/"+key)
 	}
@@ -1496,7 +1496,7 @@ func handlePutObject(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusBadRequest, "InvalidTag", tagErr.Error(), "/"+name+"/"+key)
 	}
 
-	replica, replicaErr := replicaSource(c)
+	replica, replicaErr := replicaSource(c, name)
 	if replicaErr != nil {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
 	}
@@ -1699,7 +1699,7 @@ func handleDeleteObject(c *fiber.Ctx) error {
 
 	versionID := c.Query("versionId")
 
-	replica, replicaErr := replicaSource(c)
+	replica, replicaErr := replicaSource(c, name)
 	if replicaErr != nil {
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
 	}
