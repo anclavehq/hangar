@@ -15,6 +15,7 @@ import (
 
 	"storj.io/drpc/drpcconn"
 	"storj.io/drpc/drpcmanager"
+	"storj.io/drpc/drpcwire"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
 )
@@ -26,6 +27,10 @@ var (
 )
 
 const HandshakeWindow = 30 * time.Second
+
+// maxPeerAnswerBytes is far above maxRecordBytes: releases before that limit logged larger records,
+// and a node that cannot read one never pulls the changes behind it.
+const maxPeerAnswerBytes = 64 << 20
 
 const (
 	ProtoVersion    = rpc.ProtoVersion
@@ -181,7 +186,10 @@ func handshakeOver(ctx context.Context, tr net.Conn, nodeID string, secret []byt
 	// The pool shares this connection between calls: a hard cancel of one call, such as a timeout
 	// or a listing stopped early, would close it under the others, which then fail with
 	// "context canceled". A soft cancel sends a cancel frame and keeps the transport.
-	conn := drpcconn.NewWithOptions(tr, drpcconn.Options{Manager: drpcmanager.Options{SoftCancel: true}})
+	conn := drpcconn.NewWithOptions(tr, drpcconn.Options{Manager: drpcmanager.Options{
+		SoftCancel: true,
+		Reader:     drpcwire.ReaderOptions{MaximumBufferSize: maxPeerAnswerBytes},
+	}})
 
 	hello, err := BuildHello(nodeID, secret)
 	if err != nil {
