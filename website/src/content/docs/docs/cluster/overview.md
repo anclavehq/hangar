@@ -86,9 +86,9 @@ A node too far behind a peer's log, which keeps at most the last million entries
 
 All nodes share one 32-byte secret, `shared_secret_b64`. Nodes use it to authenticate each other on every connection and to sign the layout. A node with a different secret cannot join. You can [rotate the secret](/docs/cluster/operations/#rotate-the-shared-secret) without downtime. Every holder of the secret is trusted alike: a node names itself in replication requests, so a holder of the secret can act as any node.
 
-The handshake rejects a peer whose clock differs by more than 30 seconds, so run NTP on every node.
+On each new connection, both nodes prove that they hold the secret by answering a random challenge, and the node that connects checks that the expected node answers. A proof is valid for one connection between two nodes only. With TLS, it is also tied to the TLS session.
 
-Without TLS, cluster traffic is authenticated but not encrypted. Keep the cluster port on a private network, or turn on [mutual TLS](/docs/cluster/setup/#encrypt-cluster-traffic).
+Without TLS, the handshake is authenticated, but the traffic after it is neither encrypted nor signed: a host that can intercept the network between two nodes can read and change it. Keep the cluster port on a private network, or turn on [mutual TLS](/docs/cluster/setup/#encrypt-cluster-traffic).
 
 ## Limits
 

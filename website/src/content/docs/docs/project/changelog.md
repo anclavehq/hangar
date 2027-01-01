@@ -5,6 +5,23 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## Unreleased
+
+### Breaking
+
+- Cluster protocol version 3. Nodes still upgrade from 0.18 one at a time. Once every node runs this release, the cluster refuses nodes on older releases, so a single node can no longer go back to 0.18. See [Upgrade](/docs/cluster/operations/#upgrade).
+
+### Security
+
+- In cluster mode, both nodes prove that they hold the shared secret on each new connection, by answering a random challenge. Before, only the node that connected proved it, and a host able to capture its handshake could reuse it within 30 seconds to log in to another node. A host that took over the address of a node could also pose as that node. Both are refused once every node runs this release.
+- `tls_bind_node_id` also checks the certificate of the node that answers. It only checked the node that connects. A node also ignores a heartbeat that names another node than the one it connected to.
+- The cluster port closes a connection that has not authenticated after 10 seconds.
+
+### Fixes
+
+- Two nodes on this release no longer refuse each other when their clocks differ by more than 30 seconds. Keep NTP running: the later change to a record still wins by clock.
+- A node logs why it cannot connect to another node. It used to retry without a message.
+
 ## v0.18.2 (2027-01-01)
 
 ### Breaking
