@@ -15,13 +15,13 @@ Each section lists the features and fixes of one release, newest first. Release 
 
 ### Security
 
-- An upload whose SHA-256, `Content-MD5` or `x-amz-checksum-*` does not match is refused at every size. `PutObject` and `UploadPart` accepted it when the body ended exactly at the end of a read block, such as any multiple of 256 KiB. An upload cut before its end is refused too.
+- An upload whose SHA-256, `Content-MD5` or `x-amz-checksum-*` does not match is refused at every size. `PutObject` and `UploadPart` accepted it when the body ended exactly at the end of a read block, such as any multiple of 256 KiB. An upload cut before its end is refused too. Requests with an XML or JSON body, such as `DeleteObjects` and `PutBucketPolicy`, check these digests as well.
 - Browser uploads check the signature and the policy before reading the file, so a request without valid credentials no longer fills the temporary disk or the memory.
 - A replication write can no longer replace a version under Object Lock retention or legal hold, or put a delete marker in its place.
-- The `replication` permission and the Governance-mode bypass of an `admin` key apply only to the buckets the key can access.
+- The `replication` permission and the Governance-mode bypass of an `admin` key apply only to the buckets the key can access. A replication write to another bucket gets `403 AccessDenied`.
 - `/bucket//` names the object `/`, not the bucket: a permission on objects no longer reaches bucket operations such as `?versions` or `?cors`.
 - Work that goes on after a request, such as hashing, access logging and replication, no longer risks using the bucket name of a later request.
-- In cluster mode, a record too large to copy to the other nodes is refused instead of blocking every later settings change, access key revocations included.
+- In cluster mode, a record too large to copy to the other nodes is refused instead of blocking every later settings change, access key revocations included. A node on this release also copies such a record when an older release stored it, so a blocked cluster recovers once every node is upgraded.
 
 ## v0.18.1 (2026-12-14)
 
