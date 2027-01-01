@@ -693,7 +693,10 @@ type signingKeyScope struct {
 	service string
 }
 
-const signingKeyCacheMaxEntries = 1024
+const (
+	signingKeyCacheMaxEntries = 1024
+	cachedRegionMaxBytes      = 64
+)
 
 var (
 	signingKeysMu sync.RWMutex
@@ -702,6 +705,10 @@ var (
 
 func DeriveSigningKey(secret, date, region, service string) []byte {
 	scope := signingKeyScope{secret: secret, date: date, region: region, service: service}
+	if len(region) > cachedRegionMaxBytes {
+		return deriveSigningKey(secret, date, region, service)
+	}
+
 
 	signingKeysMu.RLock()
 	key, ok := signingKeys[scope]

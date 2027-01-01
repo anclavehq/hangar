@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,4 +213,20 @@ func resignedWithService(t *testing.T, r *Request, service string) *Request {
 
 	r.Headers.Set(headerAuthorization, "AWS4-HMAC-SHA256 Credential="+hardeningAccessKey+"/20260515/"+hardeningRegion+"/"+service+"/aws4_request, SignedHeaders="+signedList+", Signature="+sig)
 	return r
+}
+
+func TestSigningKeyCacheSkipsLongRegions(t *testing.T) {
+	region := strings.Repeat("r", cachedRegionMaxBytes+1)
+	key := DeriveSigningKey(hardeningSecret, "20260515", region, "s3")
+	if !slices.Equal(key, deriveSigningKey(hardeningSecret, "20260515", region, "s3")) {
+		t.Fatal("the key of a long region is wrong")
+	}
+
+	signingKeysMu.RLock()
+	defer signingKeysMu.RUnlock()
+	for scope := range signingKeys {
+		if scope.region == region {
+			t.Fatal("the cache keeps a long region")
+		}
+	}
 }
