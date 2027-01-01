@@ -527,7 +527,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 
 	replica, replicaErr := replicaSource(c, bucketName)
 	if replicaErr != nil {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+bucketName+"/"+key)
+		return replicaErrorResponse(c, replicaErr, "/"+bucketName+"/"+key)
 	}
 
 	res, err := object.CompleteMultipart(&object.CompleteMultipartRequest{
@@ -1499,7 +1499,7 @@ func handlePutObject(c *fiber.Ctx) error {
 
 	replica, replicaErr := replicaSource(c, name)
 	if replicaErr != nil {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
+		return replicaErrorResponse(c, replicaErr, "/"+name+"/"+key)
 	}
 
 	putReq := &object.PutObjectRequest{
@@ -1702,7 +1702,7 @@ func handleDeleteObject(c *fiber.Ctx) error {
 
 	replica, replicaErr := replicaSource(c, name)
 	if replicaErr != nil {
-		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", replicaErr.Error(), "/"+name+"/"+key)
+		return replicaErrorResponse(c, replicaErr, "/"+name+"/"+key)
 	}
 
 	res, err := object.DeleteObject(&object.DeleteObjectRequest{

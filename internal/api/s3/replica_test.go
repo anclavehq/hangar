@@ -210,7 +210,7 @@ func TestReplicaMultipartSentAgainDropsItsUpload(t *testing.T) {
 	}
 }
 
-func TestReplicaHeadersIgnoredOutsideKeyScope(t *testing.T) {
+func TestReplicaWriteRefusedOutsideKeyScope(t *testing.T) {
 	s := newVersionedReplicaTarget(t)
 	key, err := auth.CreateS3Key([]string{auth.PermWrite, auth.PermReplication}, []string{"elsewhere"})
 	if err != nil {
@@ -223,10 +223,10 @@ func TestReplicaHeadersIgnoredOutsideKeyScope(t *testing.T) {
 
 	s.key = key
 	resp, body := s.doWithHeaders(t, http.MethodPut, "/dst/k", "", []byte("x"), replicaHeaders("v-9", "1000"))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status=%d body=%s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("replica: status=%d body=%s, want 403", resp.StatusCode, body)
 	}
-	if got := resp.Header.Get("x-amz-version-id"); got == "v-9" {
-		t.Fatal("a key without access to the bucket chose the version id")
+	if plain, body := s.doWithHeaders(t, http.MethodPut, "/dst/k", "", []byte("x"), nil); plain.StatusCode != http.StatusOK {
+		t.Fatalf("plain upload: status=%d body=%s", plain.StatusCode, body)
 	}
 }
