@@ -79,7 +79,7 @@ func assertPeerPullsEverything(t *testing.T, source *replicationLog, pulls int) 
 	defer cancel()
 	go func() { _ = drpcserver.New(mux).ServeOne(ctx, server) }()
 
-	conn, _, err := DialTransport(ctx, client, "n1", secret)
+	conn, _, err := legacyDialer("n1", secret).Handshake(ctx, "", client)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

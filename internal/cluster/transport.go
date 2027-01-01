@@ -1,11 +1,9 @@
 package cluster
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -153,74 +151,12 @@ func VerifyHello(h *rpc.Hello, secret []byte, knownPeers map[string]struct{}, no
 	return err
 }
 
-func Dial(ctx context.Context, addr, nodeID string, secret []byte, tlsCfg *tls.Config) (*drpcconn.Conn, *rpc.HelloAck, error) {
-	var d net.Dialer
-	nc, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if tlsCfg != nil {
-		cfg := tlsCfg.Clone()
-		if cfg.ServerName == "" {
-			if host, _, _ := net.SplitHostPort(addr); host != "" {
-				cfg.ServerName = host
-			}
-		}
-		tc := tls.Client(nc, cfg)
-		if err := tc.HandshakeContext(ctx); err != nil {
-			_ = tc.Close()
-			return nil, nil, fmt.Errorf("tls handshake: %w", err)
-		}
-		return handshakeOver(ctx, tc, nodeID, secret)
-	}
-
-	return handshakeOver(ctx, nc, nodeID, secret)
-}
-
-func DialTransport(ctx context.Context, tr net.Conn, nodeID string, secret []byte) (*drpcconn.Conn, *rpc.HelloAck, error) {
-	return handshakeOver(ctx, tr, nodeID, secret)
-}
-
-func handshakeOver(ctx context.Context, tr net.Conn, nodeID string, secret []byte) (*drpcconn.Conn, *rpc.HelloAck, error) {
+func newPeerConn(tr net.Conn) *drpcconn.Conn {
 	// The pool shares this connection between calls: a hard cancel of one call, such as a timeout
 	// or a listing stopped early, would close it under the others, which then fail with
 	// "context canceled". A soft cancel sends a cancel frame and keeps the transport.
-	conn := drpcconn.NewWithOptions(tr, drpcconn.Options{Manager: drpcmanager.Options{
+	return drpcconn.NewWithOptions(tr, drpcconn.Options{Manager: drpcmanager.Options{
 		SoftCancel: true,
 		Reader:     drpcwire.ReaderOptions{MaximumBufferSize: maxPeerAnswerBytes},
 	}})
-
-	hello, err := BuildHello(nodeID, secret)
-	if err != nil {
-		_ = conn.Close()
-		return nil, nil, err
-	}
-
-	cli := rpc.NewDRPCClusterClient(conn)
-
-	ack, err := cli.Handshake(ctx, hello)
-	if err != nil {
-		_ = conn.Close()
-		return nil, nil, err
-	}
-
-	if ack == nil || !ack.Accepted {
-		_ = conn.Close()
-		reason := ""
-		if ack != nil {
-			reason = ack.Reason
-		}
-		if reason == "" {
-			return nil, nil, ErrAuthFailed
-		}
-		return nil, nil, errors.New("handshake rejected: " + reason)
-	}
-
-	if _, err := negotiateProtocol(ack.MinProtoVersion, ack.ProtoVersion); err != nil {
-		_ = conn.Close()
-		return nil, nil, err
-	}
-
-	return conn, ack, nil
 }

@@ -33,7 +33,7 @@ func startPurgeTestCluster(t *testing.T) *purgeTestCluster {
 	c.layoutV = 1
 	c.mu.Unlock()
 
-	pool := NewConnPool("self", quorumTestSecret, c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 
 	pc.log = openTestLog(t, "self", clock)

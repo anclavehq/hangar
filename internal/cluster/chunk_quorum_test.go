@@ -22,7 +22,7 @@ import (
 	"github.com/anclavehq/hangar/internal/storage/ec"
 )
 
-var quorumTestSecret = []byte("quorum-test-secret-0123456789abcd")
+var quorumTestSecret = []byte("quorum-test-secret-0123456789abc")
 
 type chunkPeer struct {
 	id   NodeID
@@ -147,7 +147,7 @@ func quorumTestStore(t *testing.T, ecData, ecParity int, nodes ...quorumNode) *C
 	c.layoutV = 1
 	c.mu.Unlock()
 
-	pool := NewConnPool("self", quorumTestSecret, c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 	return NewClusteredChunkStore(c, pool)
 }

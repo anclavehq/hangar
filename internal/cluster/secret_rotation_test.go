@@ -10,7 +10,7 @@ func TestVerifyHelloAcceptsPreviousSecret(t *testing.T) {
 	oldSecret := testSecret(0x11)
 	newSecret := testSecret(0x22)
 
-	c := New(Config{
+	c := upgradingCluster(Config{
 		NodeID:         "self",
 		Listen:         "x:0",
 		Secret:         newSecret,
@@ -36,7 +36,7 @@ func TestVerifyHelloAcceptsPreviousSecret(t *testing.T) {
 }
 
 func TestVerifyHelloRejectsUnrelatedSecret(t *testing.T) {
-	c := New(Config{
+	c := upgradingCluster(Config{
 		NodeID:         "self",
 		Listen:         "x:0",
 		Secret:         testSecret(0x22),
@@ -51,7 +51,7 @@ func TestVerifyHelloRejectsUnrelatedSecret(t *testing.T) {
 }
 
 func TestVerifyHelloNoPreviousFallsThrough(t *testing.T) {
-	c := New(Config{
+	c := upgradingCluster(Config{
 		NodeID:      "self",
 		Listen:      "x:0",
 		Secret:      testSecret(0x22),

@@ -191,7 +191,7 @@ func startMetadataTestCluster(t *testing.T, ids ...NodeID) *metadataTestCluster 
 	c.mu.Unlock()
 	c.metadataSynced.Store(1)
 
-	pool := NewConnPool("self", quorumTestSecret, c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 	tc.runtime = &Runtime{Cluster: c, Pool: pool, metadata: newMetadataReplica(time.Now)}
 	tc.store = NewClusteredMetadataStore(tc.runtime)

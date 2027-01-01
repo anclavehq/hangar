@@ -167,7 +167,7 @@ func TestClusteredChunkStoreDeleteCleansShardKeys(t *testing.T) {
 	ids := []NodeID{"self", "a", "b", "c", "d", "e"}
 	c := ecTestCluster(t, 4, 2, ids)
 
-	pool := NewConnPool(c.Self(), c.Secret(), c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 	cs := NewClusteredChunkStore(c, pool)
 
@@ -227,7 +227,7 @@ func TestClusteredChunkStoreExistsECThreshold(t *testing.T) {
 	}
 	c.mu.Unlock()
 
-	pool := NewConnPool(c.Self(), c.Secret(), c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 	cs := NewClusteredChunkStore(c, pool)
 
@@ -257,7 +257,7 @@ func TestClusteredChunkStoreECReadsChunksWrittenBeforeEC(t *testing.T) {
 	}
 	c.mu.Unlock()
 
-	pool := NewConnPool(c.Self(), c.Secret(), c.NodeAddr)
+	pool := NewConnPool(c.dialer(), c.NodeAddr)
 	t.Cleanup(pool.Close)
 	cs := NewClusteredChunkStore(c, pool)
 

@@ -72,7 +72,7 @@ func TestReplicaCatchupStreamsWALEntries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, _, err := Dial(ctx, rt.Addr(), "primary", rt.Cluster.Secret(), nil)
+	conn, _, err := Dialer{Self: "replica", Secret: rt.Cluster.Secret()}.Dial(ctx, "primary", rt.Addr())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

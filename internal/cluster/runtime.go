@@ -81,7 +81,7 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 
 	runCtx, cancel := context.WithCancel(ctx)
 
-	pool := NewConnPoolTLS(cl.Self(), cl.Secret(), cl.NodeAddr, cfg.TLSClient)
+	pool := NewConnPool(cl.dialer(), cl.NodeAddr)
 	rt := &Runtime{
 		Cluster:            cl,
 		Pool:               pool,
@@ -145,10 +145,12 @@ func Start(ctx context.Context, cfg Config) (*Runtime, error) {
 
 	cl.SetLayoutCallback(func() {
 		rt.reconcilePeers()
+		cl.settleHandshake()
 		rt.nudgeMetadataSync()
 		rt.triggerEagerRebalance()
 	})
 	cl.SetLayoutBehindCallback(rt.onPeerLayoutAhead)
+	cl.SetLegacyRefusedCallback(connAuth.RefuseLegacy)
 
 	if rt.replication != nil {
 		rt.replication.db.SetHook(rt.replication)
@@ -237,7 +239,7 @@ func (r *Runtime) joinViaSeed(ctx context.Context, seedAddr string) error {
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	conn, _, err := Dial(dialCtx, seedAddr, string(r.Cluster.Self()), r.Cluster.Secret(), r.Cluster.cfg.TLSClient)
+	conn, _, err := r.Cluster.dialer().Dial(dialCtx, "", seedAddr)
 	if err != nil {
 		return fmt.Errorf("dial seed %s: %w", seedAddr, err)
 	}

@@ -74,7 +74,10 @@ func (c *Cluster) VerifyPeerIdentity(nodeID string, tr drpc.Transport) error {
 	if !ok {
 		return ErrPeerIdentity
 	}
-	certs := conn.peerCertificates()
+	return checkCertificate(conn.peerCertificates(), nodeID)
+}
+
+func checkCertificate(certs []*x509.Certificate, nodeID string) error {
 	if len(certs) == 0 || !certificateNames(certs[0], nodeID) {
 		return fmt.Errorf("%w: %q", ErrPeerIdentity, nodeID)
 	}

@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"sync"
 	"time"
@@ -15,32 +14,23 @@ import (
 const peerDialTimeout = 3 * time.Second
 
 type ConnPool struct {
-	self   NodeID
-	secret []byte
+	dialer Dialer
 	resolv func(NodeID) string
-	tlsCfg *tls.Config
 
 	mu    sync.Mutex
 	conns map[NodeID]*drpcconn.Conn
 }
 
-func NewConnPool(self NodeID, secret []byte, resolv func(NodeID) string) *ConnPool {
+func NewConnPool(dialer Dialer, resolv func(NodeID) string) *ConnPool {
 	return &ConnPool{
-		self:   self,
-		secret: secret,
+		dialer: dialer,
 		resolv: resolv,
 		conns:  map[NodeID]*drpcconn.Conn{},
 	}
 }
 
-func NewConnPoolTLS(self NodeID, secret []byte, resolv func(NodeID) string, tlsCfg *tls.Config) *ConnPool {
-	p := NewConnPool(self, secret, resolv)
-	p.tlsCfg = tlsCfg
-	return p
-}
-
 func (p *ConnPool) Get(ctx context.Context, id NodeID) (*drpcconn.Conn, error) {
-	if id == p.self {
+	if id == p.dialer.Self {
 		return nil, errors.New("conn pool: refusing to dial self")
 	}
 
@@ -64,7 +54,7 @@ func (p *ConnPool) Get(ctx context.Context, id NodeID) (*drpcconn.Conn, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, peerDialTimeout)
 	defer cancel()
 
-	conn, _, err := Dial(dialCtx, addr, string(p.self), p.secret, p.tlsCfg)
+	conn, _, err := p.dialer.Dial(dialCtx, id, addr)
 	if err != nil {
 		return nil, err
 	}

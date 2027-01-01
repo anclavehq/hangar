@@ -287,6 +287,9 @@ func (r *Runtime) loadMetadataState() error {
 	if err := r.Cluster.loadMetadataSynced(db); err != nil {
 		return err
 	}
+	if err := r.Cluster.loadLegacyRefused(db); err != nil {
+		return err
+	}
 	if err := r.metadata.leases.load(db); err != nil {
 		return err
 	}

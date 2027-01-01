@@ -22,6 +22,25 @@ message HelloAck {
   uint32 min_proto_version = 6;
 }
 
+message ChallengeRequest {
+  string node_id           = 1;
+  bytes  nonce             = 2;
+  uint32 proto_version     = 3;
+  uint32 min_proto_version = 4;
+}
+
+message ChallengeReply {
+  string node_id           = 1;
+  bytes  nonce             = 2;
+  bytes  proof             = 3;
+  uint32 proto_version     = 4;
+  uint32 min_proto_version = 5;
+}
+
+message AuthenticateRequest {
+  bytes proof = 1;
+}
+
 message Heartbeat {
   string node_id        = 1;
   uint64 generation     = 2;
@@ -388,6 +407,8 @@ message BackupReport {
 
 service Cluster {
   rpc Handshake(Hello) returns (HelloAck);
+  rpc Challenge(ChallengeRequest) returns (ChallengeReply);
+  rpc Authenticate(AuthenticateRequest) returns (HelloAck);
 
   rpc HeartbeatStream(stream Heartbeat) returns (stream Heartbeat);
 
