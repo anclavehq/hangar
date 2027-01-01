@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"storj.io/drpc"
 	"storj.io/drpc/drpcctx"
@@ -47,6 +48,8 @@ func (a *ConnAuth) Mark(tr drpc.Transport, nodeID string) {
 	a.mu.Lock()
 	a.authed[tr] = authedPeer{nodeID: nodeID}
 	a.mu.Unlock()
+
+	liftHandshakeDeadline(tr)
 }
 
 // MarkLegacy records a peer that authenticated without a challenge. It reports false once
@@ -66,6 +69,7 @@ func (a *ConnAuth) MarkLegacy(tr drpc.Transport, nodeID string) bool {
 	if refused {
 		return false
 	}
+	liftHandshakeDeadline(tr)
 	return true
 }
 
@@ -87,6 +91,14 @@ func (a *ConnAuth) RefuseLegacy() {
 	}
 }
 
+func liftHandshakeDeadline(tr drpc.Transport) {
+	if conn, ok := tr.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = conn.SetDeadline(time.Time{})
+	}
+}
+
+// checkPeer refuses a request that names another node than the one the connection completed its
+// handshake as, so a peer cannot heartbeat, acknowledge replication or join under another id.
 func (a *ConnAuth) checkPeer(ctx context.Context, claimed string) error {
 	if a == nil {
 		return nil

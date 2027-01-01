@@ -5,17 +5,21 @@ import (
 	"crypto/x509"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/anclavehq/hangar/internal/api/rpc"
 )
 
+const handshakeTimeout = 10 * time.Second
+
 type authListener struct {
 	net.Listener
-	auth *rpc.ConnAuth
+	auth    *rpc.ConnAuth
+	timeout time.Duration
 }
 
-func newAuthListener(ln net.Listener, auth *rpc.ConnAuth) net.Listener {
-	return &authListener{Listener: ln, auth: auth}
+func newAuthListener(ln net.Listener, auth *rpc.ConnAuth) *authListener {
+	return &authListener{Listener: ln, auth: auth, timeout: handshakeTimeout}
 }
 
 func (l *authListener) Accept() (net.Conn, error) {
@@ -23,6 +27,9 @@ func (l *authListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// An error here would stop the server, and a connection that takes no deadline is already dead.
+	_ = c.SetDeadline(time.Now().Add(l.timeout))
 
 	return &authConn{Conn: c, auth: l.auth}, nil
 }
