@@ -11,7 +11,7 @@ This page takes you from single servers to a running cluster: generate the share
 
 - **Same release everywhere.** Every node runs the same Hangar version.
 - **Reachable cluster addresses.** Each node advertises its `bind_addr` address to the others, so set it to an address peers can reach, such as `10.0.0.1:7000`, not `:7000` or `0.0.0.0:7000`. Open that port between nodes only.
-- **Synced clocks.** Nodes refuse peers whose clock is more than 30 seconds off. Run NTP.
+- **Synced clocks.** When two nodes change the same record, the later clock wins. Run NTP.
 - **Same master key.** Set the same `[security] master_key`, `HANGAR_MASTER_KEY` or `HANGAR_MASTER_KEY_FILE` on every node. The built-in KMS keys, the SSE-S3 keyring and S3 keys are copied between nodes encrypted under it. A node in cluster mode never generates its own master key.
 - **Admin token.** Each node generates its own admin token on first start unless you set `[api] admin_token`, `HANGAR_ADMIN_TOKEN` or `HANGAR_ADMIN_TOKEN_FILE`. Set the same one everywhere to drive every node with one token. See [Configuration](/docs/configure/configuration/).
 - **Data protection mode.** Choose replication or erasure coding. You can move from replication to erasure coding later, but `k` and `m` cannot change once erasure-coded data exists. See [How data is protected](/docs/cluster/overview/#how-data-is-protected).
@@ -111,7 +111,7 @@ tls_server_name = "hangar-cluster"
 
 `tls_cert`, `tls_key` and `tls_ca` are all required once one of them is set; the server refuses to start otherwise. Each certificate must be valid for both server and client use, and must match `tls_server_name` when you set it, or the host part of each node's `bind_addr` address when you do not (an IP address needs an IP entry in the certificate). A node with TLS and a node without cannot talk, so switch all nodes at once.
 
-Every node also refuses a heartbeat, a replication pull or a join that names another node than the one the connection authenticated as. With the shared secret alone, a node can still authenticate under any id. To tie each id to a certificate, give every node its own certificate whose common name or a DNS name is its `node_id`, and set `tls_bind_node_id = true` on every node: a peer whose certificate does not name the id it claims is refused at the handshake.
+Every node also refuses a heartbeat, a replication pull or a join that names another node than the one the connection authenticated as. With the shared secret alone, a node can still authenticate under any id. To tie each id to a certificate, give every node its own certificate whose common name or a DNS name is its `node_id`, and set `tls_bind_node_id = true` on every node: a peer whose certificate does not name the id it claims is refused at the handshake, whichever side opened the connection.
 
 ## Cluster keys
 
