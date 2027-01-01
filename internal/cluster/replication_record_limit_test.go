@@ -43,6 +43,31 @@ func TestReplicationLogRefusesRecordsPeersCannotPull(t *testing.T) {
 		t.Fatalf("revoke: %v", err)
 	}
 
+	assertPeerPullsEverything(t, source, 2)
+}
+
+func TestPeerPullsOversizedRecordLoggedByAnOlderRelease(t *testing.T) {
+	source := openTestLog(t, "n2", newManualClock())
+
+	oversized := []*rpc.ReplicatedRecord{{Key: []byte("cors:big"), Value: make([]byte, 5<<20)}}
+	ops, err := source.entryOps(nil, [][]*rpc.ReplicatedRecord{oversized}, entryPosition{epoch: source.epoch, first: source.lastSeq + 1, clock: source.clock.next()})
+	if err != nil {
+		t.Fatalf("encode entry: %v", err)
+	}
+	if err := source.db.ApplyBatchSilent(ops); err != nil {
+		t.Fatalf("store entry: %v", err)
+	}
+	source.lastSeq++
+	if err := source.db.Delete([]byte("s3key:revoked")); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+
+	assertPeerPullsEverything(t, source, 2)
+}
+
+func assertPeerPullsEverything(t *testing.T, source *replicationLog, pulls int) {
+	t.Helper()
+
 	secret := testSecret(0x42)
 	mux := drpcmux.New()
 	impl := &servedLog{handshakeImpl: &handshakeImpl{secret: secret, peers: map[string]struct{}{"n1": {}}}, log: source}
@@ -62,7 +87,7 @@ func TestReplicationLogRefusesRecordsPeersCannotPull(t *testing.T) {
 
 	peer := rpc.NewDRPCClusterClient(conn)
 	after := uint64(0)
-	for range 2 {
+	for range pulls {
 		batch, err := peer.PullReplicationLog(ctx, &rpc.ReplicationLogRequest{Epoch: source.epoch, AfterSeq: after})
 		if err != nil {
 			t.Fatalf("pull after %d: %v", after, err)
