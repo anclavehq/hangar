@@ -56,7 +56,7 @@ func readPostForm(c *fiber.Ctx) (*postForm, error) {
 	form := &postForm{values: map[string][]string{}}
 
 	for {
-		part, err := parts.NextPart()
+		part, err := parts.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			return form, nil
 		}
