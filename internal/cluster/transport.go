@@ -24,7 +24,10 @@ var (
 	ErrPeerUnavailable = errors.New("peer unavailable")
 )
 
-const HandshakeWindow = 30 * time.Second
+const (
+	HandshakeWindow = 30 * time.Second
+	helloNonceBytes = 16
+)
 
 // maxPeerAnswerBytes is far above maxRecordBytes: releases before that limit logged larger records,
 // and a node that cannot read one never pulls the changes behind it.
@@ -94,7 +97,7 @@ func SecretFingerprint(secret []byte) string {
 }
 
 func BuildHello(nodeID string, secret []byte) (*rpc.Hello, error) {
-	nonce := make([]byte, 16)
+	nonce := make([]byte, helloNonceBytes)
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
@@ -124,7 +127,9 @@ func helloMAC(secret []byte, nodeID string, nonce []byte, ts int64) []byte {
 }
 
 func VerifyHello(h *rpc.Hello, secret []byte, knownPeers map[string]struct{}, now time.Time) error {
-	if h == nil || h.NodeId == "" || len(h.Nonce) == 0 || len(h.Hmac) == 0 {
+	// The MAC covers the node id and the nonce without their lengths: another split of the same
+	// bytes would pass as another node with an unseen nonce.
+	if h == nil || h.NodeId == "" || len(h.Nonce) != helloNonceBytes || len(h.Hmac) == 0 {
 		return ErrAuthFailed
 	}
 

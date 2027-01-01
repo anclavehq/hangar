@@ -394,7 +394,8 @@ func (c *Cluster) VerifyHello(h *rpc.Hello, now time.Time) error {
 		return err
 	}
 
-	if !c.replay.observe(h.Nonce, now, HandshakeWindow) {
+	// The clock of the peer may run ahead by a full window, which keeps its Hello valid for two.
+	if !c.replay.observe(h.Nonce, now, 2*HandshakeWindow) {
 		return ErrAuthFailed
 	}
 	return nil
