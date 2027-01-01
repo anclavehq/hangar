@@ -5,13 +5,14 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
-## Unreleased
+## v0.18.2 (2027-01-01)
 
 ### Breaking
 
 - Browser uploads (`POST` with a form) need the file last, as in S3. Fields after the file are ignored, the fields before it are limited to 64 KiB, and the file to 5 GiB. See [POST policy](/docs/s3/post-policy/#form-fields).
 - A bucket or object setting sent as XML or JSON through the S3 API is limited to 1 MiB instead of 8 MiB. `DeleteObjects` and `CompleteMultipartUpload` keep 8 MiB.
 - A presigned URL no longer accepts `X-Hangar-*` headers it does not sign.
+- In cluster mode, an upload of more than about 129,000 chunks (500 GiB with the default `chunk_size`) to a versioned bucket fails. See [Limits](/docs/cluster/overview/#limits).
 
 ### Security
 
