@@ -42,6 +42,7 @@ func Router() *fiber.App {
 	fiberConfig := fiber.Config{
 		BodyLimit:                    0,
 		StreamRequestBody:            true,
+		Immutable:                    true,
 		DisablePreParseMultipartForm: true,
 		IdleTimeout:                  3 * time.Minute,
 		ReadBufferSize:               readBufferBytes,
