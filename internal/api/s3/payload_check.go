@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"bytes"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
@@ -202,6 +203,13 @@ func (v *validatingReader) md5Digest() func() []byte {
 	return func() []byte { return v.md5h.Sum(nil) }
 }
 
+func requestBody(c *fiber.Ctx) io.Reader {
+	if req := c.Request(); !req.IsBodyStream() {
+		return bytes.NewReader(req.Body())
+	}
+	return c.Request().BodyStream()
+}
+
 func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
 	if err := validateChecksumHeaders(c); err != nil {
 		return nil, 0, err
@@ -214,7 +222,7 @@ func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
 
 	length := int64(c.Request().Header.ContentLength())
 
-	vr := &validatingReader{r: c.Request().BodyStream(), wantMD5B64: wantMD5, length: length}
+	vr := &validatingReader{r: requestBody(c), wantMD5B64: wantMD5, length: length}
 	if wantMD5 != "" {
 		vr.md5h = md5.New()
 	}

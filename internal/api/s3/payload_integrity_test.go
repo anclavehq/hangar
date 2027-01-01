@@ -124,3 +124,51 @@ func TestUploadRejectsTruncatedBody(t *testing.T) {
 		})
 	}
 }
+
+func TestControlRequestRejectsWrongDigest(t *testing.T) {
+	remove := []byte(`<Delete><Object><Key>k</Key></Object></Delete>`)
+	cors := []byte(`<CORSConfiguration><CORSRule><AllowedOrigin>https://evil.example</AllowedOrigin><AllowedMethod>GET</AllowedMethod></CORSRule></CORSConfiguration>`)
+	otherMD5 := md5.Sum([]byte("other"))
+
+	tests := []struct {
+		name   string
+		method string
+		query  string
+		body   []byte
+		signed []byte
+		md5    string
+	}{
+		{name: "delete objects sha256", method: http.MethodPost, query: "delete=", body: remove, signed: []byte("another body")},
+		{name: "delete objects md5", method: http.MethodPost, query: "delete=", body: remove, signed: remove, md5: base64.StdEncoding.EncodeToString(otherMD5[:])},
+		{name: "cors sha256", method: http.MethodPut, query: "cors=", body: cors, signed: []byte("another body")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newS3TestServer(t)
+			s.do(t, http.MethodPut, "/control", "", nil).Body.Close()
+			s.do(t, http.MethodPut, "/control/k", "", []byte("kept")).Body.Close()
+
+			req := s.sign(t, tt.method, "/control", tt.query, tt.signed)
+			if tt.md5 != "" {
+				req.Header.Set("Content-MD5", tt.md5)
+			}
+			req.Body = io.NopCloser(bytes.NewReader(tt.body))
+			req.ContentLength = int64(len(tt.body))
+			resp, err := s.client.Do(req)
+			if err != nil {
+				t.Fatalf("send: %v", err)
+			}
+			if status, body := statusOf(t, resp); status != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s, want 400", status, body)
+			}
+
+			if status, _ := statusOf(t, s.do(t, http.MethodGet, "/control/k", "", nil)); status != http.StatusOK {
+				t.Fatalf("the object was deleted: status=%d", status)
+			}
+			if status, _ := statusOf(t, s.do(t, http.MethodGet, "/control", "cors=", nil)); status != http.StatusNotFound {
+				t.Fatalf("the CORS rules were stored: status=%d", status)
+			}
+		})
+	}
+}
