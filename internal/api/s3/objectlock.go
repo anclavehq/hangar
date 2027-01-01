@@ -89,7 +89,7 @@ func handlePutBucketObjectLock(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusNotFound, "NoSuchBucket", err.Error(), "/"+name)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readSettingBody(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name)
 	}

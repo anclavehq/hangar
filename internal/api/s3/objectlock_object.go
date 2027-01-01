@@ -130,7 +130,7 @@ func handlePutObjectRetention(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readSettingBody(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name+"/"+key)
 	}
@@ -193,7 +193,7 @@ func handlePutObjectLegalHold(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name+"/"+key)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readSettingBody(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name+"/"+key)
 	}

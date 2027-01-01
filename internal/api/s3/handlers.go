@@ -27,6 +27,7 @@ const xmlContentType = "application/xml"
 
 const (
 	maxControlXMLBody = 8 << 20
+	maxSettingXMLBody = 1 << 20
 	maxDeleteObjects  = 1000
 	maxCompleteParts  = 10000
 )
@@ -490,7 +491,7 @@ func handleCompleteMultipart(c *fiber.Ctx, bucketName, key, uploadID string) err
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+bucketName+"/"+key)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readBoundedBody(c, maxControlXMLBody)
 	if err != nil {
 		return controlBodyError(c, err, "/"+bucketName+"/"+key)
 	}
@@ -810,7 +811,7 @@ func handleDeleteObjects(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "Access denied", "/"+name)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readBoundedBody(c, maxControlXMLBody)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name)
 	}

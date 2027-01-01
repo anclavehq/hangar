@@ -11,8 +11,8 @@ import (
 
 var errControlBodyTooLarge = errors.New("control request body too large")
 
-func readControlBody(c *fiber.Ctx) ([]byte, error) {
-	return readBoundedBody(c, maxControlXMLBody)
+func readSettingBody(c *fiber.Ctx) ([]byte, error) {
+	return readBoundedBody(c, maxSettingXMLBody)
 }
 
 func readBoundedBody(c *fiber.Ctx, limit int) ([]byte, error) {
