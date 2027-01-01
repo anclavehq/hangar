@@ -223,6 +223,8 @@ func NewRouter(now func() time.Time) *fiber.App {
 	fiberConfig := fiber.Config{
 		BodyLimit:                    0,
 		StreamRequestBody:            true,
+		StrictRouting:                true,
+		Immutable:                    true,
 		DisablePreParseMultipartForm: true,
 		IdleTimeout:                  3 * time.Minute,
 		ReadBufferSize:               readBufferBytes,
@@ -255,16 +257,18 @@ func NewRouter(now func() time.Time) *fiber.App {
 	app.Use(identityMiddleware)
 	app.Use(auditMiddleware)
 
-	app.Options("/:bucket", handleCORSPreflight)
-	app.Options("/:bucket/*", handleCORSPreflight)
-
 	app.Get("/", handleListBuckets)
-	app.Put("/:bucket", handleCreateBucket)
-	app.Delete("/:bucket", handleDeleteBucket)
-	app.Head("/:bucket", handleHeadBucket)
-	app.Post("/:bucket", handleBucketPost)
-	app.Get("/:bucket", handleListObjectsV2)
 
+	for _, path := range []string{"/:bucket", "/:bucket/"} {
+		app.Options(path, handleCORSPreflight)
+		app.Put(path, handleCreateBucket)
+		app.Delete(path, handleDeleteBucket)
+		app.Head(path, handleHeadBucket)
+		app.Post(path, handleBucketPost)
+		app.Get(path, handleListObjectsV2)
+	}
+
+	app.Options("/:bucket/*", handleCORSPreflight)
 	app.Head("/:bucket/*", handleHeadObject)
 	app.Get("/:bucket/*", handleObjectGet)
 	app.Put("/:bucket/*", handleObjectPut)
