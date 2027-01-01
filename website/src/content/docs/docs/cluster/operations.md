@@ -179,7 +179,7 @@ From 0.18 on, a release also speaks the cluster protocol of the release before i
 
 `protocol` in `hangar cluster status` is the version every node speaks, and `nodes[].protocol` the version each one runs. It reaches the new version once the last node is upgraded; a change older releases cannot handle waits until then. A node refuses a peer whose versions do not overlap its own, so upgrade through every release that raised the protocol version.
 
-Protocol version 3 replaced the handshake between nodes. Until every node speaks it, upgraded nodes still accept the older handshake, so finish the upgrade without leaving the cluster on two releases. Once every node has reported version 3, each node logs it, refuses the older handshake and remembers that choice across restarts:
+0.19 brought protocol version 3, which replaces the handshake between nodes. Until every node speaks it, upgraded nodes still accept the older handshake, so finish the upgrade without leaving the cluster on two releases. Once every node has reported version 3, each node logs it, refuses the older handshake and remembers that choice across restarts:
 
 - Add new nodes after the upgrade, on the same release.
 - To return to a release that speaks only version 2, stop every node, install it on every node, then start them. Stop every node again for the next upgrade.
