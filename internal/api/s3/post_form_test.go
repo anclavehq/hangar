@@ -147,3 +147,27 @@ func TestReadPostFile(t *testing.T) {
 		})
 	}
 }
+
+func TestPostUploadStoresEncodedFileAsSent(t *testing.T) {
+	s := newS3TestServer(t)
+	s.do(t, http.MethodPut, "/rawpart", "", nil).Body.Close()
+
+	content := []byte("caf=C3=A9 =\r\nend")
+	form, contentType := buildPostPolicyForm(t, s.key.AccessKeyID, s.key.SecretKey, "rawpart", "k", content)
+	body := bytes.Replace(form.Bytes(), []byte("Content-Type: application/octet-stream\r\n"), []byte("Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n"), 1)
+	if !bytes.Contains(body, []byte("quoted-printable")) {
+		t.Fatal("the form has no encoded part")
+	}
+
+	resp, err := http.Post(s.url+"/rawpart", contentType, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status=%d", resp.StatusCode)
+	}
+	if status, got := statusOf(t, s.do(t, http.MethodGet, "/rawpart/k", "", nil)); status != http.StatusOK || string(got) != string(content) {
+		t.Fatalf("status=%d content=%q, want %q", status, got, content)
+	}
+}
