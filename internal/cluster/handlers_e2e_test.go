@@ -67,7 +67,7 @@ func TestMetadataRPCRoundtrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, _, err := Dial(ctx, rt.Addr(), "a", secret, nil)
+	conn, _, err := Dialer{Self: "b", Secret: secret}.Dial(ctx, "a", rt.Addr())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestChunkRPCRoundtrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, _, err := Dial(ctx, rt.Addr(), "a", secret, nil)
+	conn, _, err := Dialer{Self: "b", Secret: secret}.Dial(ctx, "a", rt.Addr())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestRefRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, _, err := Dial(ctx, rt.Addr(), "a", rt.Cluster.Secret(), nil)
+	conn, _, err := Dialer{Self: "b", Secret: rt.Cluster.Secret()}.Dial(ctx, "a", rt.Addr())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

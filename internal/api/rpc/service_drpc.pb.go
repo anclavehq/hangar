@@ -39,6 +39,8 @@ type DRPCClusterClient interface {
 	DRPCConn() drpc.Conn
 
 	Handshake(ctx context.Context, in *Hello) (*HelloAck, error)
+	Challenge(ctx context.Context, in *ChallengeRequest) (*ChallengeReply, error)
+	Authenticate(ctx context.Context, in *AuthenticateRequest) (*HelloAck, error)
 	HeartbeatStream(ctx context.Context) (DRPCCluster_HeartbeatStreamClient, error)
 	HasChunk(ctx context.Context, in *ChunkRef) (*ChunkPresence, error)
 	HasChunks(ctx context.Context, in *ChunkRefBatch) (*ChunkPresenceBatch, error)
@@ -94,6 +96,24 @@ func (c *drpcClusterClient) DRPCConn() drpc.Conn { return c.cc }
 func (c *drpcClusterClient) Handshake(ctx context.Context, in *Hello) (*HelloAck, error) {
 	out := new(HelloAck)
 	err := c.cc.Invoke(ctx, "/hangar.cluster.v1.Cluster/Handshake", drpcEncoding_File_internal_api_rpc_service_proto{}, in, out)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *drpcClusterClient) Challenge(ctx context.Context, in *ChallengeRequest) (*ChallengeReply, error) {
+	out := new(ChallengeReply)
+	err := c.cc.Invoke(ctx, "/hangar.cluster.v1.Cluster/Challenge", drpcEncoding_File_internal_api_rpc_service_proto{}, in, out)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *drpcClusterClient) Authenticate(ctx context.Context, in *AuthenticateRequest) (*HelloAck, error) {
+	out := new(HelloAck)
+	err := c.cc.Invoke(ctx, "/hangar.cluster.v1.Cluster/Authenticate", drpcEncoding_File_internal_api_rpc_service_proto{}, in, out)
 	if err != nil {
 		return nil, err
 	}
@@ -750,6 +770,8 @@ func (c *drpcClusterClient) ClusterBackup(ctx context.Context, in *BackupStep) (
 
 type DRPCClusterServer interface {
 	Handshake(context.Context, *Hello) (*HelloAck, error)
+	Challenge(context.Context, *ChallengeRequest) (*ChallengeReply, error)
+	Authenticate(context.Context, *AuthenticateRequest) (*HelloAck, error)
 	HeartbeatStream(DRPCCluster_HeartbeatStreamStream) error
 	HasChunk(context.Context, *ChunkRef) (*ChunkPresence, error)
 	HasChunks(context.Context, *ChunkRefBatch) (*ChunkPresenceBatch, error)
@@ -795,6 +817,14 @@ type DRPCClusterServer interface {
 type DRPCClusterUnimplementedServer struct{}
 
 func (s *DRPCClusterUnimplementedServer) Handshake(context.Context, *Hello) (*HelloAck, error) {
+	return nil, drpcerr.WithCode(errors.New("Unimplemented"), drpcerr.Unimplemented)
+}
+
+func (s *DRPCClusterUnimplementedServer) Challenge(context.Context, *ChallengeRequest) (*ChallengeReply, error) {
+	return nil, drpcerr.WithCode(errors.New("Unimplemented"), drpcerr.Unimplemented)
+}
+
+func (s *DRPCClusterUnimplementedServer) Authenticate(context.Context, *AuthenticateRequest) (*HelloAck, error) {
 	return nil, drpcerr.WithCode(errors.New("Unimplemented"), drpcerr.Unimplemented)
 }
 
@@ -960,7 +990,7 @@ func (s *DRPCClusterUnimplementedServer) ClusterBackup(context.Context, *BackupS
 
 type DRPCClusterDescription struct{}
 
-func (DRPCClusterDescription) NumMethods() int { return 41 }
+func (DRPCClusterDescription) NumMethods() int { return 43 }
 
 func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receiver, interface{}, bool) {
 	switch n {
@@ -974,6 +1004,24 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 					)
 			}, DRPCClusterServer.Handshake, true
 	case 1:
+		return "/hangar.cluster.v1.Cluster/Challenge", drpcEncoding_File_internal_api_rpc_service_proto{},
+			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
+				return srv.(DRPCClusterServer).
+					Challenge(
+						ctx,
+						in1.(*ChallengeRequest),
+					)
+			}, DRPCClusterServer.Challenge, true
+	case 2:
+		return "/hangar.cluster.v1.Cluster/Authenticate", drpcEncoding_File_internal_api_rpc_service_proto{},
+			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
+				return srv.(DRPCClusterServer).
+					Authenticate(
+						ctx,
+						in1.(*AuthenticateRequest),
+					)
+			}, DRPCClusterServer.Authenticate, true
+	case 3:
 		return "/hangar.cluster.v1.Cluster/HeartbeatStream", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -981,7 +1029,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_HeartbeatStreamStream{in1.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.HeartbeatStream, true
-	case 2:
+	case 4:
 		return "/hangar.cluster.v1.Cluster/HasChunk", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -990,7 +1038,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ChunkRef),
 					)
 			}, DRPCClusterServer.HasChunk, true
-	case 3:
+	case 5:
 		return "/hangar.cluster.v1.Cluster/HasChunks", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -999,7 +1047,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ChunkRefBatch),
 					)
 			}, DRPCClusterServer.HasChunks, true
-	case 4:
+	case 6:
 		return "/hangar.cluster.v1.Cluster/PutChunk", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1007,7 +1055,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_PutChunkStream{in1.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.PutChunk, true
-	case 5:
+	case 7:
 		return "/hangar.cluster.v1.Cluster/GetChunk", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1016,7 +1064,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_GetChunkStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.GetChunk, true
-	case 6:
+	case 8:
 		return "/hangar.cluster.v1.Cluster/DeleteChunkReplica", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1025,7 +1073,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ChunkRef),
 					)
 			}, DRPCClusterServer.DeleteChunkReplica, true
-	case 7:
+	case 9:
 		return "/hangar.cluster.v1.Cluster/AcquirePending", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1034,7 +1082,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*LeaseRequest),
 					)
 			}, DRPCClusterServer.AcquirePending, true
-	case 8:
+	case 10:
 		return "/hangar.cluster.v1.Cluster/ReleasePending", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1043,7 +1091,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*LeaseRequest),
 					)
 			}, DRPCClusterServer.ReleasePending, true
-	case 9:
+	case 11:
 		return "/hangar.cluster.v1.Cluster/PutMetadata", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1052,7 +1100,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataRecord),
 					)
 			}, DRPCClusterServer.PutMetadata, true
-	case 10:
+	case 12:
 		return "/hangar.cluster.v1.Cluster/GetMetadata", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1061,7 +1109,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataKey),
 					)
 			}, DRPCClusterServer.GetMetadata, true
-	case 11:
+	case 13:
 		return "/hangar.cluster.v1.Cluster/MetadataVersions", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1070,7 +1118,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataKeys),
 					)
 			}, DRPCClusterServer.MetadataVersions, true
-	case 12:
+	case 14:
 		return "/hangar.cluster.v1.Cluster/ListMetadata", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1079,7 +1127,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_ListMetadataStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.ListMetadata, true
-	case 13:
+	case 15:
 		return "/hangar.cluster.v1.Cluster/BucketUsage", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1088,7 +1136,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*BucketUsageRequest),
 					)
 			}, DRPCClusterServer.BucketUsage, true
-	case 14:
+	case 16:
 		return "/hangar.cluster.v1.Cluster/PutVersion", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1097,7 +1145,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataOp),
 					)
 			}, DRPCClusterServer.PutVersion, true
-	case 15:
+	case 17:
 		return "/hangar.cluster.v1.Cluster/GetVersion", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1106,7 +1154,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataKey),
 					)
 			}, DRPCClusterServer.GetVersion, true
-	case 16:
+	case 18:
 		return "/hangar.cluster.v1.Cluster/DeleteVersion", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1115,7 +1163,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MetadataKey),
 					)
 			}, DRPCClusterServer.DeleteVersion, true
-	case 17:
+	case 19:
 		return "/hangar.cluster.v1.Cluster/InitiateMPU", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1124,7 +1172,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MPUPart),
 					)
 			}, DRPCClusterServer.InitiateMPU, true
-	case 18:
+	case 20:
 		return "/hangar.cluster.v1.Cluster/PutMPUPart", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1133,7 +1181,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MPUPart),
 					)
 			}, DRPCClusterServer.PutMPUPart, true
-	case 19:
+	case 21:
 		return "/hangar.cluster.v1.Cluster/CompleteMPU", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1142,7 +1190,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MPUComplete),
 					)
 			}, DRPCClusterServer.CompleteMPU, true
-	case 20:
+	case 22:
 		return "/hangar.cluster.v1.Cluster/AbortMPU", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1151,7 +1199,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*MPUAbort),
 					)
 			}, DRPCClusterServer.AbortMPU, true
-	case 21:
+	case 23:
 		return "/hangar.cluster.v1.Cluster/BucketOp", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1160,7 +1208,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*BucketOpRequest),
 					)
 			}, DRPCClusterServer.BucketOp, true
-	case 22:
+	case 24:
 		return "/hangar.cluster.v1.Cluster/IncRefs", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1169,7 +1217,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*RefDelta),
 					)
 			}, DRPCClusterServer.IncRefs, true
-	case 23:
+	case 25:
 		return "/hangar.cluster.v1.Cluster/DecRefs", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1178,7 +1226,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*RefDelta),
 					)
 			}, DRPCClusterServer.DecRefs, true
-	case 24:
+	case 26:
 		return "/hangar.cluster.v1.Cluster/ReplicaCatchup", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1187,7 +1235,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_ReplicaCatchupStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.ReplicaCatchup, true
-	case 25:
+	case 27:
 		return "/hangar.cluster.v1.Cluster/GetLayout", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1196,7 +1244,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*LayoutRequest),
 					)
 			}, DRPCClusterServer.GetLayout, true
-	case 26:
+	case 28:
 		return "/hangar.cluster.v1.Cluster/ReplicateKV", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1205,7 +1253,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*KVOp),
 					)
 			}, DRPCClusterServer.ReplicateKV, true
-	case 27:
+	case 29:
 		return "/hangar.cluster.v1.Cluster/BulkSyncKV", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1214,7 +1262,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_BulkSyncKVStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.BulkSyncKV, true
-	case 28:
+	case 30:
 		return "/hangar.cluster.v1.Cluster/Join", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1223,7 +1271,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*JoinRequest),
 					)
 			}, DRPCClusterServer.Join, true
-	case 29:
+	case 31:
 		return "/hangar.cluster.v1.Cluster/PullReplicationLog", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1232,7 +1280,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ReplicationLogRequest),
 					)
 			}, DRPCClusterServer.PullReplicationLog, true
-	case 30:
+	case 32:
 		return "/hangar.cluster.v1.Cluster/NotifyReplication", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1241,7 +1289,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ReplicationNotice),
 					)
 			}, DRPCClusterServer.NotifyReplication, true
-	case 31:
+	case 33:
 		return "/hangar.cluster.v1.Cluster/ReplicationSnapshot", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1250,7 +1298,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_ReplicationSnapshotStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.ReplicationSnapshot, true
-	case 32:
+	case 34:
 		return "/hangar.cluster.v1.Cluster/ReplicationStates", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1259,7 +1307,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*ReplicatedKeys),
 					)
 			}, DRPCClusterServer.ReplicationStates, true
-	case 33:
+	case 35:
 		return "/hangar.cluster.v1.Cluster/SeenMarks", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1268,7 +1316,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*SeenMarksRequest),
 					)
 			}, DRPCClusterServer.SeenMarks, true
-	case 34:
+	case 36:
 		return "/hangar.cluster.v1.Cluster/LockKey", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1277,7 +1325,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*KeyLease),
 					)
 			}, DRPCClusterServer.LockKey, true
-	case 35:
+	case 37:
 		return "/hangar.cluster.v1.Cluster/UnlockKey", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1286,7 +1334,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*KeyLease),
 					)
 			}, DRPCClusterServer.UnlockKey, true
-	case 36:
+	case 38:
 		return "/hangar.cluster.v1.Cluster/GCBegin", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1295,7 +1343,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*GCSession),
 					)
 			}, DRPCClusterServer.GCBegin, true
-	case 37:
+	case 39:
 		return "/hangar.cluster.v1.Cluster/GCHeldChunks", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1304,7 +1352,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_GCHeldChunksStream{in2.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.GCHeldChunks, true
-	case 38:
+	case 40:
 		return "/hangar.cluster.v1.Cluster/GCSweep", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return nil, srv.(DRPCClusterServer).
@@ -1312,7 +1360,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						&drpcCluster_GCSweepStream{in1.(drpc.Stream)},
 					)
 			}, DRPCClusterServer.GCSweep, true
-	case 39:
+	case 41:
 		return "/hangar.cluster.v1.Cluster/GCEnd", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1321,7 +1369,7 @@ func (DRPCClusterDescription) Method(n int) (string, drpc.Encoding, drpc.Receive
 						in1.(*GCSession),
 					)
 			}, DRPCClusterServer.GCEnd, true
-	case 40:
+	case 42:
 		return "/hangar.cluster.v1.Cluster/ClusterBackup", drpcEncoding_File_internal_api_rpc_service_proto{},
 			func(srv interface{}, ctx context.Context, in1, in2 interface{}) (drpc.Message, error) {
 				return srv.(DRPCClusterServer).
@@ -1353,6 +1401,46 @@ func (x *drpcCluster_HandshakeStream) GetStream() drpc.Stream {
 }
 
 func (x *drpcCluster_HandshakeStream) SendAndClose(m *HelloAck) error {
+	if err := x.MsgSend(m, drpcEncoding_File_internal_api_rpc_service_proto{}); err != nil {
+		return err
+	}
+	return x.CloseSend()
+}
+
+type DRPCCluster_ChallengeStream interface {
+	drpc.Stream
+	SendAndClose(*ChallengeReply) error
+}
+
+type drpcCluster_ChallengeStream struct {
+	drpc.Stream
+}
+
+func (x *drpcCluster_ChallengeStream) GetStream() drpc.Stream {
+	return x.Stream
+}
+
+func (x *drpcCluster_ChallengeStream) SendAndClose(m *ChallengeReply) error {
+	if err := x.MsgSend(m, drpcEncoding_File_internal_api_rpc_service_proto{}); err != nil {
+		return err
+	}
+	return x.CloseSend()
+}
+
+type DRPCCluster_AuthenticateStream interface {
+	drpc.Stream
+	SendAndClose(*HelloAck) error
+}
+
+type drpcCluster_AuthenticateStream struct {
+	drpc.Stream
+}
+
+func (x *drpcCluster_AuthenticateStream) GetStream() drpc.Stream {
+	return x.Stream
+}
+
+func (x *drpcCluster_AuthenticateStream) SendAndClose(m *HelloAck) error {
 	if err := x.MsgSend(m, drpcEncoding_File_internal_api_rpc_service_proto{}); err != nil {
 		return err
 	}

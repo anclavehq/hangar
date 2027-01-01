@@ -24,7 +24,7 @@ func (r *Runtime) resyncFrom(ctx context.Context, peer NodeID, restoreCut string
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, peerDialTimeout)
-	conn, _, err := Dial(dialCtx, addr, string(r.Cluster.Self()), r.Cluster.Secret(), r.Cluster.cfg.TLSClient)
+	conn, _, err := r.Cluster.dialer().Dial(dialCtx, peer, addr)
 	cancel()
 	if err != nil {
 		return 0, fmt.Errorf("dial %s for a resync: %w", peer, err)

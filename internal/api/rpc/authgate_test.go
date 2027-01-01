@@ -128,3 +128,17 @@ func TestCheckPeerRefusesAnotherNodeID(t *testing.T) {
 		t.Fatalf("no transport: err=%v, want errUnauthenticated", err)
 	}
 }
+
+func TestRefuseLegacyAcceptsNoLaterLegacyConnection(t *testing.T) {
+	auth := NewConnAuth()
+	auth.RefuseLegacy()
+
+	tr := fakeTransport{}
+	if auth.MarkLegacy(tr, "peer") || auth.authorized(tr) {
+		t.Fatal("legacy handshake that ends after the refusal is accepted")
+	}
+	auth.Mark(tr, "peer")
+	if !auth.authorized(tr) {
+		t.Fatal("challenge handshake refused")
+	}
+}

@@ -13,7 +13,7 @@ import (
 func TestPooledConnectionSurvivesCallsCanceledAsTheyEnd(t *testing.T) {
 	secret := testSecret(0x51)
 	peer := startFakePeer(t, "peer", secret)
-	pool := NewConnPool("self", secret, func(NodeID) string { return peer.addr })
+	pool := NewConnPool(Dialer{Self: "self", Secret: secret}, func(NodeID) string { return peer.addr })
 	t.Cleanup(pool.Close)
 
 	store := &ClusteredChunkStore{pool: pool}

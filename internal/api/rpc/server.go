@@ -2,28 +2,43 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
 	"storj.io/drpc"
+	"storj.io/drpc/drpccache"
 	"storj.io/drpc/drpcctx"
 )
 
+var (
+	errNoConnection  = errors.New("cluster: the handshake needs a connection of its own")
+	errNoChallenge   = errors.New("cluster: no challenge is pending on this connection")
+	errLegacyRefused = errors.New("cluster: every node speaks a newer protocol: upgrade this node")
+)
+
 const (
-	ProtoVersion uint32 = 2
+	ProtoVersion uint32 = 3
 
 	// MinProtoVersion is the oldest protocol this release still speaks. Each release keeps its
 	// predecessor's version here, so a cluster upgrades one node at a time.
 	MinProtoVersion uint32 = 2
+
+	// MutualProtoVersion brought the handshake in which each side answers a fresh challenge. The
+	// Hello of older releases proves nothing about the node that answers and is valid on any node.
+	MutualProtoVersion uint32 = 3
 )
 
 type Bridge interface {
 	VerifyHello(h *Hello, now time.Time) error
+	AnswerChallenge(request *ChallengeRequest, tr drpc.Transport) (*ChallengeReply, ProofCheck, error)
 	BuildHeartbeat() *Heartbeat
 	OnHeartbeat(h *Heartbeat)
 	ViewVersion() uint64
 	LayoutVersion() uint64
 }
+
+type ProofCheck func(proof []byte) error
 
 // IdentityVerifier checks that the transport a handshake arrived on belongs to the node it names,
 // beyond the shared secret.
@@ -112,22 +127,88 @@ func (s *Server) Handshake(ctx context.Context, h *Hello) (*HelloAck, error) {
 	}
 
 	tr, hasTransport := drpcctx.Transport(ctx)
-	if verifier, ok := s.bridge.(IdentityVerifier); ok && hasTransport {
-		if err := verifier.VerifyPeerIdentity(h.NodeId, tr); err != nil {
+	if hasTransport {
+		if err := s.verifyIdentity(h.NodeId, tr); err != nil {
 			return &HelloAck{Accepted: false, Reason: err.Error(), ProtoVersion: ProtoVersion, MinProtoVersion: MinProtoVersion}, nil
 		}
-	}
-	if s.Auth != nil && hasTransport {
-		s.Auth.Mark(tr, h.NodeId)
+		if !s.Auth.MarkLegacy(tr, h.NodeId) {
+			return &HelloAck{Accepted: false, Reason: errLegacyRefused.Error(), ProtoVersion: ProtoVersion, MinProtoVersion: MinProtoVersion}, nil
+		}
 	}
 
+	return s.acceptedAck(), nil
+}
+
+func (s *Server) acceptedAck() *HelloAck {
 	return &HelloAck{
 		Accepted:        true,
 		ViewVersion:     s.bridge.ViewVersion(),
 		LayoutVersion:   s.bridge.LayoutVersion(),
 		ProtoVersion:    ProtoVersion,
 		MinProtoVersion: MinProtoVersion,
-	}, nil
+	}
+}
+
+func (s *Server) verifyIdentity(nodeID string, tr drpc.Transport) error {
+	verifier, ok := s.bridge.(IdentityVerifier)
+	if !ok {
+		return nil
+	}
+	return verifier.VerifyPeerIdentity(nodeID, tr)
+}
+
+type pendingChallengeKey struct{}
+
+type pendingChallenge struct {
+	nodeID string
+	check  ProofCheck
+}
+
+func (s *Server) Challenge(ctx context.Context, request *ChallengeRequest) (*ChallengeReply, error) {
+	if s.bridge == nil {
+		return s.DRPCClusterUnimplementedServer.Challenge(ctx, request)
+	}
+
+	connection := drpccache.FromContext(ctx)
+	tr, ok := drpcctx.Transport(ctx)
+	if !ok || connection == nil {
+		return nil, errNoConnection
+	}
+
+	reply, check, err := s.bridge.AnswerChallenge(request, tr)
+	if err != nil {
+		return nil, err
+	}
+
+	connection.Store(pendingChallengeKey{}, &pendingChallenge{nodeID: request.NodeId, check: check})
+	return reply, nil
+}
+
+func (s *Server) Authenticate(ctx context.Context, request *AuthenticateRequest) (*HelloAck, error) {
+	if s.bridge == nil {
+		return s.DRPCClusterUnimplementedServer.Authenticate(ctx, request)
+	}
+
+	connection := drpccache.FromContext(ctx)
+	tr, ok := drpcctx.Transport(ctx)
+	if !ok || connection == nil {
+		return nil, errNoConnection
+	}
+
+	pending, _ := connection.Load(pendingChallengeKey{}).(*pendingChallenge)
+	connection.Store(pendingChallengeKey{}, nil)
+	if pending == nil {
+		return nil, errNoChallenge
+	}
+	if err := pending.check(request.Proof); err != nil {
+		return nil, err
+	}
+	if err := s.verifyIdentity(pending.nodeID, tr); err != nil {
+		return nil, err
+	}
+
+	s.Auth.Mark(tr, pending.nodeID)
+	return s.acceptedAck(), nil
 }
 
 func (s *Server) HeartbeatStream(stream DRPCCluster_HeartbeatStreamStream) error {
@@ -140,7 +221,7 @@ func (s *Server) HeartbeatStream(stream DRPCCluster_HeartbeatStreamStream) error
 		if err != nil {
 			return err
 		}
-		if err := s.Auth.checkPeer(stream.Context(), hb.GetNodeId()); err != nil {
+		if err := s.Auth.checkHeartbeat(stream.Context(), hb); err != nil {
 			return err
 		}
 

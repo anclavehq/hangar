@@ -221,6 +221,10 @@ type Cluster struct {
 
 	replay *replayGuard
 
+	legacyRefused   atomic.Bool
+	legacyRefusedCB func()
+	legacyPeers     *legacyPeers
+
 	metadataSynced atomic.Uint64
 	walSeen        walSeen
 }
@@ -273,6 +277,7 @@ func New(cfg Config) *Cluster {
 		view:   NewView(),
 		replay: newReplayGuard(),
 	}
+	c.legacyPeers = newLegacyPeers(c.allowsLegacyHandshake)
 
 	now := cfg.NowFn()
 	c.view.Upsert(NodeState{
@@ -369,7 +374,15 @@ func (c *Cluster) NodeStatus(id NodeID) Status {
 	return StatusUnknown
 }
 
+// VerifyHello checks the handshake of releases before rpc.MutualProtoVersion.
 func (c *Cluster) VerifyHello(h *rpc.Hello, now time.Time) error {
+	if !c.allowsLegacyHandshake() {
+		return ErrLegacyHandshake
+	}
+	if NodeID(h.GetNodeId()) == c.cfg.NodeID {
+		return ErrAuthFailed
+	}
+
 	err := VerifyHello(h, c.cfg.Secret, nil, now)
 	if err != nil && !errors.Is(err, ErrAuthFailed) {
 		return err
@@ -433,6 +446,9 @@ func (c *Cluster) OnHeartbeat(h *rpc.Heartbeat) {
 	onBehind := c.layoutBehindCB
 	c.mu.Unlock()
 
+	if !behind {
+		c.settleHandshake()
+	}
 	c.observeMetadataLogSeq(id, h.MetadataLogSeq)
 
 	if behind && onBehind != nil {

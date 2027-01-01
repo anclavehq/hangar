@@ -225,6 +225,10 @@ func TestVerifyHello(t *testing.T) {
 	}
 }
 
+func legacyDialer(self NodeID, secret []byte) Dialer {
+	return Dialer{Self: self, Secret: secret, legacy: newLegacyPeers(func() bool { return true })}
+}
+
 type handshakeImpl struct {
 	rpc.DRPCClusterUnimplementedServer
 
@@ -297,7 +301,7 @@ func TestDialHandshakeSuccess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	conn, ack, err := DialTransport(ctx, cli, "n1", secret)
+	conn, ack, err := legacyDialer("n1", secret).Handshake(ctx, "", cli)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
@@ -320,7 +324,7 @@ func TestDialHandshakeRejected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, err := DialTransport(ctx, cli, "n1", wrong)
+	_, _, err := legacyDialer("n1", wrong).Handshake(ctx, "", cli)
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}
@@ -337,7 +341,7 @@ func TestDialHandshakeVersionMismatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, err := DialTransport(ctx, cli, "n1", secret)
+	_, _, err := legacyDialer("n1", secret).Handshake(ctx, "", cli)
 	if !errors.Is(err, ErrVersionMismatch) {
 		t.Fatalf("got %v want %v", err, ErrVersionMismatch)
 	}
@@ -427,7 +431,7 @@ func TestDialHandshakeServerReject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, err := DialTransport(ctx, cli, "n1", secret)
+	_, _, err := legacyDialer("n1", secret).Handshake(ctx, "", cli)
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}

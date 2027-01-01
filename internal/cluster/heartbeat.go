@@ -38,7 +38,7 @@ func (c *Cluster) PeerLoop(ctx context.Context, peerID NodeID, addr string) {
 		}
 
 		dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-		conn, _, err := Dial(dialCtx, addr, string(c.cfg.NodeID), c.cfg.Secret, c.cfg.TLSClient)
+		conn, _, err := c.dialer().Dial(dialCtx, peerID, addr)
 		cancel()
 		if err != nil {
 			if !sleepCtx(ctx, backoff) {
@@ -76,6 +76,10 @@ func (c *Cluster) runStream(ctx context.Context, conn *drpcconn.Conn) {
 			hb, err := stream.Recv()
 			if err != nil {
 				errCh <- err
+				return
+			}
+			if hb.ProtoVersion >= rpc.MutualProtoVersion && c.legacyPeers.has(conn) {
+				errCh <- ErrAuthFailed
 				return
 			}
 			c.OnHeartbeat(hb)

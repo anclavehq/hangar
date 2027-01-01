@@ -124,10 +124,9 @@ func TestDialTLSRoundtrip(t *testing.T) {
 	}
 
 	secret := testSecret(0x77)
-	impl := &handshakeImpl{secret: secret, peers: nil, viewVersion: 1, layoutVersion: 1}
 
 	mux := drpcmux.New()
-	if err := rpc.DRPCRegisterCluster(mux, impl); err != nil {
+	if err := rpc.DRPCRegisterCluster(mux, rpc.NewServer(New(Config{NodeID: "server", Secret: secret}))); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	srv := drpcserver.New(mux)
@@ -151,7 +150,7 @@ func TestDialTLSRoundtrip(t *testing.T) {
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer dialCancel()
 
-	conn, ack, err := Dial(dialCtx, ln.Addr().String(), "client", secret, cliCfg)
+	conn, ack, err := Dialer{Self: "client", Secret: secret, TLS: cliCfg}.Dial(dialCtx, "server", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("Dial via TLS: %v", err)
 	}
@@ -202,7 +201,7 @@ func TestBoundNodeIdentityRefusesAnIDTheCertificateDoesNotName(t *testing.T) {
 			dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer dialCancel()
 
-			conn, _, err := Dial(dialCtx, rt.Addr(), tt.nodeID, secret, cliCfg)
+			conn, _, err := Dialer{Self: NodeID(tt.nodeID), Secret: secret, TLS: cliCfg}.Dial(dialCtx, "localhost", rt.Addr())
 			if conn != nil {
 				defer conn.Close()
 			}
