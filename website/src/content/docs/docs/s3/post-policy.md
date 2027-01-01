@@ -61,7 +61,7 @@ curl -i "http://127.0.0.1:9000/photos" \
 | `x-amz-credential` | `<access-key>/<yyyymmdd>/<region>/s3/aws4_request` |
 | `x-amz-date` | Signing timestamp, `yyyymmddThhmmssZ`. Its date must match the date in `x-amz-credential` |
 | `x-amz-signature` | Hex HMAC-SHA256 of the base64 policy, with the SigV4 signing key for the credential scope |
-| `file` | The file. If no field is named `file`, the first file field is used |
+| `file` | The file, last in the form. The first field named `file` or carrying a file name is taken as the file |
 
 Optional fields:
 
@@ -76,7 +76,9 @@ Optional fields:
 
 Without SSE fields, the [bucket default encryption](/docs/s3/bucket-encryption/) applies.
 
-Field names are case-insensitive.
+Field names are case-insensitive. When a field is sent twice, the first value counts.
+
+Put the file last, as in S3: Hangar checks the signature and the policy before it reads the file, and ignores the fields that come after it. The fields before the file can take 64 KiB in total, and the file 5 GiB.
 
 ## Policy document
 
@@ -107,7 +109,8 @@ Field names are case-insensitive.
 | `204 No Content` | Upload stored (default) |
 | `201 Created` | Upload stored and `success_action_status=201` |
 | `303 See Other` | Upload stored and a valid `success_action_redirect` or `redirect` URL |
-| `400 MalformedPOSTRequest` | A required field or the file is missing |
+| `400 MalformedPOSTRequest` | A required field or the file is missing, or comes after the file |
+| `400 MaxPostPreDataLengthExceeded` | The fields before the file exceed 64 KiB |
 | `400 InvalidArgument` | Wrong algorithm, malformed credential, a service other than `s3`, an `x-amz-date` whose date differs from the credential date, or an invalid SSE or Object Lock field |
 | `400 InvalidRequest` | Object Lock fields on a bucket without Object Lock |
 | `400 MalformedXML` | The `tagging` field is not a valid `Tagging` document |
