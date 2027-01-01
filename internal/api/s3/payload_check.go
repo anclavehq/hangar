@@ -39,23 +39,46 @@ type validatingReader struct {
 	checksums  []checksumCheck
 	chunked    *chunkedReader
 	trailerAlg string
-	done       bool
+	length     int64
+	received   int64
+	err        error
 }
 
+// Read keeps returning the error that ended the body: io.ReadFull drops an error that comes with
+// the last bytes it asked for, so the failed check must still be there on the next read.
 func (v *validatingReader) Read(p []byte) (int, error) {
+	if v.err != nil {
+		return 0, v.err
+	}
+
 	n, err := v.r.Read(p)
 	if n > 0 {
+		v.received += int64(n)
 		v.write(p[:n])
 	}
 
-	if errors.Is(err, io.EOF) && !v.done {
-		v.done = true
-		if verr := v.verify(); verr != nil {
-			return n, verr
-		}
+	if err != nil {
+		v.err = v.end(err)
+	}
+	return n, v.err
+}
+
+// end never returns io.ErrUnexpectedEOF, which the readers of the body take for a short last block.
+func (v *validatingReader) end(err error) error {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("%w: connection closed after %d bytes", ErrIncompleteBody, v.received)
+	}
+	if !errors.Is(err, io.EOF) {
+		return err
 	}
 
-	return n, err
+	if v.length >= 0 && v.received < v.length {
+		return fmt.Errorf("%w: got %d of %d bytes", ErrIncompleteBody, v.received, v.length)
+	}
+	if verr := v.verify(); verr != nil {
+		return verr
+	}
+	return io.EOF
 }
 
 func (v *validatingReader) write(b []byte) {
@@ -189,7 +212,9 @@ func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
 		return nil, 0, err
 	}
 
-	vr := &validatingReader{r: c.Request().BodyStream(), wantMD5B64: wantMD5}
+	length := int64(c.Request().Header.ContentLength())
+
+	vr := &validatingReader{r: c.Request().BodyStream(), wantMD5B64: wantMD5, length: length}
 	if wantMD5 != "" {
 		vr.md5h = md5.New()
 	}
@@ -197,8 +222,6 @@ func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
 	if algo, value := parseChecksum(c); value != "" {
 		vr.addChecksum(algo, func() (string, error) { return value, nil })
 	}
-
-	length := int64(c.Request().Header.ContentLength())
 
 	ah, _ := c.Locals("s3_auth").(*AuthHeader)
 	if ah != nil && ah.Streaming {
@@ -209,6 +232,7 @@ func prepareUploadBody(c *fiber.Ctx) (*validatingReader, int64, error) {
 
 		vr.chunked = newChunkedReader(vr.r, ah, declared)
 		vr.r = vr.chunked
+		vr.length = declared
 		length = declared
 
 		if ah.Trailer {
