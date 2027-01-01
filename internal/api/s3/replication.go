@@ -215,7 +215,7 @@ func handlePutBucketReplication(c *fiber.Ctx) error {
 		return resp
 	}
 
-	body, err := readControlBody(c)
+	body, err := readSettingBody(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name)
 	}

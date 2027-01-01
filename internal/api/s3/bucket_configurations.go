@@ -84,7 +84,7 @@ func putBucketConfiguration(c *fiber.Ctx, name, id string, spec bucketConfigurat
 		return writeError(c, fiber.StatusBadRequest, "InvalidArgument", "the id query parameter is required", "/"+name)
 	}
 
-	body, err := readControlBody(c)
+	body, err := readSettingBody(c)
 	if err != nil {
 		return controlBodyError(c, err, "/"+name)
 	}

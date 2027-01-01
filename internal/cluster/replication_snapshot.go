@@ -137,15 +137,15 @@ func (l *replicationLog) snapshot(send func(*rpc.ReplicationSnapshotChunk) error
 	it := newStateIterator(snap, ReplicatedPrefixes)
 	defer it.close()
 	for it.next() {
+		recordSize := len(it.current.Key) + len(it.current.Value)
+		if len(chunk.Records) > 0 && (len(chunk.Records) == snapshotChunkRecords || size+recordSize > snapshotChunkBytes) {
+			if err := send(chunk); err != nil {
+				return err
+			}
+			chunk, size = &rpc.ReplicationSnapshotChunk{}, 0
+		}
 		chunk.Records = append(chunk.Records, it.current)
-		size += len(it.current.Key) + len(it.current.Value)
-		if len(chunk.Records) < snapshotChunkRecords && size < snapshotChunkBytes {
-			continue
-		}
-		if err := send(chunk); err != nil {
-			return err
-		}
-		chunk, size = &rpc.ReplicationSnapshotChunk{}, 0
+		size += recordSize
 	}
 	if it.err != nil {
 		return it.err

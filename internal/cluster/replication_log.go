@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -19,10 +20,15 @@ import (
 
 const (
 	maxEntryBytes   = 1 << 20
+	maxRecordBytes  = 4<<20 - 64<<10
 	maxBatchEntries = 512
 	maxBatchBytes   = 2 << 20
 	maxLogEntries   = 1_000_000
 )
+
+// errRecordTooLarge refuses a record that would not fit in one RPC message. Once in the log it would
+// stop every peer there, and the changes after it, key revocations included, would never reach them.
+var errRecordTooLarge = errors.New("record is too large to replicate")
 
 // replicationLog is this node's ordered log of cluster-wide setting changes. Every hooked write
 // of a replicated key commits, in the same batch, the record state of each key and one log
@@ -301,6 +307,11 @@ func (l *replicationLog) Augment(ops []database.BatchOp) ([]database.BatchOp, fu
 	}
 	if l.closed.Load() {
 		return nil, nil, errReplicationClosed
+	}
+	for _, r := range records {
+		if size := len(r.Key) + len(r.Value); size > maxRecordBytes {
+			return nil, nil, fmt.Errorf("%w: %.100q holds %d bytes, the limit is %d", errRecordTooLarge, r.Key, size, maxRecordBytes)
+		}
 	}
 
 	unlock := l.stripes.lock(keys)
