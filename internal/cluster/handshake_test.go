@@ -353,6 +353,23 @@ func TestDialerSendsALegacyHelloOnlyDuringAnUpgrade(t *testing.T) {
 	}
 }
 
+func TestLegacyReplayIsRefusedForAsLongAsTheHelloIsValid(t *testing.T) {
+	secret := testSecret(0x01)
+	c := upgradingCluster(Config{NodeID: "b", Secret: secret})
+	hello, err := BuildHello("peer", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sent := time.UnixMilli(hello.Ts)
+	if err := c.VerifyHello(hello, sent.Add(-HandshakeWindow)); err != nil {
+		t.Fatalf("Hello from a clock that runs ahead: %v", err)
+	}
+	if err := c.VerifyHello(hello, sent.Add(HandshakeWindow)); !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("replay at the end of its validity: %v", err)
+	}
+}
+
 func TestHandshakeOverTLS(t *testing.T) {
 	cert, key, ca := writeSelfSignedTLS(t)
 	srvCfg, cliCfg, err := BuildTLSConfigs(TLSOptions{CertFile: cert, KeyFile: key, CAFile: ca, ServerName: "127.0.0.1"})
@@ -525,6 +542,20 @@ func TestHeartbeatAheadOfTheLayoutDoesNotEndTheUpgrade(t *testing.T) {
 	c.OnHeartbeat(&rpc.Heartbeat{NodeId: "peer", ProtoVersion: ProtoVersion, LayoutVersion: 2})
 	if c.legacyRefused.Load() {
 		t.Fatal("upgrade ended before the members of the newer layout are known")
+	}
+}
+
+func TestLegacyHelloCannotMoveToAnotherNodeID(t *testing.T) {
+	secret := testSecret(0x01)
+	c := upgradingCluster(Config{NodeID: "b", Secret: secret})
+	hello, err := BuildHello("node-10", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hello.NodeId, hello.Nonce = "node-1", append([]byte("0"), hello.Nonce...)
+	if err := c.VerifyHello(hello, time.Now()); !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("Hello of node-10 accepted as node-1: %v", err)
 	}
 }
 
