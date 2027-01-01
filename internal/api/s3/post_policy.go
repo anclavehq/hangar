@@ -8,7 +8,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"mime/multipart"
 	"net/url"
 	"strings"
 	"time"
@@ -36,22 +35,14 @@ type postPolicyDoc struct {
 func handlePostPolicy(c *fiber.Ctx) error {
 	bucketName := c.Params("bucket")
 
-	form, err := c.MultipartForm()
+	form, err := readPostForm(c)
+	if errors.Is(err, errPostFieldsTooLarge) {
+		return writeError(c, fiber.StatusBadRequest, "MaxPostPreDataLengthExceeded", err.Error(), "/"+bucketName)
+	}
 	if err != nil {
 		return writeError(c, fiber.StatusBadRequest, "MalformedPOSTRequest", err.Error(), "/"+bucketName)
 	}
-
-	formLower := make(map[string][]string, len(form.Value))
-	for k, v := range form.Value {
-		formLower[strings.ToLower(k)] = v
-	}
-
-	get := func(k string) string {
-		if v := formLower[strings.ToLower(k)]; len(v) > 0 {
-			return v[0]
-		}
-		return ""
-	}
+	get := form.get
 
 	policyB64 := get("policy")
 	signature := get("x-amz-signature")
@@ -116,17 +107,20 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", "policy expired", "/"+bucketName)
 	}
 
-	fileHdr, fileErr := pickFormFile(form)
-	if fileErr != nil {
-		return writeError(c, fiber.StatusBadRequest, "MalformedPOSTRequest", fileErr.Error(), "/"+bucketName)
+	if form.file == nil {
+		return writeError(c, fiber.StatusBadRequest, "MalformedPOSTRequest", "no file field in form", "/"+bucketName)
 	}
 
-	objectKey := strings.ReplaceAll(keyTpl, filenamePlaceholder, fileHdr.Filename)
+	objectKey := strings.ReplaceAll(keyTpl, filenamePlaceholder, form.file.FileName())
 	if len(objectKey) > maxObjectKeyBytes {
 		return writeKeyTooLong(c, bucketName, objectKey)
 	}
 
-	if err := validatePolicyConditions(doc.Conditions, bucketName, objectKey, fileHdr.Size, formLower); err != nil {
+	if err := validatePolicyConditions(doc.Conditions, bucketName, objectKey, form.values); err != nil {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+objectKey)
+	}
+	sizeRange, err := policySizeRange(doc.Conditions)
+	if err != nil {
 		return writeError(c, fiber.StatusForbidden, "AccessDenied", err.Error(), "/"+bucketName+"/"+objectKey)
 	}
 
@@ -169,30 +163,33 @@ func handlePostPolicy(c *fiber.Ctx) error {
 		return fieldsResp()
 	}
 
-	src, openErr := fileHdr.Open()
-	if openErr != nil {
-		return writeError(c, fiber.StatusInternalServerError, "InternalError", openErr.Error(), "/"+bucketName)
-	}
-	defer src.Close()
-
 	contentType := get("Content-Type")
 	if contentType == "" {
-		contentType = fileHdr.Header.Get("Content-Type")
+		contentType = form.file.Header.Get("Content-Type")
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 
-	headers, headersErr := objectHeadersFromForm(form.Value)
+	headers, headersErr := objectHeadersFromForm(form.values)
 	if headersErr != nil {
 		return objectHeadersErrorResponse(c, headersErr, "/"+bucketName+"/"+objectKey)
+	}
+
+	file, err := readPostFile(form.file, sizeRange.max)
+	if err != nil {
+		return writeError(c, fiber.StatusBadRequest, "MalformedPOSTRequest", err.Error(), "/"+bucketName+"/"+objectKey)
+	}
+	defer file.Close()
+	if !sizeRange.allows(file.size) {
+		return writeError(c, fiber.StatusForbidden, "AccessDenied", "content-length out of range", "/"+bucketName+"/"+objectKey)
 	}
 
 	putReq := &object.PutObjectRequest{
 		Bucket:              bucketName,
 		Key:                 objectKey,
-		Body:                src,
-		ContentLength:       fileHdr.Size,
+		Body:                file,
+		ContentLength:       file.size,
 		ContentType:         contentType,
 		SSE:                 fields.sse,
 		Tags:                fields.tags,
@@ -373,19 +370,7 @@ func policyCoversField(conditions []json.RawMessage, field string) bool {
 	return false
 }
 
-func pickFormFile(form *multipart.Form) (*multipart.FileHeader, error) {
-	if files, ok := form.File["file"]; ok && len(files) > 0 {
-		return files[0], nil
-	}
-	for _, headers := range form.File {
-		if len(headers) > 0 {
-			return headers[0], nil
-		}
-	}
-	return nil, fmt.Errorf("no file field in form")
-}
-
-func validatePolicyConditions(conditions []json.RawMessage, bucketName, objectKey string, size int64, formValues map[string][]string) error {
+func validatePolicyConditions(conditions []json.RawMessage, bucketName, objectKey string, formValues map[string][]string) error {
 	for _, raw := range conditions {
 		raw = []byte(strings.TrimSpace(string(raw)))
 		if len(raw) == 0 {
@@ -402,14 +387,6 @@ func validatePolicyConditions(conditions []json.RawMessage, bucketName, objectKe
 			op, _ := arr[0].(string)
 			switch op {
 			case "content-length-range":
-				if len(arr) != 3 {
-					return fmt.Errorf("malformed content-length-range")
-				}
-				minV, _ := toInt64(arr[1])
-				maxV, _ := toInt64(arr[2])
-				if size < minV || size > maxV {
-					return fmt.Errorf("content-length out of range")
-				}
 			case "eq", "starts-with":
 				if len(arr) != 3 {
 					return fmt.Errorf("malformed %s condition", op)

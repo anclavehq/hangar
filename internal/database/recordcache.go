@@ -8,7 +8,10 @@ import (
 	"github.com/cockroachdb/pebble"
 )
 
-const recordCacheMaxEntries = 4096
+const (
+	recordCacheMaxEntries  = 4096
+	recordCacheMaxKeyBytes = 512
+)
 
 type recordInvalidator interface {
 	invalidate(key []byte)
@@ -62,6 +65,10 @@ func NewRecordCache[T any]() *RecordCache[T] {
 }
 
 func (c *RecordCache[T]) Get(db *PebbleDB, key []byte, decode func([]byte) (T, error)) (T, error) {
+	if len(key) > recordCacheMaxKeyBytes {
+		return readRecord(db, key, decode)
+	}
+
 	if value, absent, ok := c.lookup(db, key); ok {
 		if absent {
 			return value, pebble.ErrNotFound
@@ -86,6 +93,15 @@ func (c *RecordCache[T]) Get(db *PebbleDB, key []byte, decode func([]byte) (T, e
 
 	c.fill(key, entry, version, value)
 	return value, nil
+}
+
+func readRecord[T any](db *PebbleDB, key []byte, decode func([]byte) (T, error)) (T, error) {
+	raw, err := db.Get(key)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return decode(raw)
 }
 
 func (c *RecordCache[T]) lookup(db *PebbleDB, key []byte) (T, bool, bool) {

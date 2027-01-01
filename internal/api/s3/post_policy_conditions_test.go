@@ -39,7 +39,7 @@ func TestValidatePolicyConditions(t *testing.T) {
 				t.Fatalf("conditions json: %v", err)
 			}
 
-			err := validatePolicyConditions(conditions, "b", tc.objectKey, 5, form)
+			err := validatePolicyConditions(conditions, "b", tc.objectKey, form)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
 			}
