@@ -370,6 +370,43 @@ func TestLegacyReplayIsRefusedForAsLongAsTheHelloIsValid(t *testing.T) {
 	}
 }
 
+func TestUnauthenticatedConnectionIsClosedAfterTheDeadline(t *testing.T) {
+	secret := testSecret(0x01)
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := rpc.NewConnAuth()
+	ln := newAuthListener(raw, auth)
+	ln.timeout = 200 * time.Millisecond
+	srv := rpc.NewServer(New(Config{NodeID: "b", Secret: secret}))
+	srv.Auth = auth
+	serveListener(t, clusterMux(t, srv), ln, auth)
+
+	authenticated, _, err := Dialer{Self: "a", Secret: secret}.Dial(handshakeContext(t), "b", raw.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer authenticated.Close()
+
+	idle, err := net.Dial("tcp", raw.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	if err := idle.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(idle); err != nil {
+		t.Fatalf("idle connection still open: %v", err)
+	}
+
+	_, err = rpc.NewDRPCClusterClient(authenticated).HasChunk(handshakeContext(t), &rpc.ChunkRef{Hash: "h"})
+	if drpcerr.Code(err) != codeUnimplemented {
+		t.Fatalf("authenticated connection after the deadline: %v", err)
+	}
+}
+
 func TestHandshakeOverTLS(t *testing.T) {
 	cert, key, ca := writeSelfSignedTLS(t)
 	srvCfg, cliCfg, err := BuildTLSConfigs(TLSOptions{CertFile: cert, KeyFile: key, CAFile: ca, ServerName: "127.0.0.1"})
