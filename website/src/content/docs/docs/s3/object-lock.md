@@ -106,7 +106,7 @@ aws --endpoint-url http://127.0.0.1:9000 \
 Rules for changing retention while it is still active:
 
 - `COMPLIANCE`: you can extend the date. Shortening it or switching to `GOVERNANCE` returns `403 AccessDenied`, for every key.
-- `GOVERNANCE`: any key with `write` can extend the date or switch to `COMPLIANCE`. Shortening it requires `x-amz-bypass-governance-retention: true` on a request signed by a key with the `admin` permission.
+- `GOVERNANCE`: any key with `write` can extend the date or switch to `COMPLIANCE`. Shortening it requires `x-amz-bypass-governance-retention: true` on a request signed by a key with the `admin` permission and access to the bucket.
 
 Once the retain-until date has passed, the version is no longer protected and any new retention can be set.
 
@@ -120,8 +120,9 @@ Once the retain-until date has passed, the version is no longer protected and an
 | `PutObject`, `CopyObject`, `CompleteMultipartUpload` on a locked key, versioning enabled | Succeeds: a new version is written, the locked one stays |
 | `PutObject`, `CopyObject`, `CompleteMultipartUpload` replacing a locked `null` version, versioning suspended | `403 AccessDenied` |
 | `DeleteObject` without `versionId` on a locked `null` version, versioning suspended | `403 AccessDenied` |
+| [Replication](/docs/s3/replication/) write that reuses the id of a locked version | `403 AccessDenied`; the same object sent again succeeds and changes nothing |
 
-Under `GOVERNANCE`, `DeleteObject` and `DeleteObjects` honour `x-amz-bypass-governance-retention: true` when the request is signed by a key with the `admin` permission. From any other key the header is ignored. `COMPLIANCE` retention and legal holds cannot be bypassed; turn the hold off with `put-object-legal-hold --legal-hold Status=OFF` first.
+Under `GOVERNANCE`, `DeleteObject` and `DeleteObjects` honour `x-amz-bypass-governance-retention: true` when the request is signed by a key with the `admin` permission and access to the bucket. From any other key the header is ignored. `COMPLIANCE` retention and legal holds cannot be bypassed; turn the hold off with `put-object-legal-hold --legal-hold Status=OFF` first.
 
 Lifecycle expiration goes through the same checks. On a versioned bucket it adds a delete marker and never removes a locked version.
 

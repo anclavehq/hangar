@@ -5,6 +5,24 @@ description: User-facing changes in each Hangar release, newest first.
 
 Each section lists the features and fixes of one release, newest first. Release binaries and images are on [GitHub](https://github.com/anclavehq/hangar/releases).
 
+## Unreleased
+
+### Breaking
+
+- Browser uploads (`POST` with a form) need the file last, as in S3. Fields after the file are ignored, the fields before it are limited to 64 KiB, and the file to 5 GiB. See [POST policy](/docs/s3/post-policy/#form-fields).
+- A bucket or object setting sent as XML or JSON through the S3 API is limited to 1 MiB instead of 8 MiB. `DeleteObjects` and `CompleteMultipartUpload` keep 8 MiB.
+- A presigned URL no longer accepts `X-Hangar-*` headers it does not sign.
+
+### Security
+
+- An upload whose SHA-256, `Content-MD5` or `x-amz-checksum-*` does not match is refused at every size. `PutObject` and `UploadPart` accepted it when the body ended exactly at the end of a read block, such as any multiple of 256 KiB. An upload cut before its end is refused too.
+- Browser uploads check the signature and the policy before reading the file, so a request without valid credentials no longer fills the temporary disk or the memory.
+- A replication write can no longer replace a version under Object Lock retention or legal hold, or put a delete marker in its place.
+- The `replication` permission and the Governance-mode bypass of an `admin` key apply only to the buckets the key can access.
+- `/bucket//` names the object `/`, not the bucket: a permission on objects no longer reaches bucket operations such as `?versions` or `?cors`.
+- Work that goes on after a request, such as hashing, access logging and replication, no longer risks using the bucket name of a later request.
+- In cluster mode, a record too large to copy to the other nodes is refused instead of blocking every later settings change, access key revocations included.
+
 ## v0.18.1 (2026-12-14)
 
 ### Fixes

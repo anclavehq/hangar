@@ -63,7 +63,7 @@ S3 keys take five permissions:
 | `write` | Create buckets, upload and copy objects, multipart uploads, browser POST uploads, change bucket and object settings except the bucket policy, Public Access Block and replication rules. |
 | `delete` | Delete objects and buckets. |
 | `admin` | Everything above. Also sets and deletes bucket policies, Public Access Block and replication rules, and bypasses Object Lock governance retention. A bucket policy cannot grant these. |
-| `replication` | Writes from a [replication](/docs/s3/replication/) source keep the source version id and time. Combine it with `read`, `write` and `delete`. |
+| `replication` | Writes from a [replication](/docs/s3/replication/) source keep the source version id and time, in the buckets the key can access. Combine it with `read`, `write` and `delete`. |
 
 The `admin` permission on an S3 key does not open the admin API. Only the admin token does.
 
