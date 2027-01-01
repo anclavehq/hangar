@@ -162,6 +162,14 @@ func writeReplicaDeleteMarker(req *DeleteObjectRequest, info *bucket.BucketInfo,
 	marker := &storage.Metadatas{Key: req.Key, IsDeleteMarker: true}
 	req.Replica.stamp(marker)
 
+	existing, err := replicaTarget(req.Bucket, marker, current)
+	if err != nil {
+		return nil, err
+	}
+	if blocked := RetentionBlocks(existing, false, time.Now().UnixMilli()); blocked != nil {
+		return nil, blocked
+	}
+
 	commit := storage.ObjectCommit{Bucket: req.Bucket, Current: marker}
 	if legacy := legacyNullVersion(current); legacy != nil {
 		commit.ArchiveVersions = []*storage.Metadatas{legacy}

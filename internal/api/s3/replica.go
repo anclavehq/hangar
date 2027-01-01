@@ -14,16 +14,16 @@ import (
 
 var errReplicaHeadersInvalid = errors.New("replica writes need a source version id and a source modification time in milliseconds")
 
-func canWriteReplicas(c *fiber.Ctx) bool {
+func canWriteReplicas(c *fiber.Ctx, bucketName string) bool {
 	k, ok := c.Locals("s3_key").(*auth.S3Key)
 	if !ok || k == nil {
 		return false
 	}
-	return k.HasPermission(auth.PermAdmin) || k.HasPermission(auth.PermReplication)
+	return (k.HasPermission(auth.PermAdmin) || k.HasPermission(auth.PermReplication)) && k.AllowsBucket(bucketName)
 }
 
-func replicaSource(c *fiber.Ctx) (*object.ReplicaSource, error) {
-	if !strings.EqualFold(c.Get(replication.HeaderReplica), "true") || !canWriteReplicas(c) {
+func replicaSource(c *fiber.Ctx, bucketName string) (*object.ReplicaSource, error) {
+	if !strings.EqualFold(c.Get(replication.HeaderReplica), "true") || !canWriteReplicas(c, bucketName) {
 		return nil, nil
 	}
 

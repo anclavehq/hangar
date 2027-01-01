@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anclavehq/hangar/internal/service/auth"
 	"github.com/anclavehq/hangar/internal/service/bucket"
+	"github.com/anclavehq/hangar/internal/service/object"
 )
 
 func putLocked(t *testing.T, s *s3TestServer, path string, mode string, retainHours int) {
@@ -159,5 +161,43 @@ func TestS3OverwriteRefusedWhenLockedNoVersioning(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("overwrite refused expected 403, got %d", resp.StatusCode)
+	}
+}
+
+func TestGovernanceBypassNeedsKeyScope(t *testing.T) {
+	tests := []struct {
+		name    string
+		buckets []string
+		want    int
+	}{
+		{name: "admin key of the bucket", buckets: []string{"govscope"}, want: http.StatusNoContent},
+		{name: "admin key of another bucket", buckets: []string{"elsewhere"}, want: http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newS3TestServer(t)
+			seedLockedBucket(t, "govscope")
+			putLocked(t, s, "/govscope/k", "GOVERNANCE", 24)
+			locked, err := object.GetMetadata("govscope", "k")
+			if err != nil {
+				t.Fatalf("locked version: %v", err)
+			}
+
+			key, err := auth.CreateS3Key([]string{auth.PermAdmin}, tt.buckets)
+			if err != nil {
+				t.Fatalf("create key: %v", err)
+			}
+			document := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"` + key.AccessKeyID + `"},"Action":"s3:DeleteObjectVersion","Resource":"arn:aws:s3:::govscope/*"}]}`
+			if status, body := statusOf(t, s.putPolicy(t, "govscope", document)); status != http.StatusNoContent {
+				t.Fatalf("policy: %d %s", status, body)
+			}
+
+			s.key = key
+			resp, body := s.doWithHeaders(t, http.MethodDelete, "/govscope/k", "versionId="+locked.VersionID, nil, map[string]string{hdrBypassGovernanceRetention: "true"})
+			if resp.StatusCode != tt.want {
+				t.Fatalf("status=%d body=%s, want %d", resp.StatusCode, body, tt.want)
+			}
+		})
 	}
 }

@@ -81,7 +81,7 @@ func bypassGovernance(c *fiber.Ctx) bool {
 	if !ok || k == nil {
 		return false
 	}
-	return k.HasPermission(auth.PermAdmin)
+	return k.HasPermission(auth.PermAdmin) && k.AllowsBucket(c.Params("bucket"))
 }
 
 func echoObjectLockHeaders(c *fiber.Ctx, m *storage.Metadatas) {

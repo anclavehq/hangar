@@ -124,6 +124,16 @@ func commitObjectWrite(w objectWrite) error {
 		}
 		if w.replica != nil {
 			w.replica.stamp(w.object)
+			existing, err := replicaTarget(w.bucket, w.object, current)
+			if err != nil {
+				return err
+			}
+			if blocked := RetentionBlocks(existing, false, time.Now().UnixMilli()); blocked != nil {
+				if !sameReplica(existing, w.object) {
+					return blocked
+				}
+				return w.discardResentReplica()
+			}
 			placeReplica(&commit, current, w.object)
 		}
 	case bucket.VersioningSuspended:

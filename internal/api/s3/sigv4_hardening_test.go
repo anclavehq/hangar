@@ -142,6 +142,7 @@ func TestVerifyPresignedHardening(t *testing.T) {
 		{name: "unsigned object lock rejected", scopeDate: "20260515", signed: []string{"host"}, unsigned: map[string]string{"x-amz-object-lock-mode": "GOVERNANCE"}, wantErr: ErrSigV4UnsignedHeaders},
 		{name: "unsigned sse customer key rejected", scopeDate: "20260515", signed: []string{"host"}, unsigned: map[string]string{"x-amz-server-side-encryption-customer-key": "abc"}, wantErr: ErrSigV4UnsignedHeaders},
 		{name: "unsigned acl rejected", scopeDate: "20260515", signed: []string{"host"}, unsigned: map[string]string{"x-amz-acl": "public-read"}, wantErr: ErrSigV4UnsignedHeaders},
+		{name: "unsigned replica header rejected", scopeDate: "20260515", signed: []string{"host"}, unsigned: map[string]string{"X-Hangar-Replica": "true"}, wantErr: ErrSigV4UnsignedHeaders},
 		{name: "host not signed", scopeDate: "20260515", signed: []string{"x-amz-meta-note"}, values: map[string]string{"x-amz-meta-note": "hi"}, wantErr: ErrSigV4HostNotSigned},
 		{name: "scope date differs from request date", scopeDate: "20260516", signed: []string{"host"}, wantErr: ErrSigV4ScopeDate},
 	}
